@@ -116,10 +116,11 @@
             <n-input-group>
               <n-input
                 v-model:value="form.apiKey"
+                class="api-key-input"
                 :disabled="loadingKey"
                 type="password"
                 show-password-on="click"
-                :placeholder="isEdit ? t('providers.form.apiKeyKeep') : 'sk-...'"
+                :placeholder="isEdit ? t('providers.form.apiKeyKeep') : t('providers.form.apiKeyRequired')"
                 :status="apiKeyStatus"
               >
                 <template #suffix>
@@ -436,7 +437,7 @@ const idOk = computed(() => !!form.value.id && validateProviderId(form.value.id)
 const idStatus = computed(() => (form.value.id && !idOk.value ? 'error' : undefined))
 const baseUrlOk = computed(() => !!form.value.baseUrl && validateBaseUrl(form.value.baseUrl).isValid)
 const baseUrlStatus = computed(() => (form.value.baseUrl && !baseUrlOk.value ? 'error' : undefined))
-const apiKeyOk = computed(() => !!form.value.apiKey && validateApiKey(form.value.apiKey, form.value.id).isValid)
+const apiKeyOk = computed(() => !!form.value.apiKey && validateApiKey(form.value.apiKey).isValid)
 const apiKeyStatus = computed(() => (form.value.apiKey && !apiKeyOk.value ? 'error' : undefined))
 
 function protocolStatus(key: ProtocolKey) {
@@ -501,7 +502,7 @@ const rules = computed(() => ({
         if (!value?.trim()) {
           return isEdit.value ? true : new Error(t('providers.form.apiKeyRequired'))
         }
-        const result = validateApiKey(value, form.value.id)
+        const result = validateApiKey(value)
         return result.isValid ? true : new Error(result.message)
       },
       trigger: ['input', 'blur'],
@@ -855,6 +856,10 @@ async function submit() {
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-neutral-700);
+}
+
+.api-key-input :deep(input[type='password']:not(:placeholder-shown)) {
+  letter-spacing: -0.12em;
 }
 
 .field-ok {

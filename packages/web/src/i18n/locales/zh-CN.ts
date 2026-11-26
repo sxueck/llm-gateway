@@ -329,9 +329,6 @@ export default {
     baseUrlInvalid: '请输入有效的 URL 格式',
     apiKeyEmpty: 'API Key 不能为空',
     apiKeyShort: 'API Key 长度过短，请检查是否完整',
-    apiKeyOpenAI: 'OpenAI API Key 应以 "sk-" 开头',
-    apiKeyAnthropic: 'Anthropic API Key 应以 "sk-ant-" 开头',
-    apiKeyDeepSeek: 'DeepSeek API Key 应以 "sk-" 开头',
     form: {
       basic: '基础配置',
       basicHint: '用于在网关和列表中识别这个提供商',

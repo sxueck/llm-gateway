@@ -86,7 +86,7 @@ export function validateBaseUrl(url: string): {
   }
 }
 
-export function validateApiKey(apiKey: string, providerId?: string): {
+export function validateApiKey(apiKey: string): {
   isValid: boolean;
   message?: string;
 } {
@@ -102,36 +102,6 @@ export function validateApiKey(apiKey: string, providerId?: string): {
       isValid: false,
       message: t('providers.apiKeyShort'),
     };
-  }
-
-  if (providerId) {
-    switch (providerId) {
-      case 'openai':
-      case 'azure-openai':
-        if (!apiKey.startsWith('sk-')) {
-          return {
-            isValid: false,
-            message: t('providers.apiKeyOpenAI'),
-          };
-        }
-        break;
-      case 'anthropic':
-        if (!apiKey.startsWith('sk-ant-')) {
-          return {
-            isValid: false,
-            message: t('providers.apiKeyAnthropic'),
-          };
-        }
-        break;
-      case 'deepseek':
-        if (!apiKey.startsWith('sk-')) {
-          return {
-            isValid: false,
-            message: t('providers.apiKeyDeepSeek'),
-          };
-        }
-        break;
-    }
   }
 
   return {

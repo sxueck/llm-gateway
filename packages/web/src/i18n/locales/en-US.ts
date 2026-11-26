@@ -329,9 +329,6 @@ export default {
     baseUrlInvalid: 'Enter a valid URL',
     apiKeyEmpty: 'API key is required',
     apiKeyShort: 'API key is too short',
-    apiKeyOpenAI: 'OpenAI API keys should start with "sk-"',
-    apiKeyAnthropic: 'Anthropic API keys should start with "sk-ant-"',
-    apiKeyDeepSeek: 'DeepSeek API keys should start with "sk-"',
     form: {
       basic: 'Basic',
       basicHint: 'How this provider is identified in the gateway and in lists',
