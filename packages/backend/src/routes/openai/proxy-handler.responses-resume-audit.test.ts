@@ -1,4 +1,6 @@
+import { EventEmitter, once } from "node:events";
 import { beforeEach, expect, test, vi } from "vitest";
+import { WebSocketServer, type WebSocket } from "ws";
 
 // config/index.ts 在模块加载期校验 env，而 vitest 不加载 .env——注入最小
 // 占位值（db 入口已 mock，不产生真实连接）。
@@ -12,11 +14,14 @@ import Fastify from "fastify";
 import {
   createOpenAIProxyHandler,
   detectResponsesResumeFailure,
+  handleStreamRequest,
+  type ProxyRequestContext,
 } from "./proxy-handler.js";
 import { runProxyPipeline } from "../proxy/pipeline.js";
 import { makeStreamHttpRequest } from "../proxy/http-client.js";
 import { logApiRequestAsync } from "../../services/api-request-logger.js";
 import { circuitBreaker } from "../../services/circuit-breaker.js";
+import { memoryLogger } from "../../services/logger.js";
 
 vi.mock("../../services/logger.js", () => ({
   memoryLogger: {
@@ -135,7 +140,7 @@ function failedTape(): string[] {
   ];
 }
 
-function mockPipelineResolvedResponses() {
+function mockPipelineResolvedResponses(wsBaseUrl?: string) {
   vi.mocked(runProxyPipeline).mockResolvedValue({
     ok: true,
     context: {
@@ -162,9 +167,10 @@ function mockPipelineResolvedResponses() {
         protocolConfig: {
           provider: "test",
           apiKey: "sk-upstream",
-          baseUrl: "https://upstream.test",
+          baseUrl: wsBaseUrl ?? "https://upstream.test",
           model: "test-model",
           protocol: "openai",
+          ...(wsBaseUrl && { upstreamTransport: "websocket" }),
         },
         path: "/v1/responses",
         vkDisplay: "sk-res...-key",
@@ -189,6 +195,19 @@ async function injectResponsesStream(): Promise<{ status: number; body: string }
   });
   await app.close();
   return { status: res.statusCode, body: res.body };
+}
+
+async function withWebSocketUpstream(run: (server: WebSocketServer, baseUrl: string) => Promise<void>) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  try {
+    await once(server, "listening");
+    const address = server.address();
+    if (typeof address === "string" || !address) throw new Error("Missing upstream address");
+    await run(server, `http://127.0.0.1:${address.port}`);
+  } finally {
+    for (const client of server.clients) client.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 }
 
 /** 处理器对续写流的成功返回形状（usage 一律置零 + 续写事实字段）。 */
@@ -217,6 +236,68 @@ beforeEach(() => {
       return resumedTokenUsage(completedTape());
     }) as any,
   );
+});
+
+test("WebSocket response.incomplete preserves SSE and reports breaker success", async () => {
+  await withWebSocketUpstream(async (server, baseUrl) => {
+    const event = {
+      type: "response.incomplete",
+      response: { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } },
+    };
+    server.once("connection", (socket) => socket.once("message", () => socket.send(JSON.stringify(event))));
+    mockPipelineResolvedResponses(baseUrl);
+
+    const response = await injectResponsesStream();
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(`${frame(event.type, { response: event.response })}data: [DONE]\n\n`);
+    expect(logApiRequestAsync).toHaveBeenCalledTimes(1);
+    expect(logApiRequestAsync).toHaveBeenCalledWith(expect.objectContaining({ status: "success" }));
+    expect(circuitBreaker.recordSuccess).toHaveBeenCalledWith("cb-key");
+    expect(circuitBreaker.recordFailure).not.toHaveBeenCalled();
+  });
+});
+
+test("an upstream disconnect is audited before destroying a backpressured SSE response", async () => {
+  await withWebSocketUpstream(async (server, baseUrl) => {
+    let upstream!: WebSocket;
+    server.once("connection", (socket) => socket.once("message", () => {
+      upstream = socket;
+      socket.send(JSON.stringify({ type: "response.created" }));
+    }));
+    const raw = Object.assign(new EventEmitter(), {
+      headersSent: false,
+      writableNeedDrain: true,
+      writableEnded: false,
+      writeHead: vi.fn(() => { raw.headersSent = true; }),
+      write: vi.fn(() => { upstream.close(); return false; }),
+      end: vi.fn(),
+      destroy: vi.fn(() => { raw.emit("close"); }),
+    });
+    const watchdog = setTimeout(() => raw.emit("close"), 1000);
+    try {
+      await handleStreamRequest({
+        request: { headers: {}, url: "/v1/responses", body: { model: "test-model", input: "hi" } },
+        reply: { raw },
+        protocolConfig: { baseUrl, model: "test-model", upstreamTransport: "websocket" },
+        path: "/v1/responses",
+        virtualKey: { id: "vk-responses-resume-audit" },
+        virtualKeyValue: KEY_VALUE,
+        providerId: "provider-1",
+        startTime: Date.now(),
+      } as unknown as ProxyRequestContext);
+    } finally {
+      clearTimeout(watchdog);
+    }
+    expect(raw.write).toHaveBeenCalledTimes(1);
+    expect(raw.end).not.toHaveBeenCalled();
+    expect(raw.destroy).toHaveBeenCalledTimes(1);
+    expect(memoryLogger.info).not.toHaveBeenCalledWith("客户端断开连接，取消上游请求", "Proxy");
+    expect(circuitBreaker.recordFailure).toHaveBeenCalledWith("provider-1", expect.objectContaining({ status: 502 }));
+    expect(logApiRequestAsync).toHaveBeenCalledTimes(1);
+    expect(logApiRequestAsync).toHaveBeenCalledWith(expect.objectContaining({
+      status: "error", errorMessage: "Upstream WebSocket closed before terminal event",
+    }));
+  });
 });
 
 // ── 信号契约（detectResponsesResumeFailure）───────────────────────────────

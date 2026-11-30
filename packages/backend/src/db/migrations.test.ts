@@ -89,7 +89,7 @@ describe("migration 1: api_requests.session_id", () => {
   });
 
   test("does not re-apply recorded migrations once all versions are applied", async () => {
-    const conn = provisionedConn(10);
+    const conn = provisionedConn(11);
     await applyMigrations(conn as unknown as Connection);
     expect(conn.beginTransaction).not.toHaveBeenCalled();
     expect(conn.query.mock.calls.some(([sql]) => String(sql).includes("ALTER TABLE"))).toBe(false);
@@ -226,6 +226,7 @@ describe("migration 6: login_ip_lockout", () => {
       { version: 8, name: "users_role" },
       { version: 9, name: "user_virtual_keys_binding" },
       { version: 10, name: "agent_search_runs_options_json" },
+      { version: 11, name: "virtual_key_quota_usage_reset" },
     ]);
   });
 });
@@ -354,6 +355,7 @@ describe("migration 7: virtual_key_model_quotas_weekly_limit", () => {
       { version: 8, name: "users_role" },
       { version: 9, name: "user_virtual_keys_binding" },
       { version: 10, name: "agent_search_runs_options_json" },
+      { version: 11, name: "virtual_key_quota_usage_reset" },
     ]);
   });
 });
@@ -472,7 +474,7 @@ describe("migration 8: users_role", () => {
       issued.some((sql) =>
         sql === "UPDATE users SET role = 'admin' ORDER BY created_at ASC, id ASC LIMIT 1"),
     ).toBe(true);
-    expect(recorded).toEqual([{ version: 8, name: "users_role" }, { version: 9, name: "user_virtual_keys_binding" }, { version: 10, name: "agent_search_runs_options_json" }]);
+    expect(recorded).toEqual([{ version: 8, name: "users_role" }, { version: 9, name: "user_virtual_keys_binding" }, { version: 10, name: "agent_search_runs_options_json" }, { version: 11, name: "virtual_key_quota_usage_reset" }]);
   });
 });
 
@@ -563,5 +565,35 @@ describe("migration 10: agent_search_runs.options_json", () => {
     expect(
       c.query.mock.calls.some(([sql]) => String(sql).includes("DROP COLUMN options_json")),
     ).toBe(true);
+  });
+});
+
+describe("migration 11: virtual key quota reset baselines", () => {
+  const names = ["daily_reset_tokens", "daily_reset_requests", "weekly_reset_tokens", "weekly_reset_requests"];
+
+  function usageTable(columns: string[]) {
+    const query = vi.fn(async (sql: string) => sql.includes("INFORMATION_SCHEMA.COLUMNS")
+      ? [columns.map((name) => ({ name }))]
+      : [[]]);
+    return { query };
+  }
+
+  test("preserves existing usage and adds missing reset baselines with zero defaults", async () => {
+    const conn = usageTable(["consumed_tokens", "request_count", "daily_reset_tokens"]);
+    await migrations[10].up(conn as unknown as Connection);
+    const [ddl] = conn.query.mock.calls[1];
+    expect(ddl).toContain("ALTER TABLE virtual_key_model_daily_usage");
+    expect(ddl).not.toContain("ADD COLUMN daily_reset_tokens");
+    for (const name of names.slice(1)) {
+      expect(ddl).toMatch(new RegExp(`ADD COLUMN ${name} (BIGINT|INT) NOT NULL DEFAULT 0`));
+    }
+  });
+
+  test("does not alter a missing or already migrated table", async () => {
+    for (const columns of [[], ["consumed_tokens", ...names]]) {
+      const conn = usageTable(columns);
+      await migrations[10].up(conn as unknown as Connection);
+      expect(conn.query).toHaveBeenCalledTimes(1);
+    }
   });
 });

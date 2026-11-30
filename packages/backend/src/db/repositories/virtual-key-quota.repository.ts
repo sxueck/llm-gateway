@@ -10,6 +10,31 @@ export interface VirtualKeyModelQuotaRow {
   weeklyLimitMillions: number | null;
 }
 
+export type VirtualKeyQuotaPeriod = "daily" | "weekly";
+
+export interface VirtualKeyModelUsageTotals {
+  consumedTokens: number;
+  requestCount: number;
+  dailyResetTokens: number;
+  dailyResetRequests: number;
+  weeklyResetTokens: number;
+  weeklyResetRequests: number;
+}
+
+const usageColumns = `consumed_tokens, request_count, daily_reset_tokens,
+  daily_reset_requests, weekly_reset_tokens, weekly_reset_requests`;
+
+function mapUsageTotals(row?: Record<string, unknown>): VirtualKeyModelUsageTotals {
+  return {
+    consumedTokens: Number(row?.consumed_tokens ?? 0),
+    requestCount: Number(row?.request_count ?? 0),
+    dailyResetTokens: Number(row?.daily_reset_tokens ?? 0),
+    dailyResetRequests: Number(row?.daily_reset_requests ?? 0),
+    weeklyResetTokens: Number(row?.weekly_reset_tokens ?? 0),
+    weeklyResetRequests: Number(row?.weekly_reset_requests ?? 0),
+  };
+}
+
 export interface VirtualKeyModelUsageDelta {
   usageDate: string;
   virtualKeyId: string;
@@ -251,51 +276,81 @@ export const virtualKeyModelUsageRepository = {
     virtualKeyId: string,
     model: string,
     usageDate: string,
-  ): Promise<{ consumedTokens: number; requestCount: number }> {
+  ): Promise<VirtualKeyModelUsageTotals> {
     const pool = getDatabase();
     const conn = await pool.getConnection();
     try {
       const [rows] = await conn.query(
-        "SELECT consumed_tokens, request_count FROM virtual_key_model_daily_usage WHERE virtual_key_id = ? AND model = ? AND usage_date = ?",
+        `SELECT ${usageColumns} FROM virtual_key_model_daily_usage WHERE virtual_key_id = ? AND model = ? AND usage_date = ?`,
         [virtualKeyId, model, usageDate],
       );
-      const found = (rows as Array<Record<string, unknown>>)[0];
-      return {
-        consumedTokens: found ? Number(found.consumed_tokens) : 0,
-        requestCount: found ? Number(found.request_count) : 0,
-      };
+      return mapUsageTotals((rows as Array<Record<string, unknown>>)[0]);
     } finally {
       conn.release();
     }
   },
 
-  /** 当天全部 (虚拟密钥, 模型) 行 —— 用来拉回其他实例的流量。 */
+  /** 当天全部 (虚拟密钥, 模型) 行 —— 用来同步其他实例的流量和重置基线。 */
   async getDayTotals(
     usageDate: string,
-  ): Promise<
-    Array<{
-      virtualKeyId: string;
-      model: string;
-      consumedTokens: number;
-      requestCount: number;
-    }>
-  > {
+  ): Promise<Array<VirtualKeyModelUsageTotals & { virtualKeyId: string; model: string }>> {
     const pool = getDatabase();
     const conn = await pool.getConnection();
     try {
       const [rows] = await conn.query(
-        "SELECT virtual_key_id, model, consumed_tokens, request_count FROM virtual_key_model_daily_usage WHERE usage_date = ?",
+        `SELECT virtual_key_id, model, ${usageColumns} FROM virtual_key_model_daily_usage WHERE usage_date = ?`,
         [usageDate],
       );
       return (rows as Array<Record<string, unknown>>).map((row) => ({
         virtualKeyId: String(row.virtual_key_id),
         model: String(row.model),
-        consumedTokens: Number(row.consumed_tokens),
-        requestCount: Number(row.request_count),
+        ...mapUsageTotals(row),
       }));
     } finally {
       conn.release();
     }
+  },
+
+  /** Cut over at commit order with addUsage; the raw totals are never reset. */
+  async resetUsage(
+    virtualKeyId: string,
+    model: string,
+    period: VirtualKeyQuotaPeriod,
+    currentDates: () => string[],
+  ): Promise<{ model: string; dates: string[]; byDate: Map<string, VirtualKeyModelUsageTotals> } | null> {
+    return withTransaction(async (conn) => {
+      // Follow addUsage's parent-first locking order, including when no usage row exists yet.
+      const [keys] = await conn.query("SELECT id FROM virtual_keys WHERE id = ? FOR UPDATE", [virtualKeyId]);
+      if ((keys as unknown[]).length === 0) return null;
+
+      const limitColumn = period === "daily" ? "limit_millions" : "weekly_limit_millions";
+      const [quotas] = await conn.query(
+        `SELECT model FROM virtual_key_model_quotas WHERE virtual_key_id = ? AND model = ? AND ${limitColumn} > 0 FOR UPDATE`,
+        [virtualKeyId, model],
+      );
+      const quota = (quotas as Array<{ model: string }>)[0];
+      // Use the stored spelling: MySQL's collation can find a quota that the in-memory map would not.
+      if (!quota) return null;
+
+      // Resolve the period after any lock wait, which could have crossed midnight.
+      const dates = currentDates();
+      const baseline = period === "daily"
+        ? "daily_reset_tokens = consumed_tokens, daily_reset_requests = request_count"
+        : "weekly_reset_tokens = consumed_tokens, weekly_reset_requests = request_count";
+      const filter = `virtual_key_id = ? AND model = ? AND usage_date IN (${dates.map(() => "?").join(", ")})`;
+      const params = [virtualKeyId, quota.model, ...dates];
+      await conn.query(`UPDATE virtual_key_model_daily_usage SET ${baseline} WHERE ${filter}`, params);
+      const [rows] = await conn.query(
+        `SELECT DATE_FORMAT(usage_date, '%Y-%m-%d') AS day_key, ${usageColumns}
+         FROM virtual_key_model_daily_usage WHERE ${filter}`,
+        params,
+      );
+      return {
+        model: quota.model,
+        dates,
+        byDate: new Map((rows as Array<Record<string, unknown>>).map((row) => [String(row.day_key), mapUsageTotals(row)])),
+      };
+    });
   },
 
   /**
@@ -321,6 +376,10 @@ export const virtualKeyModelUsageRepository = {
           AND f.model = ?
          SET t.consumed_tokens = t.consumed_tokens + f.consumed_tokens,
              t.request_count = t.request_count + f.request_count,
+             t.daily_reset_tokens = t.daily_reset_tokens + f.daily_reset_tokens,
+             t.daily_reset_requests = t.daily_reset_requests + f.daily_reset_requests,
+             t.weekly_reset_tokens = t.weekly_reset_tokens + f.weekly_reset_tokens,
+             t.weekly_reset_requests = t.weekly_reset_requests + f.weekly_reset_requests,
              t.updated_at = ?
          WHERE t.usage_date >= ? AND t.model = ?`,
         [from, now, usageDate, to],

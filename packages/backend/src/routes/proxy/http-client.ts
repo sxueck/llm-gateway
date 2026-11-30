@@ -29,6 +29,9 @@ export interface StreamTokenUsage {
   reasoningContent?: string;
   thinkingBlocks?: ThinkingBlock[];
   streamResumed?: boolean;
+  /** A streaming terminal was forwarded, but the upstream operation failed. */
+  streamFailed?: boolean;
+  streamFailure?: { code?: string; message?: string; statusCode?: number };
   /** 上游续写请求创建次数（含 429 拒绝后的重试；初始请求不计）。仅采纳了
    * 续写段（成功收尾）时上报。 */
   streamResumeAttempts?: number;

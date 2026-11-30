@@ -1,5 +1,5 @@
 <template>
-  <n-tooltip placement="top">
+  <n-tooltip placement="top" :show="focused ? true : undefined">
     <template #trigger>
       <n-button
         size="small"
@@ -10,6 +10,9 @@
         :style="iconColor ? { color: iconColor } : undefined"
         :loading="isLoading"
         :aria-label="label"
+        @focus="focused = true"
+        @blur="focused = false"
+        @keydown.esc="focused = false"
         @click="emit('select')"
       >
         <template #icon>
@@ -17,26 +20,37 @@
         </template>
       </n-button>
     </template>
-    {{ label }}
+    <div v-if="status?.phase === 'loaded' && preview?.length" class="quota-preview">
+      <div v-for="item in preview.slice(0, 3)" :key="item.model" class="quota-preview-model">
+        <div class="quota-preview-name">{{ item.model }}</div>
+        <div v-if="item.daily">{{ t('virtualKeys.quotaStatus.remainingDaily', { remaining: formatTokenNumber(item.daily.remainingTokens) }) }}</div>
+        <div v-if="item.weekly">{{ t('virtualKeys.quotaStatus.remainingWeekly', { remaining: formatTokenNumber(item.weekly.remainingTokens) }) }}</div>
+      </div>
+      <div v-if="preview.length > 3">{{ t('virtualKeys.quotaStatus.more', { n: preview.length - 3 }) }}</div>
+      <div>{{ t('virtualKeys.quotaStatus.openDialog') }}</div>
+    </div>
+    <template v-else>{{ label }}</template>
   </n-tooltip>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NIcon, NTooltip } from 'naive-ui'
 import { Gauge as SpeedometerOutline } from 'lucide-vue-next'
-import { quotaHealthColor } from '@/utils/virtual-key-quota'
+import { quotaHealthColor, type VirtualKeyQuotaPreviewModel } from '@/utils/virtual-key-quota'
 import { formatTokenNumber } from '@/utils/format'
 import type { VirtualKeyQuotaStatus } from '@/composables/useVirtualKeyQuotaStatus'
 
 const props = defineProps<{
   status: VirtualKeyQuotaStatus | null
+  preview?: VirtualKeyQuotaPreviewModel[]
 }>()
 
 const emit = defineEmits<{ (e: 'select'): void }>()
 
 const { t } = useI18n()
+const focused = ref(false)
 
 const isLoading = computed(() => props.status == null || props.status.phase === 'loading')
 
@@ -71,6 +85,16 @@ const label = computed(() => {
 </script>
 
 <style scoped>
+.quota-preview {
+  max-width: min(320px, 70vw);
+}
+.quota-preview-model {
+  margin-bottom: 6px;
+}
+.quota-preview-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .quota-status-button.is-exhausted {
   font-weight: 600;
 }

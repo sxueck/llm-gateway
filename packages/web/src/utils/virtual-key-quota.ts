@@ -133,6 +133,39 @@ export function deriveQuotaHealth(
   return { state: exhausted ? 'exhausted' : 'active', ratio: worstRatio, detail: worst };
 }
 
+export interface VirtualKeyQuotaPreviewWindow {
+  remainingTokens: number;
+  ratio: number;
+}
+
+export interface VirtualKeyQuotaPreviewModel {
+  model: string;
+  daily?: VirtualKeyQuotaPreviewWindow;
+  weekly?: VirtualKeyQuotaPreviewWindow;
+  worstRatio: number;
+}
+
+/** Group configured windows by model and rank by their worst utilization. */
+export function deriveQuotaPreview(daily: VirtualKeyModelQuota[], weekly: VirtualKeyModelQuota[]): VirtualKeyQuotaPreviewModel[] {
+  const models = new Map<string, VirtualKeyQuotaPreviewModel>();
+  const windows: Array<[VirtualKeyQuotaPeriod, VirtualKeyModelQuota[]]> = [['daily', daily], ['weekly', weekly]];
+  for (const [period, quotas] of windows) {
+    for (const quota of quotas) {
+      const limit = quota.limitMillions;
+      if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) continue;
+      const limitTokens = limit * 1_000_000;
+      const used = quota.usedTokens ?? 0;
+      const window = { remainingTokens: Math.max(0, limitTokens - used), ratio: used / limitTokens };
+      const entry = models.get(quota.model) ?? { model: quota.model, worstRatio: 0 };
+      // If the server returns duplicates, retain the more constrained window.
+      if (!entry[period] || window.ratio > entry[period]!.ratio) entry[period] = window;
+      entry.worstRatio = Math.max(entry.worstRatio, window.ratio);
+      models.set(quota.model, entry);
+    }
+  }
+  return [...models.values()].sort((a, b) => b.worstRatio - a.worstRatio);
+}
+
 const QUOTA_HEALTH_STOPS: Array<{ at: number; rgb: readonly [number, number, number] }> = [
   { at: 0, rgb: [24, 160, 88] },
   { at: 0.5, rgb: [240, 160, 32] },

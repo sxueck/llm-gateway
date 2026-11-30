@@ -69,9 +69,9 @@ curl -H "Authorization: Bearer sk-your-virtual-key" \
 | `data[].model` | 模型名（`models.name`，即客户端请求时填的模型名） |
 | `data[].daily` / `weekly` | 该维度的摘要；**未配置额度时为 `null`**（不会给出假的 0 上限） |
 | `limit_millions` / `limit_tokens` | 配置的上限（单位 M / 折算后的 token 数） |
-| `used_tokens` / `remaining_tokens` | 本周期已用 / 剩余 token；超限口径下剩余最小为 0 |
-| `request_count` | 本周期请求次数 |
-| `resets_at` | 本周期额度重置时刻（ISO 8601）：日额度=次日零点，周额度=下周一零点（网关时区） |
+| `used_tokens` / `remaining_tokens` | 本周期额度的已用 / 剩余 token；手动清零后只计入清零后记账的用量，剩余最小为 0 |
+| `request_count` | 当前额度计入的请求次数，可随用量一起清零 |
+| `resets_at` | 下次自动重置时刻（ISO 8601）：日额度=次日零点，周额度=下周一零点（网关时区）；手动清零不改变此值 |
 
 `data` 按当日已用量降序排列（按绝对用量排序，并非按接近上限的比例排序：已用 900k/上限 5M 的模型会排在已用 500k/上限 0.6M 的模型之前，但后者更先触顶）。
 
@@ -91,4 +91,20 @@ curl -H "Authorization: Bearer sk-your-virtual-key" \
 
 - **已用量包含本进程在途计量**：已提交但尚未落库的 token 也计入 `used_tokens`，与预检查一致；多实例部署下其他实例的流量由同步周期（约 10s）合并。
 - **软配额允许轻微超限**：预检查只看已结算用量，单次请求可越过上限一个自身请求的量，因此 `used_tokens` 可能大于 `limit_tokens`、`remaining_tokens` 被钳为 0。
-- 管理端视角的同一份数据在 `GET /api/admin/virtual-keys/quotas?virtualKeyId=<id>&period=daily|weekly`（JWT 鉴权）。
+- 管理端视角的同一份数据在 `GET /api/admin/virtual-keys/quotas?virtualKeyId=<id>&period=daily|weekly`（管理员 JWT 鉴权）。
+
+## 管理员手动清零用量
+
+在虚拟密钥列表点击模型配额图标，切换到每日或每周，选择已配置模型的「清零用量」并确认。清零无需保存编辑器中的上限变更；若保存本周期后仍在编辑另一周期，列表中的配额预览也会刷新。清零只影响选定密钥、模型和周期的配额用量及计入的请求次数；不修改上限、另一周期、请求日志或费用记录。若另一周期也已用尽，请求仍会返回 429。
+
+管理员也可以用 JWT 调用 `POST /api/admin/virtual-keys/quotas/reset-usage`：
+
+```json
+{ "virtualKeyId": "key-id", "model": "gpt-x", "period": "daily" }
+```
+
+`period` 必填，取 `daily` 或 `weekly`。成功返回 `200 { "success": true }`；参数错误返回 `400 validation_error`；密钥或所选周期的配额不存在时返回 `404 quota_not_found`。虚拟密钥本身不能调用此接口。重复调用会再次清零；如果响应超时，先查询最新用量，不要自动重试。
+
+清零以数据库事务为界，周期按取得目标记录锁后网关所在的自然日／周确定。仍在运行的请求，或其他实例在清零后才写入数据库的缓冲用量，仍会占用新额度。在数据库与计量同步正常时，其他实例通常在下一个同步周期（约 10 秒）看到清零结果；同步失败时会延后。
+
+多实例滚动升级请在所有实例都支持手动清零后再启用此操作。旧版本不会读取清零基线，继续按原始用量执行限额。

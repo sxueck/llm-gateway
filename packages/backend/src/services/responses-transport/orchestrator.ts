@@ -8,14 +8,14 @@ import type {
 import { streamUpstreamSse } from './upstream-sse-adapter.js';
 import { streamUpstreamWebSocket } from './upstream-ws-adapter.js';
 import { isTerminalEvent } from './helpers.js';
-
-const SENTINEL_RESULT_TYPE = '__stream_result';
+import { STREAM_RESULT_EVENT_TYPE } from './constants.js';
+import { StreamTruncatedError } from '../../utils/stream-guards.js';
 
 function makeResultEvent(result: ResponsesStreamResult): ResponsesServerEvent {
   return {
-    type: SENTINEL_RESULT_TYPE,
+    type: STREAM_RESULT_EVENT_TYPE,
     __result: result,
-  } as any;
+  };
 }
 
 export async function* runResponsesTransport(
@@ -58,6 +58,9 @@ export async function* runResponsesTransport(
       }
 
       const event = next.value;
+      if (event.type === STREAM_RESULT_EVENT_TYPE) {
+        throw new StreamTruncatedError('Unexpected internal event type from upstream');
+      }
       yield event;
 
       if (isTerminalEvent(event)) {
@@ -67,14 +70,6 @@ export async function* runResponsesTransport(
     }
   } finally {
     // Ensure upstream generator is cleaned up if the consumer breaks early
-    if (!upstreamGenerator.return) {
-      return {
-        tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 },
-        terminalEventReceived,
-        terminalEventType,
-        transportMode: mode,
-      };
-    }
     try {
       await upstreamGenerator.return({
         tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 },

@@ -25,6 +25,11 @@ export function isTerminalEvent(event: ResponsesServerEvent | undefined): boolea
   return isTerminalEventType(event.type);
 }
 
+// An incomplete response (for example at max_output_tokens) still ended normally.
+export function isNormalTerminalEventType(type: string | undefined): boolean {
+  return type === 'response.completed' || type === 'response.incomplete';
+}
+
 export function buildErrorEvent(
   message: string,
   code: string,

@@ -1042,8 +1042,9 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
   );
 
   const abortController = new AbortController();
+  let closedByGateway = false;
   reply.raw.on("close", () => {
-    if (!reply.raw.writableEnded) {
+    if (!reply.raw.writableEnded && !closedByGateway) {
       abortController.abort();
       memoryLogger.info("客户端断开连接，取消上游请求", "Proxy");
     }
@@ -1118,7 +1119,9 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
           await import("../../services/responses-ws-adapter.js");
         tokenUsage = await streamResponsesViaWebSocket(
           protocolConfig,
-          request.body,
+          modelResult?.forcedReasoningEffort
+            ? { ...(request.body as object), reasoning: options.reasoning }
+            : request.body,
           reply,
           abortController.signal,
         );
@@ -1184,27 +1187,29 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
 
     const duration = Date.now() - startTime;
 
-    // 合成的 response.failed 可能以 HTTP 200 返回，仍须按失败审计。
+    // 已转发的失败终态可能以 HTTP 200 返回，仍须按失败审计。
     if (
       isResponsesApi &&
       (tokenUsage?.streamResumed || tokenUsage?.streamFailed === true)
     ) {
       const resumeFailure = detectResponsesResumeFailure(tokenUsage);
       if (resumeFailure) {
-        // 录制帧可能被截断，计费须使用完整已交付文本。
+        // 续写没有可合并的上游 usage；非续写终态如果包含 usage 则保留。
         const resumeFailureTokenCount = await calculateTokensIfNeeded(
-          0,
+          tokenUsage.streamResumed ? 0 : tokenUsage.totalTokens,
           request.body,
           undefined,
           tokenUsage.streamChunks,
-          undefined,
-          undefined,
+          tokenUsage.streamResumed ? undefined : tokenUsage.promptTokens,
+          tokenUsage.streamResumed ? undefined : tokenUsage.completionTokens,
           tokenUsage.deliveredOutputText,
         );
 
         circuitBreaker.recordFailure(
           circuitBreakerKey,
-          new Error(resumeFailure.message),
+          Object.assign(new Error(resumeFailure.message), {
+            statusCode: tokenUsage.streamFailure?.statusCode,
+          }),
         );
 
         const resumeFailureShouldLogBody = shouldLogRequestBody(virtualKey);
@@ -1237,16 +1242,19 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
           ip: streamRequestIp,
           userAgent: streamRequestUserAgent,
           piiMaskedCount,
-          // 失败行也携带续写事实（attempts/chars），供与上游 journal 对账。
-          streamResume: {
-            attempts: tokenUsage.streamResumeAttempts ?? 1,
-            chars: tokenUsage.streamResumeChars ?? 0,
-          },
+          ...(tokenUsage.streamResumed || tokenUsage.streamResumeAttempts !== undefined
+            ? {
+                streamResume: {
+                  attempts: tokenUsage.streamResumeAttempts ?? 1,
+                  chars: tokenUsage.streamResumeChars ?? 0,
+                },
+              }
+            : {}),
         });
         ctx.auditLogged = true;
 
         memoryLogger.warn(
-          `流式请求完成(续写失败): ${duration}ms | tokens: ${resumeFailureTokenCount.totalTokens} | ` +
+          `流式请求结束(失败终态): ${duration}ms | tokens: ${resumeFailureTokenCount.totalTokens} | ` +
             `${resumeFailure.message} | 信号: ${resumeFailure.source}`,
           "Proxy",
         );
@@ -1370,7 +1378,7 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
     // Client abort (unified api_requests logging): exactly one error row, no
     // breaker verdict and no smart-routing retry — the client is gone. The
     // abort signal is driven exclusively by the client-close listener here.
-    if (isClientAbort(streamError, abortController.signal)) {
+    if (isClientAbort(streamError, abortController.signal, reply.raw.destroyed)) {
       memoryLogger.info("流式请求被客户端取消", "Proxy");
 
       const abortShouldLogBody = shouldLogRequestBody(virtualKey);
@@ -1525,6 +1533,14 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
       reply.raw.writeHead(finalStatus, { "Content-Type": "application/json" });
       reply.raw.write(JSON.stringify(errorPayload));
       reply.raw.end();
+    } else if (
+      isResponsesApi &&
+      protocolConfig.upstreamTransport === "websocket" &&
+      reply.raw.writableNeedDrain
+    ) {
+      // The failure was audited above; an error frame would only queue behind blocked output.
+      closedByGateway = true;
+      reply.raw.destroy();
     } else if (!reply.raw.writableEnded) {
       try {
         reply.raw.write(

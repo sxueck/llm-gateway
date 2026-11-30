@@ -1,6 +1,7 @@
 import type { FastifyReply } from 'fastify';
 import type { ResponsesServerEvent, ResponsesStreamResult } from './types.js';
 import { serverEventToSseFrame } from './helpers.js';
+import { STREAM_RESULT_EVENT_TYPE } from './constants.js';
 import { writeWithBackpressure } from '../../utils/stream-guards.js';
 
 export interface DownstreamSseWriterOptions {
@@ -33,8 +34,8 @@ export async function writeEventsToSse(
     }
 
     // Skip internal metadata sentinel; it must not leak to the client.
-    if ((event as any).__result) {
-      result = (event as any).__result as ResponsesStreamResult;
+    if (event.type === STREAM_RESULT_EVENT_TYPE) {
+      result = event.__result as ResponsesStreamResult;
       continue;
     }
 

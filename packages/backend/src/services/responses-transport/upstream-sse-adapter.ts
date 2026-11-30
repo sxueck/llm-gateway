@@ -109,11 +109,6 @@ export async function* streamUpstreamSse(
     const event = chunk as ResponsesServerEvent;
     yield event;
 
-    if (isTerminalEvent(event)) {
-      terminalEventReceived = true;
-      terminalEventType = event.type;
-    }
-
     const usage =
       (chunk as any)?.usage ?? (chunk as any)?.response?.usage;
     if (usage) {
@@ -132,6 +127,12 @@ export async function* streamUpstreamSse(
       if (typeof norm.cachedTokens === 'number' && norm.cachedTokens > 0) {
         cachedTokens = norm.cachedTokens;
       }
+    }
+
+    if (isTerminalEvent(event)) {
+      terminalEventReceived = true;
+      terminalEventType = event.type;
+      break;
     }
   }
 

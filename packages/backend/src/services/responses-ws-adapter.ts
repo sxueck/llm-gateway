@@ -1,240 +1,120 @@
-import NodeWebSocket from 'ws';
-import { HttpsProxyAgent } from 'https-proxy-agent';
 import type { FastifyReply } from 'fastify';
 import type { ProtocolConfig } from './protocol-adapter.js';
 import type { StreamTokenUsage } from '../routes/proxy/http-client.js';
-import { deriveWebSocketUrl } from './websocket-proxy.js';
-import { memoryLogger } from './logger.js';
-import { upstreamSslConfigService } from './upstream-ssl-config.js';
-import { normalizeUsageCounts } from '../utils/usage-normalizer.js';
 import { stripFieldRecursively } from '../utils/request-logger.js';
-import { TERMINAL_EVENT_TYPES } from './responses-transport/constants.js';
-import { getProxyConfigFromEnv, getProxyUrlForTarget } from '../utils/upstream-proxy.js';
 import { BoundedChunkRecorder } from '../utils/bounded-chunk-recorder.js';
+import { StreamTruncatedError, waitForDrain } from '../utils/stream-guards.js';
+import { isNormalTerminalEventType, isTerminalEvent, serverEventToSseFrame } from './responses-transport/helpers.js';
+import type { ResponsesServerEvent, ResponsesStreamResult } from './responses-transport/types.js';
+import { streamUpstreamWebSocket } from './responses-transport/upstream-ws-adapter.js';
 
-const WS_CONNECT_TIMEOUT_MS = 30000;
+const SSE_DRAIN_TIMEOUT_MS = 30_000;
 
-function resolveWsProxyUrl(wsUrl: string): string | null {
-  const httpEquiv = wsUrl.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://');
-  return getProxyUrlForTarget(httpEquiv, getProxyConfigFromEnv());
-}
-
-function createUpstreamWebSocket(wsUrl: string, apiKey: string | undefined, skipVerify: boolean): NodeWebSocket {
-  const wsOptions: NodeWebSocket.ClientOptions = {
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'OpenAI-Beta': 'responses_websockets=2026-02-06',
-    },
+function classifyTerminalFailure(event: ResponsesServerEvent): StreamTokenUsage['streamFailure'] {
+  if (isNormalTerminalEventType(event.type)) return undefined;
+  const error = event.error ?? event.response?.error;
+  const explicitStatus = [event.status, error?.status, error?.statusCode].find(
+    (status) => Number.isInteger(status) && status >= 400 && status <= 599,
+  );
+  const code = error?.code ?? event.code;
+  const type = error?.type;
+  // An unknown terminal failure is not evidence of a target outage. Status is
+  // used only by the breaker; the client's event is passed through unchanged.
+  const statusCode = explicitStatus ?? (
+    type === 'rate_limit_error' || code === 'rate_limit_exceeded' ? 429
+    : type === 'authentication_error' || code === 'invalid_api_key' ? 401
+    : type === 'permission_error' || code === 'insufficient_permissions' ? 403
+    : type === 'server_error' || code === 'server_error' || code === 'internal_server_error' ? 500
+    : 400
+  );
+  const message = error?.message ?? event.message;
+  return {
+    statusCode,
+    code: typeof code === 'string' ? code : undefined,
+    message: typeof message === 'string' && message ? message : `Upstream returned ${event.type}`,
   };
-  if (skipVerify) {
-    (wsOptions as any).rejectUnauthorized = false;
-  }
-  const proxyUrl = resolveWsProxyUrl(wsUrl);
-  if (proxyUrl) {
-    wsOptions.agent = new HttpsProxyAgent(proxyUrl, { rejectUnauthorized: !skipVerify });
-  }
-  return new NodeWebSocket(wsUrl, [], wsOptions);
-}
-
-function onSocketEvent(socket: NodeWebSocket, event: 'open' | 'message' | 'error' | 'close', handler: (...args: any[]) => void) {
-  socket.on(event, handler);
-}
-
-function socketErrorMessage(error: any): string {
-  return error?.message || error?.error?.message || String(error);
 }
 
 export async function streamResponsesViaWebSocket(
   config: ProtocolConfig,
-  requestBody: any,
+  requestBody: unknown,
   reply: FastifyReply,
-  abortSignal?: AbortSignal
+  abortSignal: AbortSignal = new AbortController().signal,
 ): Promise<StreamTokenUsage> {
-  const baseUrl = config.baseUrl;
-  if (!baseUrl) {
-    throw new Error('Provider base URL is required for WebSocket streaming');
+  abortSignal.throwIfAborted();
+  if (!requestBody || typeof requestBody !== 'object' || Array.isArray(requestBody)) {
+    throw Object.assign(new Error('Responses request body must be an object'), { status: 400 });
   }
-
-  const wsUrl = deriveWebSocketUrl(baseUrl, '/responses');
-  const apiKey = config.apiKey;
-
-  const createEvent: any = {
-    ...requestBody,
-    type: 'response.create',
-    model: config.model || requestBody?.model,
-  };
-  delete createEvent.stream;
-  delete createEvent.background;
-
-  const skipVerify = upstreamSslConfigService.isSkipVerify();
-  const upstreamSocket = createUpstreamWebSocket(wsUrl, apiKey, skipVerify);
-
-  const startTime = Date.now();
-  let tffbMs: number | undefined;
+  const upstreamFailure = new AbortController();
+  const drainSignal = AbortSignal.any([abortSignal, upstreamFailure.signal]);
+  const stream = streamUpstreamWebSocket(config, { body: requestBody }, abortSignal,
+    (error) => upstreamFailure.abort(error));
   const streamChunks = new BoundedChunkRecorder();
-  let promptTokens = 0;
-  let completionTokens = 0;
-  let totalTokens = 0;
-  let cachedTokens = 0;
-  let headersSent = false;
-  let closed = false;
-  let terminalEventReceived = false;
+  let streamFailure: StreamTokenUsage['streamFailure'];
+  let result: ResponsesStreamResult | undefined;
 
-  const logPrefix = `ResponsesWS | model=${config.model}`;
-
-  function ensureHeaders() {
-    if (!headersSent && !reply.raw.headersSent) {
-      reply.raw.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        'Connection': 'keep-alive',
-        'X-Accel-Buffering': 'no',
+  try {
+    for (;;) {
+      const next = await stream.next();
+      if (next.done) {
+        result = next.value;
+        break;
+      }
+      abortSignal.throwIfAborted();
+      if (reply.raw.destroyed || reply.raw.writableEnded) {
+        throw new DOMException('Client aborted', 'AbortError');
+      }
+      if (!reply.raw.headersSent) {
+        reply.raw.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        });
+      }
+      const event = next.value;
+      if (isTerminalEvent(event)) streamFailure = classifyTerminalFailure(event);
+      stripFieldRecursively(event, 'instructions');
+      const frame = serverEventToSseFrame(event);
+      streamChunks.record(frame);
+      if (reply.raw.write(frame) === false) {
+        // Once upstream has sent its terminal event, its idle timer no longer
+        // protects this wait. A stalled client must not hold the bridge open.
+        const drainTimeout = new AbortController();
+        const timer = setTimeout(() => drainTimeout.abort(), SSE_DRAIN_TIMEOUT_MS);
+        timer.unref();
+        try {
+          await waitForDrain(reply.raw, AbortSignal.any([drainSignal, drainTimeout.signal]));
+        } finally {
+          clearTimeout(timer);
+        }
+        drainSignal.throwIfAborted();
+        if (drainTimeout.signal.aborted) {
+          reply.raw.destroy();
+          throw new DOMException('Downstream SSE drain timed out', 'AbortError');
+        }
+      }
+    }
+  } finally {
+    if (!result) {
+      // A downstream write failure must also release the paused upstream generator.
+      await stream.return({
+        tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 },
+        terminalEventReceived: false,
+        transportMode: 'http_sse_to_ws',
       });
-      headersSent = true;
     }
   }
 
-  function closeSocket(code?: number, reason?: string) {
-    if (closed) return;
-    closed = true;
-    try {
-      upstreamSocket.close(code, reason);
-    } catch (_e) {
-      // Best-effort teardown: socket may already be closed/destroyed.
-    }
-  }
+  abortSignal.throwIfAborted();
+  if (!result.terminalEventReceived) throw new StreamTruncatedError('Upstream WebSocket closed before terminal event');
+  if (reply.raw.destroyed || reply.raw.writableEnded) throw new DOMException('Client aborted', 'AbortError');
+  reply.raw.write('data: [DONE]\n\n');
+  reply.raw.end();
 
-  function writeSse(event: any) {
-    ensureHeaders();
-    const eventName = typeof event?.type === 'string' ? event.type : undefined;
-    const prefix = eventName ? `event: ${eventName}\n` : '';
-    const data = `${prefix}data: ${JSON.stringify(event)}\n\n`;
-    streamChunks.record(data);
-    reply.raw.write(data);
-  }
-
-  let abortHandler: (() => void) | undefined;
-  if (abortSignal) {
-    abortHandler = () => {
-      closeSocket(1000, 'aborted');
-    };
-    if (abortSignal.aborted) {
-      abortHandler();
-    } else {
-      abortSignal.addEventListener('abort', abortHandler, { once: true });
-    }
-  }
-
-  return new Promise<StreamTokenUsage>((resolve, reject) => {
-    const connectTimeout = setTimeout(() => {
-      closeSocket();
-      reject(new Error('WebSocket connection timeout'));
-    }, WS_CONNECT_TIMEOUT_MS);
-
-    onSocketEvent(upstreamSocket, 'open', () => {
-      clearTimeout(connectTimeout);
-      upstreamSocket.send(JSON.stringify(createEvent));
-    });
-
-    onSocketEvent(upstreamSocket, 'message', (data, _isBinary) => {
-      if (closed) return;
-
-      if (tffbMs === undefined) {
-        tffbMs = Date.now() - startTime;
-      }
-
-      let messageStr: string;
-      if (Buffer.isBuffer(data)) {
-        messageStr = data.toString('utf-8');
-      } else if (typeof data === 'string') {
-        messageStr = data;
-      } else if (data instanceof ArrayBuffer) {
-        messageStr = Buffer.from(data).toString('utf-8');
-      } else if (ArrayBuffer.isView(data)) {
-        messageStr = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('utf-8');
-      } else {
-        messageStr = Buffer.concat(data).toString('utf-8');
-      }
-
-      let event: any;
-      try {
-        event = JSON.parse(messageStr);
-      } catch {
-        memoryLogger.warn(`${logPrefix} | Invalid JSON from upstream WS: ${messageStr.slice(0, 200)}`, 'ResponsesWS');
-        return;
-      }
-
-      try {
-        stripFieldRecursively(event, 'instructions');
-      } catch {
-        // Cosmetic field strip must never drop an upstream event.
-      }
-
-      writeSse(event);
-
-      const usage = event?.usage ?? event?.response?.usage;
-      if (usage) {
-        const norm = normalizeUsageCounts(usage);
-        if (typeof norm.promptTokens === 'number' && norm.promptTokens > 0) promptTokens = norm.promptTokens;
-        if (typeof norm.completionTokens === 'number' && norm.completionTokens > 0) completionTokens = norm.completionTokens;
-        if (typeof norm.totalTokens === 'number' && norm.totalTokens > 0) {
-          totalTokens = norm.totalTokens;
-        } else if (promptTokens > 0 || completionTokens > 0) {
-          totalTokens = promptTokens + completionTokens;
-        }
-        if (typeof norm.cachedTokens === 'number' && norm.cachedTokens > 0) cachedTokens = norm.cachedTokens;
-      }
-
-      const eventType = event?.type;
-      if (TERMINAL_EVENT_TYPES.has(eventType)) {
-        terminalEventReceived = true;
-        closeSocket();
-        if (!reply.raw.writableEnded) {
-          reply.raw.write('data: [DONE]\n\n');
-          reply.raw.end();
-        }
-        resolve({
-          promptTokens,
-          completionTokens,
-          totalTokens,
-          cachedTokens,
-          streamChunks: streamChunks.chunks,
-          tffbMs,
-        });
-      }
-    });
-
-    onSocketEvent(upstreamSocket, 'error', (err) => {
-      clearTimeout(connectTimeout);
-      closeSocket();
-      reject(new Error(`Upstream WebSocket error: ${socketErrorMessage(err)}`));
-    });
-
-    onSocketEvent(upstreamSocket, 'close', (_code, _reason) => {
-      clearTimeout(connectTimeout);
-      if (!closed) {
-        closed = true;
-        if (!terminalEventReceived && !abortSignal?.aborted) {
-          reject(new Error('Upstream WebSocket closed before terminal event'));
-          return;
-        }
-        if (!reply.raw.writableEnded) {
-          reply.raw.write('data: [DONE]\n\n');
-          reply.raw.end();
-        }
-        resolve({
-          promptTokens,
-          completionTokens,
-          totalTokens,
-          cachedTokens,
-          streamChunks: streamChunks.chunks,
-          tffbMs,
-        });
-      }
-    });
-  }).finally(() => {
-    if (abortHandler && abortSignal) {
-      abortSignal.removeEventListener('abort', abortHandler);
-    }
-  });
+  return {
+    ...result.tokenUsage,
+    streamChunks: streamChunks.chunks,
+    tffbMs: result.tffbMs,
+    ...(streamFailure && { streamFailed: true, streamFailure }),
+  };
 }

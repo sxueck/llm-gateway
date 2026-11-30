@@ -5,7 +5,10 @@
     class="quota-modal"
     :style="{ width: '760px', maxWidth: '92vw' }"
     :segmented="{ content: 'soft', footer: 'soft' }"
-    @update:show="(value: boolean) => emit('update:show', value)"
+    :closable="!mutating"
+    :mask-closable="!mutating"
+    :close-on-esc="!mutating"
+    @update:show="(value: boolean) => { if (!mutating) emit('update:show', value) }"
   >
     <template #header>
       <VirtualKeyQuotaInfo
@@ -18,7 +21,7 @@
       <div class="quota-config">
         <div class="quota-config-line">
           <span class="quota-config-label">{{ t('virtualKeys.quotas.periodLabel') }}</span>
-          <n-radio-group v-model:value="period" size="small">
+          <n-radio-group v-model:value="period" size="small" :disabled="busy">
             <n-radio-button value="daily">{{ t('virtualKeys.quotas.periodDaily') }}</n-radio-button>
             <n-radio-button value="weekly">{{ t('virtualKeys.quotas.periodWeekly') }}</n-radio-button>
           </n-radio-group>
@@ -28,7 +31,7 @@
           </template>
         </div>
         <div v-if="!singleKeyId" class="quota-config-line">
-          <n-radio-group v-model:value="scope" size="small">
+          <n-radio-group v-model:value="scope" size="small" :disabled="busy">
             <n-space :size="16">
               <n-radio value="selected" :disabled="liveSelectedIds.length === 0">
                 {{ t('virtualKeys.quotas.scopeSelected', { n: liveSelectedIds.length }) }}
@@ -47,17 +50,17 @@
       <n-alert v-if="usageError" type="warning" style="margin-bottom: 8px">
         <div class="quota-usage-error">
           <span>{{ t('virtualKeys.quotas.loadError', { message: usageError }) }}</span>
-          <n-button size="tiny" :loading="usageLoading" @click="refreshUsage">
+          <n-button size="tiny" :loading="usageLoading" :disabled="busy" @click="refreshUsage">
             {{ t('virtualKeys.quotas.retry') }}
           </n-button>
         </div>
       </n-alert>
 
-      <div v-if="rows.length > 0" class="quota-row quota-row-head" :class="{ 'no-usage': !usageKeyId }">
+      <div v-if="rows.length > 0" class="quota-row quota-row-head" :class="{ 'is-batch': !singleKeyId }">
         <span>{{ t('virtualKeys.quotas.colModel') }}</span>
-        <span>{{ t('virtualKeys.quotas.colOp') }}</span>
+        <span v-if="!singleKeyId">{{ t('virtualKeys.quotas.colOp') }}</span>
         <span>{{ t('virtualKeys.quotas.colLimit') }}</span>
-        <span v-if="usageKeyId">{{
+        <span v-if="singleKeyId">{{
           t(period === 'daily' ? 'virtualKeys.quotas.colUsageDaily' : 'virtualKeys.quotas.colUsageWeekly')
         }}</span>
         <span></span>
@@ -69,10 +72,11 @@
             v-for="(row, index) in rows"
             :key="index"
             class="quota-row"
-            :class="{ 'no-usage': !usageKeyId }"
+            :class="{ 'is-batch': !singleKeyId }"
           >
             <n-select
               v-model:value="row.model"
+              :disabled="busy || (singleKeyId !== null && isSaved(row))"
               :options="modelOptions"
               :placeholder="t('virtualKeys.quotas.modelPlaceholder')"
               filterable
@@ -80,22 +84,25 @@
               size="small"
               class="quota-cell-model"
             />
-            <n-radio-group v-model:value="row.op" size="small">
+            <n-radio-group v-if="!singleKeyId" v-model:value="row.op" size="small" :disabled="busy">
               <n-radio-button value="set">{{ t('virtualKeys.quotas.opSet') }}</n-radio-button>
               <n-radio-button value="remove">{{ t('virtualKeys.quotas.opRemove') }}</n-radio-button>
             </n-radio-group>
             <n-input-number
               v-model:value="row.limitMillions"
               :min="VK_QUOTA_MIN_MILLIONS"
-              :step="1"
-              :disabled="row.op === 'remove'"
+              :step="0.001"
+              :disabled="busy || row.op === 'remove'"
               :placeholder="t('virtualKeys.quotas.limitPlaceholder')"
               size="small"
               class="quota-cell-limit"
             >
               <template #suffix>M</template>
             </n-input-number>
-            <span v-if="usageKeyId" class="quota-usage" :class="{ 'is-over': isOverLimit(row) }">
+            <span v-if="singleKeyId && row.op === 'remove'" class="quota-usage">
+              {{ t('virtualKeys.quotas.pendingRemoval') }}
+            </span>
+            <span v-else-if="singleKeyId" class="quota-usage" :class="{ 'is-over': isOverLimit(row) }">
               {{
                 usageOf(row)
                   ? t(period === 'daily' ? 'virtualKeys.quotas.usageDaily' : 'virtualKeys.quotas.usageWeekly', {
@@ -106,17 +113,32 @@
                   : ''
               }}
             </span>
-            <n-button
-              size="tiny"
-              quaternary
-              type="error"
-              :aria-label="t('virtualKeys.quotas.removeRow')"
-              @click="rows.splice(index, 1)"
-            >
-              {{ t('virtualKeys.quotas.removeRow') }}
-            </n-button>
+            <div class="quota-actions">
+              <n-popconfirm
+                v-if="usageKeyId && isSaved(row) && row.op === 'set'"
+                :positive-text="t('virtualKeys.quotas.resetUsage')"
+                :negative-text="t('virtualKeys.cancel')"
+                @positive-click="resetUsage(row.model)"
+              >
+                <template #trigger>
+                  <n-button size="tiny" :disabled="busy">{{ t('virtualKeys.quotas.resetUsage') }}</n-button>
+                </template>
+                <div class="quota-reset-confirm">
+                  {{ t('virtualKeys.quotas.resetConfirm', { model: row.model, period: t(period === 'daily' ? 'virtualKeys.quotas.periodDaily' : 'virtualKeys.quotas.periodWeekly') }) }}
+                </div>
+              </n-popconfirm>
+              <n-button
+                size="tiny"
+                quaternary
+                :type="isSaved(row) && row.op === 'remove' ? 'default' : 'error'"
+                :disabled="busy"
+                @click="toggleRemove(index)"
+              >
+                {{ t(removeLabel(row)) }}
+              </n-button>
+            </div>
           </div>
-          <div v-if="rows.length === 0 && !usageLoading" class="quota-empty">
+          <div v-if="rows.length === 0 && !usageLoading && !usageError" class="quota-empty">
             {{
               usageKeyId
                 ? t('virtualKeys.quotas.noQuotas')
@@ -126,16 +148,17 @@
         </div>
       </n-spin>
 
-      <n-button size="small" dashed style="margin-top: 8px" @click="addRow">
+      <div v-if="singleKeyId && rows.some(isSaved)" class="quota-hint">{{ t('virtualKeys.quotas.deleteHint') }}</div>
+      <n-button size="small" dashed style="margin-top: 8px" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="addRow">
         {{ t('virtualKeys.quotas.addRow') }}
       </n-button>
     </div>
     <template #footer>
       <n-space justify="end" :size="8">
-        <n-button size="small" @click="emit('update:show', false)">
+        <n-button size="small" :disabled="mutating" @click="emit('update:show', false)">
           {{ t('virtualKeys.cancel') }}
         </n-button>
-        <n-button type="primary" size="small" :loading="submitting" @click="handleSubmit">
+        <n-button type="primary" size="small" :loading="submitting" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="handleSubmit">
           {{ t('virtualKeys.quotas.submit') }}
         </n-button>
       </n-space>
@@ -152,6 +175,7 @@ import {
   NButton,
   NInputNumber,
   NModal,
+  NPopconfirm,
   NRadioButton,
   NRadioGroup,
   NRadio,
@@ -170,6 +194,7 @@ import {
   type VirtualKeyQuotaRow,
   type VirtualKeyQuotaRowUsage
 } from '@/utils/virtual-key-quota'
+import { changedQuotaUpserts, removeEditorRow } from '@/utils/virtual-key-quota-editor'
 import { formatTokenNumber } from '@/utils/format'
 import type { VirtualKey } from '@/types'
 import VirtualKeyQuotaInfo from '@/components/VirtualKeyQuotaInfo.vue'
@@ -186,7 +211,7 @@ const props = defineProps<{
   singleKeyId: string | null
 }>()
 
-const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
+const emit = defineEmits<{ (e: 'update:show', value: boolean): void; (e: 'quota-changed'): void }>()
 
 const { t } = useI18n()
 const message = useMessage()
@@ -198,8 +223,16 @@ const scope = ref<'selected' | 'all'>('selected')
 // submit payload) is scoped to exactly one period at a time.
 const period = ref<VirtualKeyQuotaPeriod>('daily')
 const infoOpen = ref(false)
-const rows = ref<VirtualKeyQuotaRow[]>([])
+type EditorRow = VirtualKeyQuotaRow & { persistedModel?: string }
+type Draft = { rows: EditorRow[]; baseline: Record<string, number>; loaded: boolean }
+const newDraft = (): Draft => ({ rows: [], baseline: {}, loaded: false })
+const drafts = ref<Record<VirtualKeyQuotaPeriod, Draft>>({ daily: newDraft(), weekly: newDraft() })
+const currentDraft = computed(() => drafts.value[period.value])
+const rows = computed(() => currentDraft.value.rows)
 const submitting = ref(false)
+const resetting = ref(false)
+const mutating = computed(() => submitting.value || resetting.value)
+const busy = computed(() => mutating.value || usageLoading.value)
 
 const keysById = computed(() => new Map(props.virtualKeys.map((key) => [key.id, key])))
 
@@ -223,13 +256,11 @@ const singleKeyName = computed(
 
 // Usage display is only meaningful for exactly one target key; in batch mode
 // per-model usage would be a misleading mix of every key's counters.
-const usageKeyId = computed(() =>
-  effectiveIds.value.length === 1 ? effectiveIds.value[0] : null
-)
+const usageKeyId = computed(() => props.singleKeyId && effectiveIds.value.length === 1 ? props.singleKeyId : null)
 
 const usageLoading = ref(false)
 const usageError = ref('')
-const usageByModel = ref<Record<string, VirtualKeyQuotaRowUsage>>({})
+const usageByModel = ref(new Map<string, VirtualKeyQuotaRowUsage>())
 // Latest-fetch guard: a slow response for a previous key/scope must not
 // overwrite the rows shown for the current one.
 let usageToken = 0
@@ -240,17 +271,22 @@ async function refreshUsage() {
   const mine = ++usageToken
   usageLoading.value = true
   usageError.value = ''
+  usageByModel.value = new Map()
   try {
     const response = await virtualKeyApi.getQuotas(id, period.value)
     if (mine !== usageToken) return
-    const map: Record<string, VirtualKeyQuotaRowUsage> = {}
-    for (const quota of response.quotas ?? []) {
-      map[quota.model] = { usedTokens: quota.usedTokens ?? 0, requestCount: quota.requestCount ?? 0 }
-    }
-    usageByModel.value = map
+    usageByModel.value = new Map(response.quotas.map((quota) => [quota.model, {
+      usedTokens: quota.usedTokens,
+      requestCount: quota.requestCount
+    }]))
     // Prefill only while untouched: user-added rows are never clobbered by a
     // late fetch (reopen, retry or single-target scope switch).
-    if (rows.value.length === 0) rows.value = quotaRowsFromServer(response.quotas ?? [])
+    if (!currentDraft.value.loaded) {
+      const loaded = quotaRowsFromServer(response.quotas ?? [])
+      currentDraft.value.rows = loaded.map((row) => ({ ...row, persistedModel: row.model }))
+      currentDraft.value.baseline = Object.fromEntries(loaded.map((row) => [row.model, row.limitMillions as number]))
+      currentDraft.value.loaded = true
+    }
   } catch (error: any) {
     if (mine !== usageToken) return
     usageError.value = error?.message || String(error ?? 'unknown')
@@ -263,8 +299,7 @@ function reset() {
   scope.value = liveSelectedIds.value.length > 0 ? 'selected' : 'all'
   period.value = 'daily'
   infoOpen.value = false
-  rows.value = []
-  submitting.value = false
+  drafts.value = { daily: newDraft(), weekly: newDraft() }
   usageError.value = ''
 }
 
@@ -286,7 +321,7 @@ watch(
     if (!open || !usageKeyId.value) {
       usageToken++
       usageLoading.value = false
-      usageByModel.value = {}
+      usageByModel.value = new Map()
       return
     }
     void refreshUsage()
@@ -294,17 +329,10 @@ watch(
   { immediate: true }
 )
 
-// Switching between two different single keys invalidates the prefilled rows:
-// they mirror one key's stored quotas, not an arbitrary upsert template. The
-// same holds for the counting window — rows prefilled (or typed) against one
-// period must never be silently resubmitted against the other limit.
-watch(usageKeyId, (id, previous) => {
-  if (id && previous && id !== previous) rows.value = []
-})
-
-watch(period, (next, previous) => {
-  if (next !== previous) rows.value = []
-})
+// A different key must never inherit another key's persisted baseline.
+watch(() => props.singleKeyId, (id, previous) => {
+  if (id !== previous) drafts.value = { daily: newDraft(), weekly: newDraft() }
+}, { flush: 'sync' })
 
 const modelOptions = computed(() => {
   const seen = new Set<string>()
@@ -320,13 +348,46 @@ const modelOptions = computed(() => {
   return options
 })
 
+function isSaved(row: EditorRow) {
+  return !!props.singleKeyId && !!row.persistedModel
+}
+
+function removeLabel(row: EditorRow) {
+  if (!isSaved(row)) return 'virtualKeys.quotas.removeRow'
+  return row.op === 'remove' ? 'virtualKeys.quotas.undoRemove' : 'virtualKeys.quotas.deleteQuota'
+}
+
+function toggleRemove(index: number) {
+  const row = rows.value[index]
+  if (isSaved(row) && row.op === 'remove') row.op = 'set'
+  else removeEditorRow(rows.value, index, isSaved(row) ? currentDraft.value.baseline : {})
+}
+
+async function resetUsage(model: string) {
+  const virtualKeyId = usageKeyId.value
+  if (!virtualKeyId || busy.value) return
+  resetting.value = true
+  try {
+    const response = await virtualKeyApi.resetQuotaUsage({ virtualKeyId, model, period: period.value })
+    if (!response.success) throw new Error(t('virtualKeys.quotas.resetFailed'))
+    emit('quota-changed')
+    message.success(t('virtualKeys.quotas.resetSuccess'))
+  } catch (error: any) {
+    message.error(error?.message || String(error ?? 'unknown'))
+    return
+  } finally {
+    resetting.value = false
+  }
+  await refreshUsage()
+}
+
 function addRow() {
   rows.value.push(createQuotaRow('set'))
 }
 
 function usageOf(row: VirtualKeyQuotaRow): VirtualKeyQuotaRowUsage | null {
   if (!usageKeyId.value) return null
-  return usageByModel.value[row.model] ?? null
+  return usageByModel.value.get(row.model) ?? null
 }
 
 function isOverLimit(row: VirtualKeyQuotaRow): boolean {
@@ -336,7 +397,10 @@ function isOverLimit(row: VirtualKeyQuotaRow): boolean {
 }
 
 async function handleSubmit() {
-  const result = buildQuotaUpserts(rows.value)
+  if (busy.value) return
+  const result = props.singleKeyId
+    ? changedQuotaUpserts(rows.value, currentDraft.value.baseline)
+    : buildQuotaUpserts(rows.value)
   if (!result.ok) {
     message.error(
       result.reason === 'duplicate-model'
@@ -354,22 +418,37 @@ async function handleSubmit() {
     return
   }
 
+  const body: VirtualKeyQuotaBulkRequest = {
+    virtualKeyIds: effectiveIds.value,
+    quotas: result.upserts
+  }
+  // 'daily' is the server default; only weekly needs the explicit field.
+  if (period.value === 'weekly') body.period = 'weekly'
   submitting.value = true
   try {
-    const body: VirtualKeyQuotaBulkRequest = {
-      virtualKeyIds: effectiveIds.value,
-      quotas: result.upserts
-    }
-    // 'daily' is the server default; only weekly needs the explicit field.
-    if (period.value === 'weekly') body.period = 'weekly'
     await virtualKeyApi.updateQuotasBulk(body)
-    message.success(t('virtualKeys.quotas.saveSuccess', { n: effectiveIds.value.length }))
-    emit('update:show', false)
   } catch (error: any) {
     message.error(error?.message || String(error ?? 'unknown'))
+    return
   } finally {
     submitting.value = false
   }
+
+  message.success(t('virtualKeys.quotas.saveSuccess', { n: body.virtualKeyIds.length }))
+  const other = drafts.value[period.value === 'daily' ? 'weekly' : 'daily']
+  const otherChanges = props.singleKeyId ? changedQuotaUpserts(other.rows, other.baseline) : buildQuotaUpserts(other.rows)
+  const hasOtherDraft = other.rows.some((row) => !row.model?.trim()) || !otherChanges.ok || otherChanges.upserts.length > 0
+  if (!hasOtherDraft) {
+    emit('update:show', false)
+    return
+  }
+
+  // Reload the saved period without touching the other draft. If the read
+  // fails, leave this period unloaded so retry only repeats the GET.
+  drafts.value[period.value] = newDraft()
+  emit('quota-changed')
+  message.info(t('virtualKeys.quotas.otherDraftKept'))
+  if (props.singleKeyId) await refreshUsage()
 }
 </script>
 
@@ -429,14 +508,19 @@ async function handleSubmit() {
 
 .quota-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.3fr) auto minmax(110px, 150px) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(104px, 128px) minmax(0, 1fr) 156px;
   gap: 8px;
   align-items: center;
 }
 
-/* Batch scope: no usage column, keep head and rows on one shared 4-column grid. */
-.quota-row.no-usage {
-  grid-template-columns: minmax(180px, 1.3fr) auto minmax(110px, 150px) auto;
+.quota-row.is-batch {
+  grid-template-columns: minmax(0, 1.3fr) 112px minmax(104px, 128px) 100px;
+}
+
+.quota-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
 .quota-row-head {
@@ -463,9 +547,34 @@ async function handleSubmit() {
   font-weight: 600;
 }
 
+.quota-reset-confirm {
+  max-width: min(330px, 64vw);
+  overflow-wrap: anywhere;
+}
+
+.quota-hint {
+  font-size: 12px;
+  color: var(--color-neutral-700);
+}
+
 .quota-empty {
   font-size: 12px;
   color: var(--color-neutral-700);
   padding: 12px 0;
+}
+
+@media (max-width: 620px) {
+  .quota-row, .quota-row.is-batch {
+    grid-template-columns: minmax(104px, 1fr) minmax(0, 1fr);
+    padding-block: 6px;
+  }
+
+  .quota-row-head {
+    display: none;
+  }
+
+  .quota-cell-model, .quota-actions {
+    grid-column: 1 / -1;
+  }
 }
 </style>

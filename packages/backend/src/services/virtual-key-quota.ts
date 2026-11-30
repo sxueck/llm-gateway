@@ -5,7 +5,11 @@ import {
   virtualKeyModelQuotaDb,
   virtualKeyModelUsageDb,
 } from "../db/index.js";
-import type { VirtualKeyModelUsageDelta } from "../db/repositories/virtual-key-quota.repository.js";
+import type {
+  VirtualKeyModelUsageDelta,
+  VirtualKeyModelUsageTotals,
+  VirtualKeyQuotaPeriod,
+} from "../db/repositories/virtual-key-quota.repository.js";
 import {
   getDateKey,
   getDayStartOfDateKeyInTz,
@@ -30,7 +34,7 @@ function weekDates(date: string): string[] {
 
 export interface VirtualKeyQuotaVerdict {
   allowed: boolean;
-  period?: "daily" | "weekly";
+  period?: VirtualKeyQuotaPeriod;
   virtualKeyId: string;
   model: string;
   /** 0 = 未配置额度（不限制）。 */
@@ -52,9 +56,8 @@ export interface VirtualKeyQuotaEntry {
 }
 
 interface DayCell {
-  /** Committed day total as last known from the table. */
-  dbTokens: number;
-  dbRequests: number;
+  /** Committed day totals and independent reset baselines last read from the table. */
+  db: VirtualKeyModelUsageTotals;
   /** Recorded here, not yet handed to a write. */
   pendingTokens: number;
   pendingRequests: number;
@@ -149,8 +152,7 @@ class VirtualKeyQuotaService {
     let cell = this.cells.get(key);
     if (!cell) {
       cell = {
-        dbTokens: 0,
-        dbRequests: 0,
+        db: this.committedUsage(),
         pendingTokens: 0,
         pendingRequests: 0,
         inFlightTokens: 0,
@@ -164,12 +166,25 @@ class VirtualKeyQuotaService {
     return cell;
   }
 
-  private totalTokensOf(cell: DayCell): number {
-    return cell.dbTokens + cell.pendingTokens + cell.inFlightTokens;
+  private committedUsage(stored?: VirtualKeyModelUsageTotals): VirtualKeyModelUsageTotals {
+    return {
+      consumedTokens: stored?.consumedTokens ?? 0,
+      requestCount: stored?.requestCount ?? 0,
+      dailyResetTokens: stored?.dailyResetTokens ?? 0,
+      dailyResetRequests: stored?.dailyResetRequests ?? 0,
+      weeklyResetTokens: stored?.weeklyResetTokens ?? 0,
+      weeklyResetRequests: stored?.weeklyResetRequests ?? 0,
+    };
   }
 
-  private totalRequestsOf(cell: DayCell): number {
-    return cell.dbRequests + cell.pendingRequests + cell.inFlightRequests;
+  private totalTokensOf(cell: DayCell, period: VirtualKeyQuotaPeriod): number {
+    const baseline = period === "daily" ? cell.db.dailyResetTokens : cell.db.weeklyResetTokens;
+    return cell.db.consumedTokens - baseline + cell.pendingTokens + cell.inFlightTokens;
+  }
+
+  private totalRequestsOf(cell: DayCell, period: VirtualKeyQuotaPeriod): number {
+    const baseline = period === "daily" ? cell.db.dailyResetRequests : cell.db.weeklyResetRequests;
+    return cell.db.requestCount - baseline + cell.pendingRequests + cell.inFlightRequests;
   }
 
   /**
@@ -267,8 +282,7 @@ class VirtualKeyQuotaService {
           model,
           date,
         );
-        cell.dbTokens = stored.consumedTokens;
-        cell.dbRequests = stored.requestCount;
+        if (!cell.loaded) cell.db = this.committedUsage(stored);
       } catch (e: any) {
         memoryLogger.warn(
           `虚拟密钥每日用量读取失败(按本进程已计量继续): keyId=${virtualKeyId} model=${model} date=${date} err=${e?.message || e}`,
@@ -344,8 +358,8 @@ class VirtualKeyQuotaService {
     const date = this.rollDay(now);
     const dates = configured.weekly > 0 ? weekDates(date) : [date];
     const cells = await Promise.all(dates.map((day) => this.ensureLoaded(day, virtualKeyId, model)));
-    const dailyUsed = this.totalTokensOf(cells[cells.length - 1]);
-    const weeklyUsed = cells.reduce((sum, cell) => sum + this.totalTokensOf(cell), 0);
+    const dailyUsed = this.totalTokensOf(cells[cells.length - 1], "daily");
+    const weeklyUsed = cells.reduce((sum, cell) => sum + this.totalTokensOf(cell, "weekly"), 0);
     const dailyLimit = Math.round(configured.daily * TOKENS_PER_M);
     const weeklyLimit = Math.round(configured.weekly * TOKENS_PER_M);
     const dailyBlocked = dailyLimit > 0 && dailyUsed >= dailyLimit;
@@ -394,9 +408,7 @@ class VirtualKeyQuotaService {
   async sync(): Promise<void> {
     if (this.syncing) return this.syncing;
     const pass = (async () => {
-      for (let attempt = 0; attempt < MAX_FLUSH_PASSES; attempt++) {
-        if (!(await this.flushPass())) break;
-      }
+      await this.drainPending();
       this.retireSettledCells();
       if (this.cells.size > 0) {
         await Promise.all(weekDates(this.day).map((date) => this.refreshDay(date)));
@@ -413,6 +425,12 @@ class VirtualKeyQuotaService {
 
   async flush(): Promise<void> {
     await this.sync();
+  }
+
+  private async drainPending(): Promise<void> {
+    for (let attempt = 0; attempt < MAX_FLUSH_PASSES; attempt++) {
+      if (!(await this.flushPass())) break;
+    }
   }
 
   /** Returns false when nothing was waiting. */
@@ -475,8 +493,8 @@ class VirtualKeyQuotaService {
         if (!cell) continue;
         cell.inFlightTokens -= delta.tokens;
         cell.inFlightRequests -= delta.requests;
-        cell.dbTokens += delta.tokens;
-        cell.dbRequests += delta.requests;
+        cell.db.consumedTokens += delta.tokens;
+        cell.db.requestCount += delta.requests;
       }
     } catch (e) {
       for (const cell of cells) cell.loaded = true;
@@ -509,8 +527,7 @@ class VirtualKeyQuotaService {
       if (!key.startsWith(`${date}|`)) continue;
       const { virtualKeyId, model } = this.splitKey(key);
       const row = byCell.get(`${virtualKeyId}|${model}`);
-      cell.dbTokens = row?.consumedTokens ?? 0;
-      cell.dbRequests = row?.requestCount ?? 0;
+      cell.db = this.committedUsage(row);
       cell.loaded = true;
     }
   }
@@ -524,6 +541,7 @@ class VirtualKeyQuotaService {
     now: number = Date.now(),
   ): Promise<VirtualKeyQuotaEntry[]> {
     const rows = await virtualKeyModelQuotaDb.getByVirtualKeyId(virtualKeyId);
+    if (rows.length) this.startSyncTimer();
     const date = this.rollDay(now);
     const entries: VirtualKeyQuotaEntry[] = [];
     for (const row of rows) {
@@ -532,14 +550,44 @@ class VirtualKeyQuotaService {
       entries.push({
         model: row.model,
         limitMillions: row.limitMillions ?? 0,
-        usedTokens: this.totalTokensOf(cell),
-        requestCount: this.totalRequestsOf(cell),
+        usedTokens: this.totalTokensOf(cell, "daily"),
+        requestCount: this.totalRequestsOf(cell, "daily"),
         weeklyLimitMillions: row.weeklyLimitMillions ?? null,
-        weeklyUsedTokens: cells.reduce((sum, item) => sum + this.totalTokensOf(item), 0),
-        weeklyRequestCount: cells.reduce((sum, item) => sum + this.totalRequestsOf(item), 0),
+        weeklyUsedTokens: cells.reduce((sum, item) => sum + this.totalTokensOf(item, "weekly"), 0),
+        weeklyRequestCount: cells.reduce((sum, item) => sum + this.totalRequestsOf(item, "weekly"), 0),
       });
     }
     return entries.sort((a, b) => b.usedTokens - a.usedTokens);
+  }
+
+  /** Advance just one quota baseline without deleting the underlying usage. */
+  async resetUsage(virtualKeyId: string, model: string, period: VirtualKeyQuotaPeriod): Promise<boolean> {
+    // No refresh or flush may replace the committed totals while we apply the reset.
+    while (this.syncing) await this.syncing;
+    let reset = false;
+    const pass = (async () => {
+      await this.drainPending();
+      const committed = await virtualKeyModelUsageDb.resetUsage(virtualKeyId, model, period, () => {
+        const today = getDateKey(Date.now());
+        return period === "daily" ? [today] : weekDates(today);
+      });
+      if (!committed) return;
+      this.rollDay(Date.now());
+      for (const date of committed.dates) {
+        const cell = this.cellFor(date, virtualKeyId, committed.model);
+        cell.db = this.committedUsage(committed.byDate.get(date));
+        cell.loaded = true;
+      }
+      this.startSyncTimer();
+      reset = true;
+    })();
+    this.syncing = pass;
+    try {
+      await pass;
+      return reset;
+    } finally {
+      if (this.syncing === pass) this.syncing = null;
+    }
   }
 
   async applyBulkQuotas(
@@ -583,8 +631,12 @@ class VirtualKeyQuotaService {
         if (!source) continue;
         const target = this.cells.get(toKey);
         if (target) {
-          target.dbTokens += source.dbTokens;
-          target.dbRequests += source.dbRequests;
+          target.db.consumedTokens += source.db.consumedTokens;
+          target.db.requestCount += source.db.requestCount;
+          target.db.dailyResetTokens += source.db.dailyResetTokens;
+          target.db.dailyResetRequests += source.db.dailyResetRequests;
+          target.db.weeklyResetTokens += source.db.weeklyResetTokens;
+          target.db.weeklyResetRequests += source.db.weeklyResetRequests;
           target.pendingTokens += source.pendingTokens;
           target.pendingRequests += source.pendingRequests;
           target.inFlightTokens += source.inFlightTokens;

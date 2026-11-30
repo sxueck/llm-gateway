@@ -74,6 +74,11 @@ export const virtualKeyApi = {
     return request.get(VIRTUAL_KEYS_QUOTAS_PATH, { params });
   },
 
+  /** Reset usage independently of quota configuration. */
+  resetQuotaUsage(data: { virtualKeyId: string; model: string; period: VirtualKeyQuotaPeriod }): Promise<{ success: boolean }> {
+    return request.post(`${VIRTUAL_KEYS_QUOTAS_PATH}/reset-usage`, data);
+  },
+
   /** Bulk upsert; the response is not consumed — re-read usage via getQuotas. */
   updateQuotasBulk(data: VirtualKeyQuotaBulkRequest): Promise<unknown> {
     return request.put(`${VIRTUAL_KEYS_QUOTAS_PATH}/bulk`, data);

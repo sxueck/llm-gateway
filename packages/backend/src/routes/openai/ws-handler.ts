@@ -22,17 +22,15 @@ import {
   ERROR_TYPES,
   WS_CLOSE_CODES,
 } from "../../services/responses-transport/index.js";
+import { isNormalTerminalEventType } from "../../services/responses-transport/helpers.js";
 import { resolveTransportMode } from "../../services/responses-transport/mode-resolver.js";
 import { runResponsesTransport } from "../../services/responses-transport/orchestrator.js";
-import { writeEventsToWebSocket } from "../../services/responses-transport/downstream-ws-writer.js";
+import { sendResponsesWsFrame, writeEventsToWebSocket } from "../../services/responses-transport/downstream-ws-writer.js";
 import type {
   NormalizedResponsesRequest,
   ResponsesStreamResult,
 } from "../../services/responses-transport/types.js";
-import {
-  CLIENT_ABORTED_MESSAGE,
-  isClientAbort,
-} from "../../utils/client-abort.js";
+import { CLIENT_ABORTED_MESSAGE } from "../../utils/client-abort.js";
 
 export interface WsTurnConfig {
   provider: any;
@@ -128,6 +126,7 @@ export async function handleResponsesWebSocket(
 
     function resetIdleTimer() {
       if (idleTimer) clearTimeout(idleTimer);
+      if (inFlight || socket.readyState !== WebSocket.OPEN) return;
       idleTimer = setTimeout(() => {
         try {
           if (socket.readyState === WebSocket.OPEN) {
@@ -142,8 +141,8 @@ export async function handleResponsesWebSocket(
       }, idleTimeoutMs);
     }
 
-    async function handleCancel() {
-      if (!inFlight) {
+    function handleCancel() {
+      if (!activeAbortController) {
         sendGatewayError(
           socket,
           "No response is in progress",
@@ -156,10 +155,10 @@ export async function handleResponsesWebSocket(
         `${logPrefix} | Cancelling in-flight response`,
         "WebSocket",
       );
-      if (activeAbortController) {
-        activeAbortController.abort();
-      }
-      // The orchestrator will emit response.cancelled or error and return.
+      activeAbortController.abort(errorFromGatewayPayload(
+        "Response cancelled",
+        ERROR_CODES.RESPONSE_CANCELLED,
+      ));
     }
 
     async function handleResponseCreate(requestBody: any) {
@@ -184,11 +183,22 @@ export async function handleResponsesWebSocket(
       }
 
       inFlight = true;
+      resetIdleTimer();
       const turnStartTime = Date.now();
       const abortController = new AbortController();
       activeAbortController = abortController;
-      const closeAbortHandler = () => abortController.abort();
+      let clientDisconnected = false;
+      const closeAbortHandler = () => {
+        clientDisconnected = true;
+        abortController.abort();
+      };
       socket.once("close", closeAbortHandler);
+      const maxDurationTimer = setTimeout(() => {
+        abortController.abort(errorFromGatewayPayload(
+          "Maximum response duration exceeded",
+          ERROR_CODES.MAX_DURATION,
+        ));
+      }, maxDurationMs);
 
       let result: ResponsesStreamResult | undefined;
       let success = false;
@@ -196,12 +206,12 @@ export async function handleResponsesWebSocket(
 
       try {
         const normalizedRequest = normalizeResponseCreate(requestBody);
-        turnConfig = await resolveWebSocketTurnConfig(
-          request,
-          virtualKey,
-          virtualKeyValue,
-          normalizedRequest,
+        const signal = abortController.signal;
+        turnConfig = await waitForTurnConfig(
+          resolveWebSocketTurnConfig(request, virtualKey, virtualKeyValue, normalizedRequest, signal),
+          signal,
         );
+        signal.throwIfAborted();
         const { protocolConfig, path, providerId } = turnConfig;
         const providerLogPrefix = `${logPrefix} | provider=${providerId}`;
         const mode = resolveTransportMode(
@@ -214,32 +224,24 @@ export async function handleResponsesWebSocket(
           "WebSocket",
         );
 
-        const maxDurationTimer =
-          maxDurationMs > 0
-            ? setTimeout(() => {
-                memoryLogger.info(
-                  `${providerLogPrefix} | Max duration reached, aborting`,
-                  "WebSocket",
-                );
-                abortController.abort();
-              }, maxDurationMs)
-            : undefined;
-
-        try {
-          const eventStream = runResponsesTransport(
-            mode,
-            protocolConfig,
-            normalizedRequest,
-            abortController.signal,
+        const eventStream = runResponsesTransport(
+          mode,
+          protocolConfig,
+          normalizedRequest,
+          abortController.signal,
+        );
+        result = await writeEventsToWebSocket(eventStream, {
+          socket,
+          closeOnTerminal: false,
+        });
+        if (!result.terminalEventReceived) {
+          abortController.signal.throwIfAborted();
+          throw errorFromGatewayPayload(
+            "Upstream stream ended before a terminal event",
+            ERROR_CODES.UPSTREAM_STREAM_CLOSED,
           );
-          result = await writeEventsToWebSocket(eventStream, {
-            socket,
-            closeOnTerminal: false,
-          });
-          success = result.terminalEventReceived;
-        } finally {
-          if (maxDurationTimer) clearTimeout(maxDurationTimer);
         }
+        success = isNormalTerminalEventType(result.terminalEventType);
 
         const duration = Date.now() - turnStartTime;
 
@@ -283,6 +285,7 @@ export async function handleResponsesWebSocket(
             : { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
           cachedTokens: result?.tokenUsage.cachedTokens,
           status: success ? "success" : "error",
+          errorMessage: success ? undefined : `Upstream returned ${result.terminalEventType}`,
           responseTime: duration,
           tffbMs: result?.tffbMs,
           requestType: "openai-responses-ws",
@@ -290,18 +293,10 @@ export async function handleResponsesWebSocket(
           userAgent: requestUserAgent,
         });
       } catch (err: any) {
-        memoryLogger.error(
-          `${logPrefix} | Response error: ${err?.message || String(err)}`,
-          "WebSocket",
-        );
-
+        const error = abortController.signal.aborted ? abortController.signal.reason : err;
+        const message = clientDisconnected ? CLIENT_ABORTED_MESSAGE : error?.message || "Response error";
+        memoryLogger.error(`${logPrefix} | Response error: ${message}`, "WebSocket");
         const duration = Date.now() - turnStartTime;
-        // Client-gone turns get the unified literal message, never free text.
-        const clientAborted = isClientAbort(
-          err,
-          undefined,
-          socket.readyState !== WebSocket.OPEN,
-        );
         logApiRequestAsync({
           request,
           virtualKey,
@@ -314,26 +309,19 @@ export async function handleResponsesWebSocket(
           tokenCount: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
           status: "error",
           responseTime: duration,
-          errorMessage: clientAborted ? CLIENT_ABORTED_MESSAGE : err?.message,
+          errorMessage: message,
           requestType: "openai-responses-ws",
           ip: requestIp,
           userAgent: requestUserAgent,
         });
 
-        if (socket.readyState === WebSocket.OPEN) {
-          try {
-            socket.send(
-              JSON.stringify(
-                buildErrorEvent(
-                  err?.message || "Response error",
-                  err?.code || ERROR_CODES.HANDLER_ERROR,
-                ),
-              ),
-            );
-          } catch (_e) {}
-          socket.close(WS_CLOSE_CODES.INTERNAL_ERROR, "response_error");
-        }
+        sendGatewayError(
+          socket,
+          message,
+          typeof error?.code === "string" ? error.code : ERROR_CODES.HANDLER_ERROR,
+        );
       } finally {
+        clearTimeout(maxDurationTimer);
         socket.off("close", closeAbortHandler);
         inFlight = false;
         activeAbortController = undefined;
@@ -361,7 +349,7 @@ export async function handleResponsesWebSocket(
       if (clientEvent.type === "response.create") {
         await handleResponseCreate(clientEvent);
       } else if (clientEvent.type === "response.cancel") {
-        await handleCancel();
+        handleCancel();
       }
     }
 
@@ -406,18 +394,36 @@ export async function handleResponsesWebSocket(
   }
 }
 
+// Cancel the wait even when an in-progress database query cannot be cancelled.
+async function waitForTurnConfig(pending: Promise<WsTurnConfig>, signal: AbortSignal): Promise<WsTurnConfig> {
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([pending, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function resolveWebSocketTurnConfig(
   request: FastifyRequest,
   virtualKey: any,
   virtualKeyValue: string,
   normalizedRequest: NormalizedResponsesRequest,
+  signal?: AbortSignal,
 ): Promise<WsTurnConfig> {
+  signal?.throwIfAborted();
   const turnRequest = buildTurnRequest(request, normalizedRequest.body);
   const modelResult = await resolveModelAndProvider(
     virtualKey,
     turnRequest,
     virtualKeyValue,
   );
+  signal?.throwIfAborted();
 
   if ("code" in modelResult) {
     throw errorFromGatewayPayload(
@@ -434,6 +440,7 @@ export async function resolveWebSocketTurnConfig(
       : undefined;
   const quotaModel = addressedModelName ?? clientModel;
   const quota = await virtualKeyQuota.check(virtualKey.id, quotaModel);
+  signal?.throwIfAborted();
   if (!quota.allowed) {
     const weekly = quota.period === "weekly";
     memoryLogger.warn(
@@ -457,6 +464,7 @@ export async function resolveWebSocketTurnConfig(
     currentModel,
     "openai",
   );
+  signal?.throwIfAborted();
 
   if ("code" in configResult) {
     throw errorFromGatewayPayload(
@@ -523,7 +531,7 @@ function normalizedModelFromRequest(requestBody: any): string | undefined {
 function sendGatewayError(socket: WsWebSocket, message: string, code: string, type?: string) {
   if (socket.readyState !== WebSocket.OPEN) return;
   try {
-    socket.send(JSON.stringify(buildErrorEvent(message, code, type)));
+    sendResponsesWsFrame(socket, buildErrorEvent(message, code, type));
   } catch (_e) {}
 }
 
@@ -535,7 +543,7 @@ function sendErrorAndClose(
 ) {
   if (socket.readyState === WebSocket.OPEN) {
     try {
-      socket.send(JSON.stringify(buildErrorEvent(message, code)));
+      sendResponsesWsFrame(socket, buildErrorEvent(message, code));
     } catch (_e) {}
     try {
       socket.close(wsCloseCode, code);

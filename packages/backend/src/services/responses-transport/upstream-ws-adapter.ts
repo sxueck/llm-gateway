@@ -16,13 +16,15 @@ import type {
 } from '../responses-transport/types.js';
 import { deriveWebSocketUrl } from '../websocket-proxy.js';
 import { upstreamSslConfigService } from '../upstream-ssl-config.js';
-import { memoryLogger } from '../logger.js';
-import { isTerminalEvent } from '../responses-transport/helpers.js';
+import { isTerminalEvent } from './helpers.js';
 import { normalizeUsageCounts } from '../../utils/usage-normalizer.js';
+import { StreamIdleTimeoutError, StreamTruncatedError } from '../../utils/stream-guards.js';
 import { getProxyConfigFromEnv, getProxyUrlForTarget } from '../../utils/upstream-proxy.js';
 
-const WS_CONNECT_TIMEOUT_MS = 30000;
+const WS_CONNECT_TIMEOUT_MS = 30_000;
+const WS_IDLE_TIMEOUT_MS = 300_000;
 const MAX_QUEUE_DEPTH = 2048;
+const MAX_QUEUE_BYTES = 16 * 1024 * 1024;
 
 function resolveWsProxyUrl(wsUrl: string): string | null {
   // getProxyUrlForTarget understands http:/https: only; convert ws:/wss: first.
@@ -36,6 +38,7 @@ function createUpstreamWebSocket(
   skipVerify: boolean
 ): NodeWebSocket {
   const wsOptions: NodeWebSocket.ClientOptions = {
+    maxPayload: MAX_QUEUE_BYTES,
     headers: {
       'Authorization': `Bearer ${apiKey}`,
       'OpenAI-Beta': 'responses_websockets=2026-02-06',
@@ -54,8 +57,10 @@ function createUpstreamWebSocket(
 export async function* streamUpstreamWebSocket(
   config: ProtocolConfig,
   request: NormalizedResponsesRequest,
-  abortSignal: AbortSignal
+  abortSignal: AbortSignal,
+  onUpstreamFailure?: (error: Error) => void,
 ): AsyncGenerator<ResponsesServerEvent, ResponsesStreamResult, unknown> {
+  abortSignal.throwIfAborted();
   const baseUrl = config.baseUrl;
   if (!baseUrl) {
     throw new Error('Provider base URL is required for WebSocket streaming');
@@ -74,8 +79,12 @@ export async function* streamUpstreamWebSocket(
   // upstream WebSocket endpoints may not accept this field.
   delete createEvent.background;
 
+  const payload = JSON.stringify(createEvent);
   const skipVerify = upstreamSslConfigService.isSkipVerify();
   const upstreamSocket = createUpstreamWebSocket(wsUrl, apiKey, skipVerify);
+  const timeout = config.modelAttributes?.timeout;
+  const idleMs = typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0
+    ? timeout : WS_IDLE_TIMEOUT_MS;
 
   const startedAt = Date.now();
   let tffbMs: number | undefined;
@@ -85,112 +94,87 @@ export async function* streamUpstreamWebSocket(
   let cachedTokens = 0;
   let terminalEventReceived = false;
   let terminalEventType: string | undefined;
-  let closed = false;
-
-  const logPrefix = `UpstreamWS | model=${config.model}`;
-
-  function closeSocket(code?: number, reason?: string) {
-    if (closed) return;
-    closed = true;
-    try {
-      upstreamSocket.close(code, reason);
-    } catch (_e) {}
-  }
-
-  let abortHandler: (() => void) | undefined;
-  if (abortSignal) {
-    abortHandler = () => {
-      closeSocket(1001, 'aborted');
-    };
-    if (abortSignal.aborted) {
-      abortHandler();
-    } else {
-      abortSignal.addEventListener('abort', abortHandler, { once: true });
-    }
-  }
-
-  const messageQueue: ResponsesServerEvent[] = [];
-  let queueResolver: (() => void) | null = null;
+  const messageQueue: Array<{ event: ResponsesServerEvent; bytes: number }> = [];
+  let queuedBytes = 0;
+  let queueResolver: (() => void) | undefined;
   let finished = false;
-  let finishError: Error | null = null;
+  let finishError: Error | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function pushEvent(event: ResponsesServerEvent) {
-    if (messageQueue.length >= MAX_QUEUE_DEPTH) {
-      failStream(
-        new Error(`Upstream event queue overflow (limit ${MAX_QUEUE_DEPTH}): downstream consumer too slow`)
-      );
-      closeSocket(1001, 'queue_overflow');
-      return;
-    }
-    messageQueue.push(event);
-    if (queueResolver) {
-      queueResolver();
-      queueResolver = null;
-    }
+  function wakeConsumer() {
+    queueResolver?.();
+    queueResolver = undefined;
   }
 
-  function finishStream() {
+  function finish(error?: Error) {
     if (finished) return;
     finished = true;
-    if (queueResolver) {
-      queueResolver();
-      queueResolver = null;
-    }
+    finishError = error;
+    clearTimeout(connectTimer);
+    clearTimeout(idleTimer);
+    wakeConsumer();
+    if (error) upstreamSocket.terminate();
+    else upstreamSocket.close();
   }
 
-  function failStream(err: Error) {
+  function failUpstream(error: Error) {
     if (finished) return;
-    finishError = err;
-    finished = true;
-    if (queueResolver) {
-      queueResolver();
-      queueResolver = null;
-    }
+    finish(error);
+    // The generator can be paused at a yield while its consumer waits for drain.
+    onUpstreamFailure?.(error);
   }
 
-  const connectTimeout = setTimeout(() => {
-    failStream(new Error('WebSocket connection timeout'));
-    closeSocket();
+  function resetIdleTimer() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => failUpstream(new StreamIdleTimeoutError(idleMs)), idleMs);
+  }
+
+  const connectTimer = setTimeout(() => {
+    failUpstream(Object.assign(new Error('WebSocket connection timeout'), { status: 504 }));
   }, WS_CONNECT_TIMEOUT_MS);
 
+  function onAbort() {
+    finish(new DOMException('Request aborted', 'AbortError'));
+  }
+
   upstreamSocket.on('open', () => {
-    clearTimeout(connectTimeout);
-    upstreamSocket.send(JSON.stringify(createEvent));
+    if (finished) return;
+    clearTimeout(connectTimer);
+    resetIdleTimer();
+    upstreamSocket.send(payload, (err) => {
+      if (err) failUpstream(new StreamTruncatedError(`Upstream WebSocket send failed: ${err.message}`));
+    });
   });
 
-  upstreamSocket.on('message', (data, _isBinary) => {
-    if (finished || closed) return;
+  upstreamSocket.on('message', (data, isBinary) => {
+    if (finished) return;
 
-    if (tffbMs === undefined) {
-      tffbMs = Date.now() - startedAt;
-    }
-
-    let messageStr: string;
-    if (Buffer.isBuffer(data)) {
-      messageStr = data.toString('utf-8');
-    } else if (typeof data === 'string') {
-      messageStr = data;
-    } else if (data instanceof ArrayBuffer) {
-      messageStr = Buffer.from(data).toString('utf-8');
-    } else if (ArrayBuffer.isView(data)) {
-      messageStr = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('utf-8');
-    } else {
-      messageStr = Buffer.concat(data as any).toString('utf-8');
+    const buffer = Buffer.isBuffer(data) ? data
+      : data instanceof ArrayBuffer ? Buffer.from(data) : Buffer.concat(data);
+    const bytes = buffer.byteLength;
+    if (messageQueue.length >= MAX_QUEUE_DEPTH || queuedBytes + bytes > MAX_QUEUE_BYTES) {
+      failUpstream(new StreamTruncatedError('Upstream WebSocket event queue overflow'));
+      return;
     }
 
     let event: ResponsesServerEvent;
     try {
-      event = JSON.parse(messageStr) as ResponsesServerEvent;
-    } catch (e) {
-      memoryLogger.warn(`${logPrefix} | Invalid JSON from upstream WS: ${messageStr.slice(0, 200)}`, 'UpstreamWS');
+      if (isBinary) throw new Error('unexpected binary frame');
+      event = JSON.parse(buffer.toString('utf-8'));
+      if (!event || typeof event !== 'object' || typeof event.type !== 'string' || !event.type || /[\r\n]/.test(event.type)) {
+        throw new Error('missing event type');
+      }
+    } catch {
+      failUpstream(new StreamTruncatedError('Invalid event from upstream WebSocket'));
       return;
     }
 
-    if (event && typeof event === 'object' && 'instructions' in event) {
-      delete (event as any).instructions;
-    }
-
-    pushEvent(event);
+    tffbMs ??= Date.now() - startedAt;
+    resetIdleTimer();
+    delete event.instructions;
+    messageQueue.push({ event, bytes });
+    queuedBytes += bytes;
+    wakeConsumer();
 
     const usage = (event as any)?.usage ?? (event as any)?.response?.usage;
     if (usage) {
@@ -205,49 +189,43 @@ export async function* streamUpstreamWebSocket(
     if (isTerminalEvent(event)) {
       terminalEventReceived = true;
       terminalEventType = event.type;
-      finishStream();
+      finish();
     }
   });
 
+  upstreamSocket.on('unexpected-response', (_request, response) => {
+    const upstreamStatus = response.statusCode;
+    const status = upstreamStatus && upstreamStatus >= 400 && upstreamStatus <= 599 ? upstreamStatus : 502;
+    failUpstream(Object.assign(new Error(`Upstream WebSocket handshake rejected (HTTP ${upstreamStatus ?? 'unknown'})`), { status }));
+    response.destroy();
+  });
   upstreamSocket.on('error', (err) => {
-    clearTimeout(connectTimeout);
-    failStream(new Error(`Upstream WebSocket error: ${err?.message || String(err)}`));
-    closeSocket();
+    failUpstream(new StreamTruncatedError(`Upstream WebSocket error: ${err.message}`));
+  });
+  upstreamSocket.on('close', () => {
+    failUpstream(new StreamTruncatedError('Upstream WebSocket closed before terminal event'));
   });
 
-  upstreamSocket.on('close', (_code, _reason) => {
-    clearTimeout(connectTimeout);
-    if (terminalEventReceived || abortSignal.aborted || finishError) {
-      finishStream();
-      return;
-    }
-    failStream(new Error('Upstream WebSocket closed before terminal event'));
-  });
-
+  abortSignal.addEventListener('abort', onAbort, { once: true });
   try {
-    while (!finished || messageQueue.length > 0) {
-      if (messageQueue.length > 0) {
-        yield messageQueue.shift()!;
-        continue;
-      }
-
-      if (finished) {
+    for (;;) {
+      // Do not deliver queued frames after the downstream cancelled.
+      abortSignal.throwIfAborted();
+      const queued = messageQueue.shift();
+      if (queued) {
+        queuedBytes -= queued.bytes;
+        yield queued.event;
+        if (isTerminalEvent(queued.event)) break;
+      } else if (finished) {
+        if (finishError) throw finishError;
         break;
+      } else {
+        await new Promise<void>((resolve) => { queueResolver = resolve; });
       }
-
-      await new Promise<void>((resolve) => {
-        queueResolver = resolve;
-      });
-    }
-
-    if (finishError) {
-      throw finishError;
     }
   } finally {
-    closeSocket();
-    if (abortHandler && abortSignal) {
-      abortSignal.removeEventListener('abort', abortHandler);
-    }
+    finish(new DOMException('Stream consumer stopped', 'AbortError'));
+    abortSignal.removeEventListener('abort', onAbort);
   }
 
   return {

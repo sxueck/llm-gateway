@@ -96,7 +96,9 @@ LLM Gateway 的运行时配置只有两个真实来源：**环境变量**（部�
 | `JEV_API_URL` | 未设置 | Jev Decisions 完整 HTTP(S) URL，例如 TypeSafe `/v1/systemone` 或 OpenRouter `/api/alpha/decisions`。启用专家路由时必填。 |
 | `JEV_API_KEY` | 未设置 | 上游 Bearer 密钥；仅在后端设置。启用专家路由时必填。 |
 | `JEV_MODEL` | 未设置 | 上游模型 ID，例如 `jev-1.13.0` 或 `typesafe/jev-1.13`。启用专家路由时必填。 |
-| `JEV_API_TIMEOUT_MS` | `3000` | 单次决策超时，毫秒。失败时使用显式配置的 fallback，不走 LLM 二次分类。 |
+| `JEV_API_TIMEOUT_MS` | `800` | 单次决策超时，毫秒。示例配置为 `3000`；超时时进入路由配置的失败处理。 |
+| `JEV_BREAKER_THRESHOLD` | `3` | 打开 Jev 熔断器所需的连续失败次数。 |
+| `JEV_BREAKER_COOLDOWN_MS` | `30000` | Jev 熔断冷却时长，毫秒。 |
 
 ## 消息压缩与上下文规范化
 

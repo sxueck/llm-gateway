@@ -2,6 +2,9 @@
  * Responses Transport Matrix — constants and error codes
  */
 
+/** Reserved for metadata created by the bridge, not an upstream event. */
+export const STREAM_RESULT_EVENT_TYPE = '__stream_result';
+
 /** Terminal event types that signal the end of a response stream. */
 export const TERMINAL_EVENT_TYPES = new Set([
   'response.completed',
@@ -38,6 +41,8 @@ export const ERROR_CODES = {
   RESPONSE_IN_PROGRESS: 'response_in_progress',
   /** Downstream sent `response.cancel` but nothing was in flight. */
   NOTHING_TO_CANCEL: 'nothing_to_cancel',
+  /** Gateway acknowledged cancellation of the current turn. */
+  RESPONSE_CANCELLED: 'response_cancelled',
   /** Upstream provider returned an error. */
   UPSTREAM_ERROR: 'upstream_error',
   /** The upstream stream closed before a terminal event. */

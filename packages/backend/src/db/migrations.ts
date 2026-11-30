@@ -8,6 +8,21 @@ export interface Migration {
   down?: (conn: Connection) => Promise<void>;
 }
 
+const quotaResetColumns = {
+  daily_reset_tokens: "BIGINT",
+  daily_reset_requests: "INT",
+  weekly_reset_tokens: "BIGINT",
+  weekly_reset_requests: "INT",
+};
+
+async function getVirtualKeyUsageColumns(conn: Connection): Promise<Set<string>> {
+  const [rows] = await conn.query(
+    `SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'virtual_key_model_daily_usage'`,
+  );
+  return new Set((rows as Array<{ name: string }>).map(({ name }) => name));
+}
+
 // v2 starts from schema.ts; future incremental migrations start at version 1.
 export const migrations: Migration[] = [
   {
@@ -454,6 +469,29 @@ export const migrations: Migration[] = [
       );
       if ((columns as Array<{ name: string }>).length > 0) {
         await conn.query("ALTER TABLE agent_search_runs DROP COLUMN options_json");
+      }
+    },
+  },
+  {
+    version: 11,
+    name: "virtual_key_quota_usage_reset",
+    up: async (conn) => {
+      const columns = await getVirtualKeyUsageColumns(conn);
+      if (columns.size === 0) return; // Empty schema: schema.ts creates the table.
+      const additions = Object.entries(quotaResetColumns)
+        .filter(([name]) => !columns.has(name))
+        .map(([name, type]) => `ADD COLUMN ${name} ${type} NOT NULL DEFAULT 0`);
+      if (additions.length) {
+        await conn.query(`ALTER TABLE virtual_key_model_daily_usage ${additions.join(", ")}`);
+      }
+    },
+    down: async (conn) => {
+      const columns = await getVirtualKeyUsageColumns(conn);
+      const drops = Object.keys(quotaResetColumns)
+        .filter((name) => columns.has(name))
+        .map((name) => `DROP COLUMN ${name}`);
+      if (drops.length) {
+        await conn.query(`ALTER TABLE virtual_key_model_daily_usage ${drops.join(", ")}`);
       }
     },
   },

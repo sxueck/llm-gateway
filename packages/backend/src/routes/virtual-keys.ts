@@ -63,8 +63,10 @@ const rotateVirtualKeySchema = z.object({
   customKey: z.string().optional(),
 });
 
-// 每日 token 软配额（issue 39）：单位 M（百万 tokens），按网关时区自然日计量；
-// null 是显式删除信号，未列出的模型不受影响。
+const quotaPeriodSchema = z.enum(['daily', 'weekly']);
+
+// 按网关时区自然日或自然周统计的 token 软配额，单位为百万 tokens；
+// null 清除选定周期的限额，未列出的模型不受影响。
 const quotaEntrySchema = z.object({
   model: z.string().trim().min(1, '额度配置缺少模型名'),
   limitMillions: z
@@ -77,7 +79,13 @@ const quotaEntrySchema = z.object({
 const quotaBulkSchema = z.object({
   virtualKeyIds: z.array(z.string().min(1)).min(1, 'virtualKeyIds 不能为空'),
   quotas: z.array(quotaEntrySchema),
-  period: z.enum(['daily', 'weekly']).default('daily'),
+  period: quotaPeriodSchema.default('daily'),
+});
+
+const quotaUsageResetSchema = z.object({
+  virtualKeyId: z.string().min(1).max(255),
+  model: z.string().trim().min(1).max(255),
+  period: quotaPeriodSchema,
 });
 
 // The getByKeyValue pre-check only covers the common case; UNIQUE(key_value) is the
@@ -465,7 +473,7 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
   // 静态段必须先于 /:id 注册，否则会被参数路由吞掉；实际路径带管理前缀：
   // GET /api/admin/virtual-keys/quotas?virtualKeyId=<id>。
   fastify.get('/quotas', async (request, reply) => {
-    const { virtualKeyId, period } = z.object({ virtualKeyId: z.string().optional(), period: z.enum(['daily', 'weekly']).default('daily') }).parse(request.query);
+    const { virtualKeyId, period } = z.object({ virtualKeyId: z.string().optional(), period: quotaPeriodSchema.default('daily') }).parse(request.query);
     if (!virtualKeyId) {
       return reply.code(400).send({ error: '缺少 virtualKeyId 查询参数' });
     }
@@ -520,6 +528,26 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       'Quota',
     );
 
+    return { success: true };
+  });
+
+  fastify.post('/quotas/reset-usage', async (request, reply) => {
+    const { virtualKeyId, model, period } = quotaUsageResetSchema.parse(request.body);
+    if (!(await virtualKeyQuota.resetUsage(virtualKeyId, model, period))) {
+      return reply.code(404).send({
+        error: {
+          message: '该虚拟密钥或模型的所选周期配额不存在',
+          type: 'invalid_request_error',
+          param: null,
+          code: 'quota_not_found',
+        },
+      });
+    }
+
+    memoryLogger.info(
+      `虚拟密钥模型用量已清零 | keyId: ${virtualKeyId} | model: ${model} | period: ${period} | operator: ${request.user.userId}`,
+      'Quota',
+    );
     return { success: true };
   });
 

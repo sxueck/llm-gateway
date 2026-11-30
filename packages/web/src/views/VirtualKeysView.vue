@@ -294,6 +294,7 @@
       :virtual-keys="virtualKeyStore.virtualKeys"
       :selected-ids="checkedRowKeys"
       :single-key-id="quotaSingleKeyId"
+      @quota-changed="refreshVisibleQuotaStatus"
     />
 
     <n-drawer v-model:show="showDrawer" :width="480" placement="right">
@@ -520,7 +521,7 @@ const showQuotaModal = ref(false)
 // null = batch scope (selected/all); a key id = single-key quota view with usage.
 const quotaSingleKeyId = ref<string | null>(null)
 
-const { statusById: quotaStatusById, ensure: ensureQuotaStatus, reset: resetQuotaStatus } =
+const { statusById: quotaStatusById, previewById: quotaPreviewById, ensure: ensureQuotaStatus, reset: resetQuotaStatus } =
   useVirtualKeyQuotaStatus()
 
 function handleCheckedRowKeysUpdate(keys: Array<string | number>) {
@@ -849,6 +850,7 @@ const columns = computed<DataTableColumns<VirtualKey>>(() => [
           default: () => [
             h(VirtualKeyQuotaButton, {
               status: quotaStatusById.value[row.id] ?? null,
+              preview: quotaPreviewById.value[row.id],
               onSelect: () => openSingleQuotaModal(row)
             }),
             actionButton(ContentCopyOutlined, t('virtualKeys.copyKey'), () => copyText(row.keyValue, 'virtualKeys.copyKey')),
@@ -896,11 +898,13 @@ watch(pagedKeys, (keys) => {
   void ensureQuotaStatus(keys.map((key) => key.id))
 }, { immediate: true })
 
+function refreshVisibleQuotaStatus() {
+  resetQuotaStatus()
+  void ensureQuotaStatus(pagedKeys.value.map((key) => key.id))
+}
+
 watch(showQuotaModal, (open) => {
-  if (!open) {
-    resetQuotaStatus()
-    void ensureQuotaStatus(pagedKeys.value.map((key) => key.id))
-  }
+  if (!open) refreshVisibleQuotaStatus()
 })
 
 function actionButton(icon: typeof EditOutlined, tooltip: string, onClick: () => void) {
@@ -1268,10 +1272,7 @@ let quotaRefreshTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   refreshAll()
-  quotaRefreshTimer = setInterval(() => {
-    resetQuotaStatus()
-    void ensureQuotaStatus(pagedKeys.value.map((key) => key.id))
-  }, 60_000)
+  quotaRefreshTimer = setInterval(refreshVisibleQuotaStatus, 60_000)
 })
 
 onUnmounted(() => {

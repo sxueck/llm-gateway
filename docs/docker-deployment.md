@@ -1,6 +1,6 @@
 # Docker 部署指南
 
-本文档介绍如何使用 Docker 和 Docker Compose 部署 LLM Gateway, 可以通过下载 Compose 目录以一键启动，目录内已经配置完成了 MySQL 的相关参数
+使用仓库的 Compose 配置启动 LLM Gateway 和 MySQL 8.0。网关从 GitHub Container Registry 拉取镜像，并在同一端口提供 Web 控制台和 API。
 
 ## 前置要求
 
@@ -20,36 +20,35 @@ cd llm-gateway/compose
 
 ### 2. 配置环境变量
 
-创建 `.env` 文件:
-
 ```bash
 cp .env.example .env
 ```
 
-编辑 `.env` 文件,至少需要设置以下变量:
+编辑 `.env`：
 
-```env
-JWT_SECRET=your-strong-random-secret-key-at-least-32-characters # 注意修改这个值！！！
-```
-
-**重要**: 生产环境必须修改 `JWT_SECRET` 为一个强随机字符串，该值也会用于加密数据，如果需要迁移环境请保持该值不变（例如备份等情况）
+- `JWT_SECRET`：设置至少 32 个字符的随机值。该值用于签名和加密，迁移或恢复时沿用原值。
+- `MYSQL_PASSWORD`：设置 MySQL 密码。
+- `PUBLIC_URL`：新增此项并填入实际访问地址，本机使用 `http://localhost:13030`。
 
 ### 3. 启动服务
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 ### 4. 查看日志
 
 ```bash
-docker-compose logs -f
+docker compose logs -f
 ```
 
 ### 5. 访问应用
 
-- Web UI: http://localhost:13030
-- API: http://localhost:13030/api
+- Web 控制台：<http://localhost:13030>
+- OpenAI 兼容 API Base URL：`http://localhost:13030/v1`
+- 管理 API 前缀：`http://localhost:13030/api`
+
+注册管理员账号，按[第一次调用](../README.md#第一次调用)配置模型和虚拟密钥。
 
 ## 服务说明
 
@@ -61,7 +60,7 @@ docker-compose logs -f
 
 ### LLM Gateway
 
-- **镜像**: 本地构建
+- **镜像**：`ghcr.io/sxueck/llm-gateway:latest`
 - **容器名**: `llm-gateway`
 - **端口**: 13030 (映射到容器内 3000)
 - **功能**: 管理界面和 API,提供提供商管理、虚拟密钥、路由配置等功能
@@ -70,7 +69,8 @@ docker-compose logs -f
 
 | 变量名                           | 说明                                           | 默认值                                         |
 | -------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
-| `JWT_SECRET`                     | JWT 密钥,生产环境必须修改                      | 默认值(不安全)                                 |
+| `JWT_SECRET`                     | JWT 签名与加密密钥，至少 32 个字符             | 部署时设置                                     |
+| `PUBLIC_URL`                     | 网关实际访问地址                              | 本机部署设为 `http://localhost:13030`          |
 | `NODE_ENV`                       | 运行环境                                       | production                                     |
 | `PORT`                           | 服务端口                                       | 3000                                           |
 | `LOG_LEVEL`                      | 日志级别                                       | info                                           |
@@ -135,8 +135,8 @@ getent group docker | cut -d: -f3
 ### 6. 启动并验证
 
 ```bash
-docker-compose up -d
-docker-compose logs llm-gateway | grep "Agent search executor"
+docker compose up -d
+docker compose logs llm-gateway | grep "Agent search executor"
 # 预期输出: Agent search executor: docker (ghcr.io/sxueck/llm-gateway/craft-worker:latest)
 ```
 

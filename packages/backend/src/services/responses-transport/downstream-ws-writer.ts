@@ -6,10 +6,22 @@
  */
 
 import type { WebSocket as WsWebSocket } from '@fastify/websocket';
+import { WebSocket } from 'ws';
 import type { ResponsesServerEvent, ResponsesStreamResult } from './types.js';
-import { serverEventToWsFrame } from './helpers.js';
-import { isTerminalEvent } from './helpers.js';
-import { WS_CLOSE_CODES } from './constants.js';
+import { isTerminalEvent, serverEventToWsFrame } from './helpers.js';
+import { STREAM_RESULT_EVENT_TYPE, WS_CLOSE_CODES } from './constants.js';
+
+const MAX_WS_BUFFER_BYTES = 16 * 1024 * 1024;
+
+export function sendResponsesWsFrame(socket: WsWebSocket, event: ResponsesServerEvent): void {
+  const frame = serverEventToWsFrame(event);
+  // A close handshake would sit behind the buffered frames of a slow peer.
+  if (socket.bufferedAmount + Buffer.byteLength(frame) > MAX_WS_BUFFER_BYTES) {
+    socket.terminate();
+    throw new Error('Downstream WebSocket send buffer exceeded its limit');
+  }
+  socket.send(frame);
+}
 
 export interface DownstreamWsWriterOptions {
   socket: WsWebSocket;
@@ -24,25 +36,24 @@ export async function writeEventsToWebSocket(
   options: DownstreamWsWriterOptions
 ): Promise<ResponsesStreamResult> {
   const { socket, closeOnTerminal = false } = options;
-  const { WebSocket } = await import('ws');
 
   let result: ResponsesStreamResult | undefined;
   let terminalEventReceived = false;
   let terminalEventType: string | undefined;
 
   for await (const event of events) {
+    // A terminal event can already have moved the socket to CLOSING.
+    if (event.type === STREAM_RESULT_EVENT_TYPE) {
+      result = event.__result as ResponsesStreamResult;
+      continue;
+    }
+
     if (socket.readyState !== WebSocket.OPEN) {
       break;
     }
 
-    // Capture internal metadata without sending it to the client.
-    if ((event as any).__result) {
-      result = (event as any).__result as ResponsesStreamResult;
-      continue;
-    }
-
     try {
-      socket.send(serverEventToWsFrame(event));
+      sendResponsesWsFrame(socket, event);
     } catch (err: any) {
       throw new Error(`Failed to send WS frame: ${err.message}`);
     }
@@ -53,9 +64,7 @@ export async function writeEventsToWebSocket(
       if (closeOnTerminal) {
         socket.close(WS_CLOSE_CODES.NORMAL, 'stream_complete');
       }
-      // Do NOT break here: the orchestrator yields a __stream_result sentinel
-      // immediately after the terminal event. We must consume it to capture
-      // token usage and transport mode metadata.
+      // Keep reading to collect the final usage even when the socket was closed.
     }
   }
 
