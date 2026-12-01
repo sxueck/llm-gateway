@@ -1,130 +1,109 @@
 <template>
   <div class="user-dashboard-view">
-    <n-space vertical :size="20">
-      <PageHeader
-        eyebrow="OVERVIEW"
-        :title="t('userDashboard.title')"
-        :subtitle="t('userDashboard.subtitle')"
-      >
-        <template #actions>
-          <n-button secondary round :loading="loading" @click="load">
-            <template #icon>
-              <n-icon><RefreshOutline /></n-icon>
-            </template>
-            {{ t('common.refresh') }}
-          </n-button>
-        </template>
-      </PageHeader>
+    <PageHeader eyebrow="OVERVIEW" :title="t('userDashboard.title')" :subtitle="t('userDashboard.subtitle')">
+      <template #actions>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="loading" @click="load">
+          <LoaderCircle v-if="loading" :size="14" class="spin" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          {{ t('common.refresh') }}
+        </Button>
+      </template>
+    </PageHeader>
 
-      <n-alert v-if="loadError" type="error" :show-icon="true">
-        <div class="load-error">{{ t('userDashboard.loadFailed') }}</div>
-        <div class="load-error-detail">{{ loadError }}</div>
-      </n-alert>
+    <Message v-if="loadError" severity="error" class="load-error">
+      <strong>{{ t('userDashboard.loadFailed') }}</strong>
+      <div class="load-error-detail">{{ loadError }}</div>
+    </Message>
 
-      <n-card :title="t('userDashboard.globalSummary')">
-        <n-grid cols="1 s:3" responsive="screen" :x-gap="20" :y-gap="12">
-          <n-gi><div>{{ t('dashboard.totalRequests') }}</div><strong>{{ formatNumber(globalStats?.totalRequests ?? 0) }}</strong></n-gi>
-          <n-gi><div>{{ t('dashboard.tokenConsumption') }}</div><strong>{{ formatNumber(globalStats?.totalTokens ?? 0) }}</strong></n-gi>
-          <n-gi><div>{{ t('common.failed') }}</div><strong>{{ formatNumber(globalStats?.failedRequests ?? 0) }}</strong></n-gi>
-        </n-grid>
-      </n-card>
+    <Panel :title="t('userDashboard.globalSummary')">
+      <dl class="summary-grid">
+        <div>
+          <dt>{{ t('dashboard.totalRequests') }}</dt>
+          <dd>{{ formatNumber(globalStats?.totalRequests ?? 0) }}</dd>
+        </div>
+        <div>
+          <dt>{{ t('dashboard.tokenConsumption') }}</dt>
+          <dd>{{ formatNumber(globalStats?.totalTokens ?? 0) }}</dd>
+        </div>
+        <div>
+          <dt>{{ t('common.failed') }}</dt>
+          <dd>{{ formatNumber(globalStats?.failedRequests ?? 0) }}</dd>
+        </div>
+      </dl>
+    </Panel>
 
-      <n-grid cols="1 s:2 l:4" responsive="screen" :x-gap="20" :y-gap="20">
-        <n-gi>
-          <n-card class="stat-card" @click="router.push('/me/virtual-keys')">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('userDashboard.keyCount') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" text style="width: 50%; height: 38px" :sharp="false" />
-                <span v-else>{{ formatNumber(keyTotal) }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('common.enabledKeys') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatNumber(enabledKeyTotal) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card" @click="router.push('/me/api-requests')">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('userDashboard.requests24h') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" text style="width: 50%; height: 38px" :sharp="false" />
-                <span v-else>{{ formatNumber(requests24h ?? 0) }}</span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card" @click="router.push('/me/api-requests')">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('userDashboard.requests7d') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" text style="width: 50%; height: 38px" :sharp="false" />
-                <span v-else>{{ formatNumber(requests7d ?? 0) }}</span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card" @click="router.push('/me/api-requests')">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('userDashboard.lastRequest') }}</div>
-              <div class="stat-main-value stat-value-text">
-                <n-skeleton v-if="loading" text style="width: 70%; height: 24px" :sharp="false" />
-                <span v-else>{{ lastRequestLabel }}</span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-      </n-grid>
+    <div class="personal-stats" :aria-busy="loading">
+      <Panel v-for="stat in personalStats" :key="stat.label" class="stat-card" flush>
+        <RouterLink :to="stat.to" class="stat-link">
+          <span class="stat-label">{{ stat.label }}</span>
+          <Skeleton v-if="loading" width="50%" :height="stat.timestamp ? '24px' : '32px'" />
+          <strong v-else class="stat-value" :class="{ 'stat-value--time': stat.timestamp }">{{ stat.value }}</strong>
+          <span v-if="stat.keys" class="stat-detail">
+            {{ t('common.enabledKeys') }}:
+            <Skeleton v-if="loading" width="30px" />
+            <span v-else class="stat-detail-value">{{ formatNumber(enabledKeyTotal) }}</span>
+          </span>
+        </RouterLink>
+      </Panel>
+    </div>
 
-      <n-card class="recent-card">
-        <template #header>
-          <div class="recent-header">
-            <span>{{ t('userDashboard.recentRequests') }}</span>
-            <n-button size="small" @click="router.push('/me/api-requests')">
-              {{ t('userDashboard.viewAll') }}
-            </n-button>
-          </div>
-        </template>
-        <n-data-table
-          :columns="columns"
-          :data="recentRequests"
-          :loading="loading"
-          :row-key="(row: ApiRequest) => row.id"
-          :bordered="false"
-          size="small"
-        />
-      </n-card>
-    </n-space>
+    <Panel :title="t('userDashboard.recentRequests')" flush>
+      <template #actions>
+        <Button :as="RouterLink" to="/me/api-requests" size="small" severity="secondary" variant="outlined">
+          {{ t('userDashboard.viewAll') }}
+        </Button>
+      </template>
+      <DataTable :value="recentRequests" :loading="loading" :aria-busy="loading" data-key="id" size="small" scrollable>
+        <template #empty><span v-if="!loading">{{ t('common.noData') }}</span></template>
+        <Column field="created_at" :header="t('apiRequests.requestTime')">
+          <template #body="{ data }"><span class="table-time">{{ formatTimestamp(data.created_at) }}</span></template>
+        </Column>
+        <Column field="model" :header="t('apiRequests.model')">
+          <template #body="{ data }"><span class="table-ellipsis" :title="data.model">{{ data.model || '-' }}</span></template>
+        </Column>
+        <Column field="virtual_key_name" :header="t('apiRequests.colVirtualKey')">
+          <template #body="{ data }">
+            <span class="table-ellipsis" :title="data.virtual_key_name || data.virtual_key_id">
+              {{ data.virtual_key_name || data.virtual_key_id || '-' }}
+            </span>
+          </template>
+        </Column>
+        <Column field="status" :header="t('apiRequests.status')">
+          <template #body="{ data }">
+            <Tag :severity="data.status === 'success' ? 'success' : 'danger'">
+              {{ data.status === 'success' ? t('common.success') : t('common.failed') }}
+            </Tag>
+          </template>
+        </Column>
+        <Column field="response_time" :header="t('apiRequests.responseTime')">
+          <template #body="{ data }">
+            <span class="table-latency">{{ data.response_time ? `${data.response_time}ms` : '-' }}</span>
+          </template>
+        </Column>
+        <Column :header="t('apiRequests.tokens')">
+          <template #body="{ data }">
+            <div class="token-lines">
+              <div>{{ t('apiRequests.input') }}: {{ getRequestTokens(data, 'input') }}</div>
+              <div>{{ t('apiRequests.output') }}: {{ getRequestTokens(data, 'output') }}</div>
+            </div>
+          </template>
+        </Column>
+      </DataTable>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NDataTable,
-  NGi,
-  NGrid,
-  NIcon,
-  NSkeleton,
-  NSpace,
-  NTag,
-} from 'naive-ui'
-import type { DataTableColumns } from 'naive-ui'
-import { RefreshCw as RefreshOutline } from 'lucide-vue-next'
+import { RouterLink } from 'vue-router'
+import Button from 'primevue/button'
+import Column from 'primevue/column'
+import DataTable from 'primevue/datatable'
+import Message from 'primevue/message'
+import Skeleton from 'primevue/skeleton'
+import Tag from 'primevue/tag'
+import { LoaderCircle, RefreshCw } from 'lucide-vue-next'
 import { meApi } from '@/api/me'
 import request from '@/utils/request'
 import type { ApiStats } from '@/api/config'
@@ -133,13 +112,13 @@ import { formatNumber } from '@/utils/format'
 import { formatTimestamp } from '@/utils/common'
 import { getRequestTokens } from '@/utils/api-request-display'
 import PageHeader from '@/components/PageHeader.vue'
+import Panel from '@/components/ui/Panel.vue'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 // 近况列表固定取第一页，翻页/过滤请去「API 请求日志」页
 const RECENT_PAGE_SIZE = 10
 
 const { t } = useI18n()
-const router = useRouter()
 
 const loading = ref(true)
 const loadError = ref<string | null>(null)
@@ -175,8 +154,8 @@ async function load() {
     enabledKeyTotal.value = keysRes.virtualKeys.filter((key) => key.enabled).length
     recentRequests.value = recentRes.data
     await loadRequestTotals()
-  } catch (error: any) {
-    loadError.value = error?.message || String(error ?? 'unknown')
+  } catch (error: unknown) {
+    loadError.value = error instanceof Error ? error.message || t('common.error') : String(error ?? t('common.error'))
   } finally {
     loading.value = false
   }
@@ -187,64 +166,11 @@ const lastRequestLabel = computed(() => {
   return latest ? formatTimestamp(latest.created_at) : t('userDashboard.never')
 })
 
-const columns = computed<DataTableColumns<ApiRequest>>(() => [
-  {
-    title: t('apiRequests.requestTime'),
-    key: 'created_at',
-    width: 160,
-    render: (row) => h('span', { class: 'table-time' }, formatTimestamp(row.created_at)),
-  },
-  {
-    title: t('apiRequests.model'),
-    key: 'model',
-    width: 200,
-    ellipsis: { tooltip: true },
-    render: (row) => h('span', { class: 'table-model' }, row.model || '-'),
-  },
-  {
-    title: t('apiRequests.colVirtualKey'),
-    key: 'virtual_key_name',
-    width: 150,
-    ellipsis: { tooltip: true },
-    render: (row) =>
-      h(
-        'span',
-        { class: row.virtual_key_name ? 'table-key' : 'table-placeholder' },
-        row.virtual_key_name || row.virtual_key_id || '-',
-      ),
-  },
-  {
-    title: t('apiRequests.status'),
-    key: 'status',
-    width: 80,
-    render: (row) =>
-      h(
-        NTag,
-        { type: row.status === 'success' ? 'success' : 'error', size: 'small' },
-        { default: () => (row.status === 'success' ? t('common.success') : t('common.failed')) },
-      ),
-  },
-  {
-    title: t('apiRequests.responseTime'),
-    key: 'response_time',
-    width: 90,
-    render: (row) =>
-      h(
-        'span',
-        { class: row.response_time ? 'table-latency' : 'table-placeholder' },
-        row.response_time ? `${row.response_time}ms` : '-',
-      ),
-  },
-  {
-    title: t('apiRequests.tokens'),
-    key: 'tokens',
-    width: 170,
-    render: (row) =>
-      h('div', { class: 'token-lines' }, [
-        h('div', { class: 'token-line' }, `${t('apiRequests.input')}: ${getRequestTokens(row, 'input')}`),
-        h('div', { class: 'token-line' }, `${t('apiRequests.output')}: ${getRequestTokens(row, 'output')}`),
-      ]),
-  },
+const personalStats = computed(() => [
+  { label: t('userDashboard.keyCount'), value: formatNumber(keyTotal.value), to: '/me/virtual-keys', keys: true },
+  { label: t('userDashboard.requests24h'), value: formatNumber(requests24h.value ?? 0), to: '/me/api-requests' },
+  { label: t('userDashboard.requests7d'), value: formatNumber(requests7d.value ?? 0), to: '/me/api-requests' },
+  { label: t('userDashboard.lastRequest'), value: lastRequestLabel.value, to: '/me/api-requests', timestamp: true },
 ])
 
 onMounted(load)
@@ -252,115 +178,131 @@ onMounted(load)
 
 <style scoped>
 .user-dashboard-view {
+  min-width: 0;
   max-width: 1400px;
   margin: 0 auto;
 }
 
 .load-error {
-  font-weight: 500;
+  margin-bottom: 14px;
 }
 
 .load-error-detail {
   margin-top: 4px;
   font-size: 12px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.summary-grid,
+.personal-stats {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.summary-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.summary-grid dt,
+.stat-label,
+.stat-detail {
+  color: var(--color-muted);
+}
+
+.summary-grid dd {
+  margin: 2px 0 0;
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.personal-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .stat-card {
-  cursor: pointer;
-  transition: box-shadow 0.2s ease;
+  margin: 0;
 }
 
-.stat-card:hover {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+.stat-card:hover,
+.stat-card:focus-within {
+  border-color: var(--color-primary);
 }
 
-.stat-content {
+.stat-link {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 108px;
+  min-height: 112px;
+  padding: 12px 14px;
+  border-radius: inherit;
+  color: var(--color-ink);
+  text-decoration: none;
 }
 
-.stat-header {
-  font-size: 13px;
-  color: var(--color-neutral-700);
+.stat-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 
-.stat-main-value {
-  font-size: 30px;
-  font-weight: 600;
-  color: var(--color-title, var(--color-neutral-900));
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 26px;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
-.stat-value-text {
-  font-size: 16px;
-  line-height: 38px;
+.stat-value--time {
+  font-size: 14px;
 }
 
-.stat-details {
+.stat-detail {
   display: flex;
-  gap: 16px;
-}
-
-.stat-detail-item {
-  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   font-size: 12px;
 }
 
-.stat-detail-label {
-  color: var(--color-neutral-700);
-}
-
-.stat-detail-value {
-  color: var(--color-neutral-700);
-}
-
-.recent-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.table-time {
-  color: var(--color-neutral-800);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.table-model {
-  color: var(--color-neutral-900);
-  font-weight: 500;
-}
-
-.table-latency {
-  color: var(--color-neutral-800);
-  font-weight: 600;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.table-placeholder {
-  color: var(--color-neutral-700);
-}
-
-.table-key {
-  color: var(--color-neutral-800);
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
+.stat-detail-value,
+.table-time,
+.table-latency,
 .token-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
-.token-line {
-  font-size: 12px;
-  color: var(--color-neutral-700);
-  font-variant-numeric: tabular-nums;
+.table-time,
+.table-latency,
+.token-lines {
+  white-space: nowrap;
+}
+
+.table-ellipsis {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1000px) {
+  .personal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 520px) {
+  .summary-grid,
+  .personal-stats { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spin { animation: spin 0.9s linear infinite; }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 </style>

@@ -1,580 +1,255 @@
 <template>
-  <div class="dashboard-view" :aria-busy="requestLoading">
-    <div class="dashboard-stack">
-      <section class="dashboard-command-center">
-        <PageHeader
-        eyebrow="OVERVIEW"
-        :title="t('dashboard.title')"
-        :subtitle="t('dashboard.subtitle')"
-      >
+  <div class="dashboard-view">
+    <PageHeader eyebrow="OVERVIEW" :title="t('menu.dashboard')" :subtitle="t('dashboard.overviewSubtitle')">
+      <template #actions>
+        <Select
+          :model-value="selectedPeriod"
+          :options="periodOptions"
+          option-label="label"
+          option-value="value"
+          :aria-label="t('dashboard.periodLabel')"
+          :disabled="requestLoading"
+          @update:model-value="changePeriod"
+        />
+        <Button size="small" severity="secondary" variant="outlined" :disabled="refreshing || requestLoading" @click="refreshDashboard">
+          <LoaderCircle v-if="refreshing" :size="14" class="dashboard-spin" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          <span>{{ t('common.refresh') }}</span>
+        </Button>
+      </template>
+    </PageHeader>
+
+    <Message v-if="affectedTargetCount" severity="warn" class="dashboard-incident">
+      <div class="dashboard-incident__line">
+        <TriangleAlert :size="16" aria-hidden="true" />
+        <strong>{{ t('dashboard.circuitIncident', { count: affectedTargetCount }) }}</strong>
+        <RouterLink :to="{ name: 'VirtualModels' }" class="dashboard-link">{{ t('menu.virtualModels') }} <ArrowUpRight :size="13" aria-hidden="true" /></RouterLink>
+      </div>
+    </Message>
+    <Message v-if="loadError && stats" severity="error">{{ loadError }}</Message>
+    <Message v-if="stats?.legacyTokenSemantics || (isTokenCardFlipped && statsAllTime?.legacyTokenSemantics)" severity="warn">
+      {{ t('dashboard.legacyTokenWarning') }}
+    </Message>
+
+    <StatsStrip :aria-label="t('dashboard.signals')" :aria-busy="requestLoading">
+      <div class="dashboard-kpi">
+        <dt>{{ t('dashboard.totalRequests') }}</dt>
+        <dd class="dashboard-kpi__value">
+          <Skeleton v-if="loading" width="4.5rem" height="1.5rem" />
+          <span v-else>{{ stats ? formatNumber(stats.totalRequests) : '—' }}</span>
+        </dd>
+      </div>
+      <div class="dashboard-kpi">
+        <dt>{{ t('dashboard.successRate') }}</dt>
+        <dd class="dashboard-kpi__value">
+          <Skeleton v-if="loading" width="4.5rem" height="1.5rem" />
+          <span v-else>{{ stats?.totalRequests ? formatPercentage(successRate) + '%' : '—' }}</span>
+        </dd>
+      </div>
+      <div class="dashboard-kpi">
+        <dt>{{ t('dashboard.avgResponseTime') }}</dt>
+        <dd class="dashboard-kpi__value">
+          <Skeleton v-if="loading" width="4.5rem" height="1.5rem" />
+          <span v-else-if="stats?.totalRequests">{{ formatResponseTime(avgResponseTime) }} <small>{{ avgResponseTime >= 1000 ? 's' : 'ms' }}</small></span>
+          <span v-else>—</span>
+        </dd>
+      </div>
+      <div class="dashboard-kpi">
+        <dt>{{ t('dashboard.failedRequests') }}</dt>
+        <dd class="dashboard-kpi__value" :class="{ 'dashboard-kpi__value--error': stats?.failedRequests }">
+          <Skeleton v-if="loading" width="4.5rem" height="1.5rem" />
+          <span v-else>{{ stats ? formatNumber(stats.failedRequests) : '—' }}</span>
+        </dd>
+      </div>
+    </StatsStrip>
+
+    <div class="dashboard-board">
+      <Panel :title="t('dashboard.requestTrend')" class="dashboard-trend">
         <template #actions>
-          <n-space :size="12" class="dashboard-controls">
-            <n-button secondary round :loading="requestLoading" @click="refreshDashboard">
-              <template #icon>
-                <n-icon><RefreshOutline /></n-icon>
-              </template>
-              {{ t('common.refresh') }}
-            </n-button>
-            <n-select
-              v-model:value="selectedPeriod"
-              :disabled="requestLoading"
-              :options="periodOptions"
-              size="medium"
-              :style="{ width: windowWidth < 640 ? '140px' : '160px' }"
-              @update:value="() => loadStats()"
-            />
-          </n-space>
+          <SelectButton
+            v-model="chartMetric"
+            :options="chartMetricOptions"
+            option-label="label"
+            option-value="value"
+            :allow-empty="false"
+            :disabled="requestLoading"
+            :aria-label="t('dashboard.trendMetric')"
+            size="small"
+          />
         </template>
-      </PageHeader>
-
-      <n-alert v-if="loadError && stats" type="error" :show-icon="true">
-        {{ loadError }}
-      </n-alert>
-
-      <n-alert v-if="stats?.legacyTokenSemantics || (isTokenCardFlipped && statsAllTime?.legacyTokenSemantics)" type="warning" :show-icon="true">
-        {{ t('dashboard.legacyTokenWarning') }}
-      </n-alert>
-
-      <n-grid class="dashboard-primary" :cols="gridCols" :x-gap="gridGap" :y-gap="gridGap">
-        <n-gi>
-          <div class="switchable-card" @click="toggleTokenCard">
-            <n-card v-if="!isTokenCardFlipped" class="stat-card stat-card-primary">
-              <div class="stat-content">
-                <div class="stat-header">
-                  {{ t('dashboard.tokenConsumption') }}
-                  <n-icon size="14" class="flip-icon"><RefreshOutline /></n-icon>
-                </div>
-                <div class="stat-main-value">
-                  <n-skeleton v-if="loading" key="loading" text style="width: 60%; height: 42px" :sharp="false" />
-                  <span v-else :key="stats?.totalTokens || 0">{{ formatTokenNumber(stats?.totalTokens || 0) }}</span>
-                </div>
-                <div class="stat-details">
-                  <span class="stat-detail-item">
-                    <span class="stat-detail-label">{{ t('dashboard.input') }}:</span>
-                    <span class="stat-detail-value">
-                      <n-skeleton v-if="loading" text style="width: 40px" />
-                      <span v-else>{{ formatTokenNumber(promptTokens) }}</span>
-                    </span>
-                  </span>
-                  <span class="stat-detail-item">
-                    <span class="stat-detail-label">{{ t('dashboard.output') }}:</span>
-                    <span class="stat-detail-value">
-                      <n-skeleton v-if="loading" text style="width: 40px" />
-                      <span v-else>{{ formatTokenNumber(completionTokens) }}</span>
-                    </span>
-                  </span>
-                </div>
-              </div>
-            </n-card>
-            <n-card v-else class="stat-card stat-card-primary">
-              <div class="stat-content">
-                <div class="stat-header">
-                  {{ t('dashboard.allTimeConsumption') }}
-                  <n-icon size="14" class="flip-icon"><RefreshOutline /></n-icon>
-                </div>
-                <div class="stat-main-value">
-                  {{ formatTokenNumber(statsAllTime?.totalTokens || 0) }}
-                </div>
-                <div class="stat-details">
-                  <span class="stat-detail-item">
-                    <span class="stat-detail-label">{{ t('dashboard.input') }}:</span>
-                    <span class="stat-detail-value">
-                      {{ formatTokenNumber(statsAllTime?.promptTokens || 0) }}
-                    </span>
-                  </span>
-                  <span class="stat-detail-item">
-                    <span class="stat-detail-label">{{ t('dashboard.output') }}:</span>
-                    <span class="stat-detail-value">
-                      {{ formatTokenNumber(statsAllTime?.completionTokens || 0) }}
-                    </span>
-                  </span>
-                </div>
-              </div>
-            </n-card>
-          </div>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.totalRequests') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 50%; height: 42px" :sharp="false" />
-                <span v-else :key="stats?.totalRequests || 0">{{ formatNumber(stats?.totalRequests || 0) }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item stat-detail-success">
-                  <span class="stat-detail-label">{{ t('common.success') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatNumber(stats?.successfulRequests || 0) }}</span>
-                  </span>
-                </span>
-                <span class="stat-detail-item stat-detail-error">
-                  <span class="stat-detail-label">{{ t('common.failed') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatNumber(stats?.failedRequests || 0) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.successRate') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 50%; height: 42px" :sharp="false" />
-                <span v-else :key="successRate">
-                  {{ formatPercentage(successRate) }}
-                  <span class="stat-unit">%</span>
-                </span>
-              </div>
-              <div class="stat-progress">
-                <div
-                  class="stat-progress-bar"
-                  :style="{ width: successRate + '%' }"
-                ></div>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.avgResponseTime') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 50%; height: 42px" :sharp="false" />
-                <span v-else :key="avgResponseTime">
-                  {{
-                    avgResponseTime >= 1000
-                      ? (avgResponseTime / 1000).toFixed(2)
-                      : formatResponseTime(avgResponseTime)
-                  }}
-                  <span class="stat-unit">{{ avgResponseTime >= 1000 ? 's' : 'ms' }}</span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-      </n-grid>
-
-      </section>
-
-      <RequestHeatmap ref="heatmapRef" />
-
-      <n-grid class="dashboard-charts" cols="1 l:3" responsive="screen" :x-gap="gridGap" :y-gap="gridGap">
-        <n-gi span="1 l:2">
-          <n-card class="trend-card">
-            <template #header>
-              <n-space justify="space-between" align="center" class="trend-header">
-                <span>{{ t('dashboard.requestTrend') }}</span>
-                <n-space :size="8" class="trend-buttons">
-                  <n-button
-                    :type="chartMetric === 'requests' ? 'primary' : 'default'"
-                    size="small"
-                    :disabled="requestLoading"
-                    @click="chartMetric = 'requests'"
-                  >
-                    {{ t('dashboard.requestCount') }}
-                  </n-button>
-                  <n-button
-                    :type="chartMetric === 'tokens' ? 'primary' : 'default'"
-                    size="small"
-                    :disabled="requestLoading"
-                    @click="chartMetric = 'tokens'"
-                  >
-                    {{ t('dashboard.tokenConsumption') }}
-                  </n-button>
-                </n-space>
-              </n-space>
-            </template>
-            <div v-if="loading" class="trend-loading" :aria-label="t('common.loading')" role="status">
-              <div class="chart-placeholder" aria-hidden="true"></div>
-            </div>
-            <div v-else-if="loadError && !stats" class="trend-error">
-              <n-result status="error" :title="loadError" :description="t('dashboard.retryLater')">
-                <template #footer>
-                  <n-button @click="() => loadStats()">{{ t('dashboard.reload') }}</n-button>
-                </template>
-              </n-result>
-            </div>
-            <div v-else-if="trendData.length > 0" class="trend-chart-container">
-              <v-chart :option="chartOption" :autoresize="true" class="trend-chart" />
-            </div>
-            <Empty v-else :description="t('common.noData')" :show-icon="false" />
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="trend-card">
-            <template #header>
-              <n-space justify="space-between" align="center" class="trend-header">
-                <span>{{ t('dashboard.modelShare') }}</span>
-                <n-space :size="8" class="trend-buttons">
-                  <n-button
-                    :type="chartMetric === 'requests' ? 'primary' : 'default'"
-                    size="small"
-                    :disabled="requestLoading"
-                    @click="chartMetric = 'requests'"
-                  >
-                    {{ t('dashboard.requestCount') }}
-                  </n-button>
-                  <n-button
-                    :type="chartMetric === 'tokens' ? 'primary' : 'default'"
-                    size="small"
-                    :disabled="requestLoading"
-                    @click="chartMetric = 'tokens'"
-                  >
-                    {{ t('dashboard.tokenMetric') }}
-                  </n-button>
-                </n-space>
-              </n-space>
-            </template>
-            <div v-if="loading" class="trend-loading" :aria-label="t('common.loading')" role="status">
-              <div class="chart-placeholder" aria-hidden="true"></div>
-            </div>
-            <n-result v-else-if="loadError && !stats" class="trend-error" status="error" :title="loadError" :description="t('dashboard.retryLater')" />
-            <div v-else-if="modelStats.length > 0" class="trend-chart-container">
-              <v-chart :option="modelDistributionOption" :autoresize="true" class="trend-chart" />
-            </div>
-            <Empty v-else :description="t('common.noData')" :show-icon="false" />
-          </n-card>
-        </n-gi>
-      </n-grid>
-
-      <n-grid class="dashboard-secondary" :cols="gridCols" :x-gap="gridGap" :y-gap="gridGap">
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.cachedTokens') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 60%; height: 42px" :sharp="false" />
-                <span v-else :key="stats?.cachedTokens || 0">{{ formatTokenNumber(stats?.cachedTokens || 0) }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.cacheHits') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 40px" />
-                    <span v-else>{{ formatNumber(stats?.promptCacheHits || 0) }}</span>
-                  </span>
-                </span>
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.hitRate') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatPercentage(cacheHitRate) }}%</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.avgEfficiency') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 50%; height: 42px" :sharp="false" />
-                <span v-else :key="avgTokensPerRequest">
-                  {{ formatNumber(avgTokensPerRequest) }}
-                  <span class="stat-unit">Tk/Req</span>
-                </span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.input') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatNumber(avgInputTokens) }}</span>
-                  </span>
-                </span>
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.output') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatNumber(avgOutputTokens) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.activeAgents') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="agentStatsLoading" key="loading" text style="width: 40%; height: 42px" :sharp="false" />
-                <span v-else-if="agentStatsError && !agentTotals" key="error">—</span>
-                <span v-else :key="activeAgentCount">{{ formatNumber(activeAgentCount) }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.topAgent') }}:</span>
-                  <span class="stat-detail-value" :title="topAgentLabel">
-                    <n-skeleton v-if="agentStatsLoading" text style="width: 60px" />
-                    <span v-else>{{ topAgentLabel }}</span>
-                  </span>
-                </span>
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.unattributed') }}:</span>
-                  <span class="stat-detail-value" :title="agentStatsError || t('dashboard.unattributedHint')">
-                    <n-skeleton v-if="agentStatsLoading" text style="width: 40px" />
-                    <span v-else>{{ formatNumber(unattributedRequests) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.popularModel') }}</div>
-              <div class="stat-main-value top-model-name">
-                <n-skeleton v-if="loading" key="loading" text style="width: 70%; height: 24px" :sharp="false" />
-                <span v-else :key="topModel">{{ topModel }}</span>
-              </div>
-              <div class="stat-provider">
-                <n-skeleton v-if="loading" text style="width: 40%" />
-                <span v-else>{{ topModelProvider }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.requests') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ formatNumber(topModelRequests) }}</span>
-                  </span>
-                </span>
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.tokenMetric') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 40px" />
-                    <span v-else>{{ formatTokenNumber(topModelTokens) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.piiProtections') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 40%; height: 42px" :sharp="false" />
-                <span v-else :key="piiProtectionCount">{{ formatNumber(piiProtectionCount) }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.securityBlocks') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 40px" />
-                    <span v-else>{{ formatNumber(ipsumBlockedCount) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.costAnalysis') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 60%; height: 42px" :sharp="false" />
-                <span v-else :key="costStats?.totalCost || 0">
-                  {{ formatCost(costStats?.totalCost || 0) }}
-                  <span class="stat-unit">USD</span>
-                </span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.billedModels') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 30px" />
-                    <span v-else>{{ t('dashboard.itemCount', { count: costStats?.modelCosts?.length || 0 }) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.dbStatus') }}</div>
-              <div class="stat-main-value">
-                <n-skeleton v-if="loading" key="loading" text style="width: 50%; height: 42px" :sharp="false" />
-                <span v-else :key="stats?.dbSize || 0">
-                  {{ stats?.dbSize || 0 }}
-                  <span class="stat-unit">MB</span>
-                </span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('common.status') }}:</span>
-                  <span class="stat-detail-value" style="color: var(--color-primary)">{{ t('dashboard.healthy') }}</span>
-                </span>
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.uptime') }}:</span>
-                  <span class="stat-detail-value">
-                    <n-skeleton v-if="loading" text style="width: 60px" />
-                    <span v-else>{{ formatUptime(stats?.dbUptime || 0) }}</span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card class="stat-card">
-            <div class="stat-content">
-              <div class="stat-header">{{ t('dashboard.circuitBreakerTriggers') }}</div>
-              <div
-                class="stat-main-value"
-                :class="{ 'stat-value-error': (circuitBreakerStats?.totalTriggers || 0) > 0 }"
-              >
-                <n-skeleton v-if="loading" key="loading" text style="width: 40%; height: 42px" :sharp="false" />
-                <span v-else :key="circuitBreakerStats?.totalTriggers || 0">{{ formatNumber(circuitBreakerStats?.totalTriggers || 0) }}</span>
-              </div>
-              <div class="stat-details">
-                <span class="stat-detail-item">
-                  <span class="stat-detail-label">{{ t('dashboard.mostTriggered') }}:</span>
-                  <span
-                    class="stat-detail-value"
-                    :title="circuitBreakerStats?.maxTriggeredProvider"
-                  >
-                    <n-skeleton v-if="loading" text style="width: 60px" />
-                    <span v-else>
-                      {{ formatProviderName(circuitBreakerStats?.maxTriggeredProvider) }}
-                    </span>
-                  </span>
-                </span>
-              </div>
-            </div>
-          </n-card>
-        </n-gi>
-      </n-grid>
-
-      <n-card class="overview-card dashboard-overview" :title="t('dashboard.systemOverview')">
-        <div class="overview-grid">
-          <div class="overview-item">
-            <span class="overview-label">{{ t('dashboard.providers') }}</span>
-            <n-skeleton v-if="providerStore.loading && !providerStore.providers.length" text width="80px" />
-            <span v-else class="overview-value">{{ t('dashboard.itemCount', { count: providerStore.providers.length }) }}</span>
-          </div>
-          <div class="overview-item">
-            <span class="overview-label">{{ t('dashboard.virtualKeys') }}</span>
-            <n-skeleton v-if="virtualKeyStore.loading && !virtualKeyStore.virtualKeys.length" text width="80px" />
-            <span v-else class="overview-value">{{ t('dashboard.itemCount', { count: virtualKeyStore.virtualKeys.length }) }}</span>
-          </div>
-          <div class="overview-item">
-            <span class="overview-label">{{ t('common.enabledKeys') }}</span>
-            <n-skeleton v-if="virtualKeyStore.loading && !virtualKeyStore.virtualKeys.length" text width="80px" />
-            <span v-else class="overview-value">{{ t('dashboard.itemCount', { count: enabledKeysCount }) }}</span>
-          </div>
+        <div v-if="loading" class="dashboard-chart-state" role="status" :aria-label="t('common.loading')">
+          <Skeleton width="100%" height="100%" />
         </div>
-      </n-card>
+        <div v-else-if="loadError && !stats" class="dashboard-chart-state dashboard-empty" role="alert">
+          <span>{{ loadError }}</span>
+          <Button size="small" severity="secondary" variant="outlined" @click="loadStats()">{{ t('dashboard.reload') }}</Button>
+        </div>
+        <VChart v-else-if="trendData.length" :option="chartOption" autoresize class="dashboard-chart" />
+        <div v-else class="dashboard-chart-state dashboard-empty">{{ t('common.noData') }}</div>
+      </Panel>
+
+      <Panel :title="t('dashboard.routingHealth')" class="dashboard-routing" :aria-busy="routingLoading">
+        <template #actions>
+          <RouterLink :to="{ name: 'VirtualModels' }" class="dashboard-link">{{ t('menu.virtualModels') }} <ArrowUpRight :size="13" aria-hidden="true" /></RouterLink>
+        </template>
+        <div v-if="routingLoading && !routingTargets.length" class="dashboard-empty" role="status">
+          {{ t('common.loading') }}
+        </div>
+        <div v-else-if="routingError" class="dashboard-empty" role="alert">
+          <span>{{ t('dashboard.routingStatusError') }}</span>
+          <Button size="small" severity="secondary" variant="outlined" @click="loadRoutingHealth">{{ t('dashboard.reload') }}</Button>
+        </div>
+        <ul v-else-if="routingTargets.length" class="dashboard-targets">
+          <li v-for="target in routingTargets" :key="target.key">
+            <div class="dashboard-target-name">
+              <strong :title="providerNames.get(target.providerId) || target.providerId">{{ providerNames.get(target.providerId) || target.providerId }}</strong>
+              <span v-if="target.model" class="dashboard-mono" :title="target.model">{{ target.model }}</span>
+            </div>
+            <Tag
+              :severity="target.state === 'OPEN' ? 'danger' : target.state === 'HALF_OPEN' ? 'warn' : 'secondary'"
+              :value="t(target.state === 'OPEN' ? 'virtualModels.circuitOpen' : target.state === 'HALF_OPEN' ? 'virtualModels.circuitHalfOpen' : 'virtualModels.circuitClosed')"
+            />
+          </li>
+        </ul>
+        <div v-else class="dashboard-empty">{{ t('dashboard.noRoutingTargets') }}</div>
+      </Panel>
     </div>
+
+    <DashboardFailedRequests :start-time="failureWindow.startTime" :end-time="failureWindow.endTime" />
+
+    <Panel :title="t('dashboard.systemOverview')" class="dashboard-system">
+      <template #actions>
+        <Button
+          size="small"
+          severity="secondary"
+          variant="outlined"
+          :disabled="requestLoading || tokenSummaryLoading"
+          @click="toggleTokenCard"
+        >
+          <ArrowLeftRight :size="13" aria-hidden="true" />
+          <span>{{ t(isTokenCardFlipped ? 'dashboard.showPeriodTokens' : 'dashboard.showAllTimeTokens') }}</span>
+        </Button>
+      </template>
+      <div class="dashboard-metrics">
+        <dl class="dashboard-metric">
+          <dt>{{ t(isTokenCardFlipped ? 'dashboard.allTimeConsumption' : 'dashboard.tokenConsumption') }}</dt>
+          <dd class="dashboard-metric__value">
+            <Skeleton v-if="loading || tokenSummaryLoading" width="4.5rem" height="1.25rem" />
+            <span v-else>{{ tokenStats ? formatTokenNumber(tokenStats.totalTokens || 0) : '—' }}</span>
+          </dd>
+          <dd v-if="tokenStats" class="dashboard-metric__detail">
+            {{ t('dashboard.input') }} · {{ formatTokenNumber(tokenStats.promptTokens || 0) }} / {{ t('dashboard.output') }} · {{ formatTokenNumber(tokenStats.completionTokens || 0) }}
+          </dd>
+        </dl>
+        <dl v-for="metric in secondaryMetrics" :key="metric.key" class="dashboard-metric">
+          <dt>{{ metric.label }}</dt>
+          <dd class="dashboard-metric__value" :title="metric.value">
+            <Skeleton v-if="metric.loading" width="4.5rem" height="1.25rem" />
+            <span v-else>{{ metric.value }}</span>
+          </dd>
+          <dd v-if="!metric.loading && metric.detail" class="dashboard-metric__detail" :title="metric.hint || metric.detail">
+            {{ metric.detail }}
+          </dd>
+        </dl>
+      </div>
+    </Panel>
+
+    <Panel :title="t('dashboard.modelDistribution')">
+      <div v-if="loading" class="dashboard-chart-state" role="status" :aria-label="t('common.loading')">
+        <Skeleton width="100%" height="100%" />
+      </div>
+      <VChart v-else-if="modelDistributionOption" :option="modelDistributionOption" autoresize class="dashboard-chart" />
+      <div v-else class="dashboard-chart-state dashboard-empty">
+        {{ loadError && !stats ? t('dashboard.statsFetchFailed') : t('common.noData') }}
+      </div>
+    </Panel>
+    <RequestHeatmap ref="heatmapRef" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
-import {
-  useMessage,
-  NSpace,
-  NGrid,
-  NGi,
-  NCard,
-  NSelect,
-  NButton,
-  NIcon,
-  NResult,
-  NAlert,
-  NSkeleton
-} from 'naive-ui'
-import { Empty } from '@/components/ui/empty'
-import { RefreshCw as RefreshOutline } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+import { ArrowLeftRight, ArrowUpRight, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-vue-next'
+import Button from 'primevue/button'
+import Message from 'primevue/message'
+import Select from 'primevue/select'
+import SelectButton from 'primevue/selectbutton'
+import Skeleton from 'primevue/skeleton'
+import Tag from 'primevue/tag'
+import VChart from '@/components/ui/chart-component'
+import PageHeader from '@/components/PageHeader.vue'
+import Panel from '@/components/ui/Panel.vue'
+import StatsStrip from '@/components/ui/StatsStrip.vue'
+import RequestHeatmap from '@/components/RequestHeatmap.vue'
+import DashboardFailedRequests from '@/components/dashboard/DashboardFailedRequests.vue'
+import { collectRoutingTargets } from '@/components/dashboard/routing-targets'
 import { useProviderStore } from '@/stores/provider'
-import { useVirtualKeyStore } from '@/stores/virtual-key'
-import { brandScale, neutralScale } from '@/styles/color-tokens'
+import { useDebouncedWindowSize } from '@/composables/useDebouncedWindowSize'
+import { useNotify } from '@/composables/useNotify'
+import { brandScale, chartPalette, neutralScale } from '@/styles/color-tokens'
 import {
   configApi,
   type ApiStats,
+  type Period,
   type VirtualKeyTrend,
   type ModelStat,
   type CostStats,
   type ThreatIpStats
 } from '@/api/config'
-import {
-  agentMetricsApi,
-  type CodingAgentSummary,
-  type CodingAgentTotals
-} from '@/api/agent-metrics'
-import {
-  formatNumber,
-  formatTokenNumber,
-  formatPercentage,
-  formatResponseTime,
-  formatTimestamp,
-  formatUptime
-} from '@/utils/format'
-import { useDebouncedWindowSize } from '@/composables/useDebouncedWindowSize'
-import VChart from 'vue-echarts'
-import PageHeader from '@/components/PageHeader.vue'
-import RequestHeatmap from '@/components/RequestHeatmap.vue'
+import { agentMetricsApi, type CodingAgentSummary, type CodingAgentTotals } from '@/api/agent-metrics'
+import { formatNumber, formatTokenNumber, formatPercentage, formatResponseTime, formatTimestamp, formatUptime } from '@/utils/format'
 
+type DashboardPeriod = Exclude<Period, 'all'>
+type ChartMetric = 'requests' | 'tokens'
+type SecondaryMetric = {
+  key: string
+  label: string
+  value: string
+  detail?: string
+  hint?: string
+  loading?: boolean
+}
+
+const PERIOD_DAYS: Record<DashboardPeriod, number> = { '24h': 1, '7d': 7, '30d': 30 }
+const DAY_MS = 24 * 60 * 60 * 1000
+const DASH = '—'
 const { t } = useI18n()
-const message = useMessage()
+const notify = useNotify()
 const providerStore = useProviderStore()
-const virtualKeyStore = useVirtualKeyStore()
 const stats = ref<ApiStats | null>(null)
 const statsAllTime = ref<ApiStats | null>(null)
 const isTokenCardFlipped = ref(false)
+const tokenSummaryLoading = ref(false)
+const tokenStats = computed(() => isTokenCardFlipped.value ? statsAllTime.value : stats.value)
 const trendData = ref<VirtualKeyTrend[]>([])
 const agentTotals = ref<CodingAgentTotals | null>(null)
 const topAgent = ref<CodingAgentSummary | null>(null)
 const agentRequestLoading = ref(true)
-const agentStatsLoading = computed(() => agentRequestLoading.value && !agentTotals.value)
 const agentStatsError = ref<string | null>(null)
+let agentLoadId = 0
 const modelStats = ref<ModelStat[]>([])
-const circuitBreakerStats = ref<{
-  totalTriggers: number
-  maxTriggeredProvider: string
-  maxTriggerCount: number
-} | null>(null)
 const costStats = ref<CostStats | null>(null)
 const threatIpStats = ref<ThreatIpStats | null>(null)
-const piiProtectionCount = ref<number>(0)
-const selectedPeriod = ref<'24h' | '7d' | '30d'>('24h')
-const chartMetric = ref<'requests' | 'tokens'>('requests')
+const piiProtectionCount = ref(0)
+const selectedPeriod = ref<DashboardPeriod>('24h')
+const failureWindow = ref(makeFailureWindow(selectedPeriod.value))
+const chartMetric = ref<ChartMetric>('requests')
 const requestLoading = ref(true)
+const refreshing = ref(false)
 const loading = computed(() => requestLoading.value && !stats.value)
 const loadError = ref<string | null>(null)
 const { windowWidth } = useDebouncedWindowSize()
 const heatmapRef = ref<{ load: () => Promise<void> } | null>(null)
-
-async function toggleTokenCard() {
-  if (requestLoading.value) return
-  if (!isTokenCardFlipped.value && !statsAllTime.value) {
-    try {
-      const result = await configApi.getStatsSummary('all')
-      if (!result?.stats) throw new Error(t('dashboard.allTimeLoadFailed'))
-      statsAllTime.value = result.stats
-    } catch (e) {
-      console.error('Failed to load all-time stats', e)
-      message.error(t('dashboard.allTimeLoadFailed'))
-      return
-    }
-  }
-  isTokenCardFlipped.value = !isTokenCardFlipped.value
-}
+const routingTargets = ref<ReturnType<typeof collectRoutingTargets>>([])
+const routingLoading = ref(true)
+const routingError = ref(false)
+let routingLoadId = 0
+const providerNames = computed(() => new Map(providerStore.providers.map(provider => [provider.id, provider.name])))
+const affectedTargetCount = computed(() => routingError.value ? 0 : routingTargets.value.filter(target => target.state !== 'CLOSED').length)
+const successRate = computed(() => stats.value?.totalRequests ? stats.value.successfulRequests / stats.value.totalRequests * 100 : 0)
+const avgResponseTime = computed(() => Number(stats.value?.avgResponseTime || 0))
 
 const periodOptions = computed(() => [
   { label: t('dashboard.period.last24Hours'), value: '24h' },
@@ -582,562 +257,264 @@ const periodOptions = computed(() => [
   { label: t('dashboard.period.last30Days'), value: '30d' }
 ])
 
-const gridCols = computed(() => {
-  if (windowWidth.value < 640) return 1
-  if (windowWidth.value < 1024) return 2
-  if (windowWidth.value < 1280) return 3
-  return 4
-})
+const chartMetricOptions = computed(() => [
+  { label: t('dashboard.requestCount'), value: 'requests' },
+  { label: t('dashboard.tokenMetric'), value: 'tokens' }
+])
 
-const gridGap = computed(() => {
-  if (windowWidth.value < 640) return 12
-  return 20
-})
+function makeFailureWindow(period: DashboardPeriod) {
+  const endTime = Date.now()
+  return { startTime: endTime - PERIOD_DAYS[period] * DAY_MS, endTime }
+}
 
-const enabledKeysCount = computed(() => {
-  return virtualKeyStore.virtualKeys.filter(k => k.enabled).length
-})
+async function toggleTokenCard() {
+  if (tokenSummaryLoading.value || requestLoading.value) return
+  if (!isTokenCardFlipped.value && !statsAllTime.value) {
+    tokenSummaryLoading.value = true
+    try {
+      const result = await configApi.getStatsSummary('all')
+      if (!result?.stats) throw new Error(t('dashboard.allTimeLoadFailed'))
+      statsAllTime.value = result.stats
+    } catch (error) {
+      console.error('Failed to load all-time stats', error)
+      notify.error(t('dashboard.allTimeLoadFailed'))
+      return
+    } finally {
+      tokenSummaryLoading.value = false
+    }
+  }
+  isTokenCardFlipped.value = !isTokenCardFlipped.value
+}
 
-const successRate = computed(() => {
-  if (!stats.value) return 0
-  const total = Number(stats.value.totalRequests || 0)
-  if (total === 0) return 0
-  return (Number(stats.value.successfulRequests || 0) / total) * 100
-})
-
-const avgResponseTime = computed(() => {
-  return Number(stats.value?.avgResponseTime || 0)
-})
-
-const avgTokensPerRequest = computed(() => {
-  const reqs = Number(stats.value?.totalRequests || 0)
-  if (reqs === 0) return 0
-  return Math.round(Number(stats.value?.totalTokens || 0) / reqs)
-})
-
-const avgInputTokens = computed(() => {
-  const reqs = Number(stats.value?.totalRequests || 0)
-  if (reqs === 0) return 0
-  return Math.round(Number(stats.value?.promptTokens || 0) / reqs)
-})
-
-const avgOutputTokens = computed(() => {
-  const reqs = Number(stats.value?.totalRequests || 0)
-  if (reqs === 0) return 0
-  return Math.round(Number(stats.value?.completionTokens || 0) / reqs)
-})
-
-const activeAgentCount = computed(() => Number(agentTotals.value?.agentCount || 0))
-
-const unattributedRequests = computed(() =>
-  Number(agentTotals.value?.unattributed?.requests || 0)
-)
-
-const topAgentLabel = computed(() => {
-  if (!topAgent.value) return agentStatsError.value ? '-' : t('dashboard.agentNone')
-  return `${topAgent.value.label} · ${t('dashboard.agentRequests', { count: formatNumber(topAgent.value.requests) })}`
-})
-
-// Agent 归因走独立接口：首页主卡不等这条较重查询，失败也只影响这一张卡。
-const loadAgentStats = async () => {
+// Agent 归因独立加载，慢查询和失败都不会阻塞主统计。
+async function loadAgentStats() {
+  const loadId = ++agentLoadId
   agentRequestLoading.value = true
   agentStatsError.value = null
   try {
     const result = await agentMetricsApi.getCodingAgents({ period: selectedPeriod.value })
+    if (loadId !== agentLoadId) return
     agentTotals.value = result.totals || null
-    topAgent.value =
-      [...(result.agents || [])].sort((a, b) => b.requests - a.requests)[0] || null
-  } catch (error: any) {
-    agentStatsError.value = error?.message || t('dashboard.agentStatsFailed')
+    topAgent.value = [...(result.agents || [])].sort((a, b) => b.requests - a.requests)[0] || null
+  } catch (error) {
+    if (loadId !== agentLoadId) return
+    agentStatsError.value = error instanceof Error ? error.message : t('dashboard.agentStatsFailed')
   } finally {
-    agentRequestLoading.value = false
+    if (loadId === agentLoadId) agentRequestLoading.value = false
   }
 }
 
-const topModel = computed(() => {
-  if (modelStats.value.length === 0 || !modelStats.value[0].model) return '-'
-  return modelStats.value[0].model
+async function loadRoutingHealth() {
+  const loadId = ++routingLoadId
+  routingLoading.value = true
+  routingError.value = false
+  try {
+    const [status, configs] = await Promise.all([configApi.getRoutingStatus(), configApi.getRoutingConfigs()])
+    if (loadId !== routingLoadId) return
+    const enabledIds = new Set<string>(configs.configs.filter(config => config.enabled).map(config => String(config.id)))
+    routingTargets.value = collectRoutingTargets(status.configs, enabledIds)
+  } catch {
+    if (loadId !== routingLoadId) return
+    routingTargets.value = []
+    routingError.value = true
+  } finally {
+    if (loadId === routingLoadId) routingLoading.value = false
+  }
+}
+
+async function loadResources() {
+  await providerStore.fetchProviders().catch(() => undefined)
+}
+
+const secondaryMetrics = computed<SecondaryMetric[]>(() => {
+  const current = stats.value
+  const requests = current?.totalRequests || 0
+  const cached = Number(current?.cachedTokens || 0)
+  const prompt = Number(current?.promptTokens || 0)
+  const hitRate = cached + prompt === 0 ? 0 : cached / (cached + prompt) * 100
+  const average = (value: number | undefined) => formatNumber(requests ? Math.round(Number(value || 0) / requests) : 0)
+  const model = current ? modelStats.value[0] : undefined
+  const agents = agentTotals.value
+  const top = topAgent.value
+
+  return [
+    {
+      key: 'cache', label: t('dashboard.cachedTokens'), loading: loading.value,
+      value: current ? formatTokenNumber(cached) : DASH,
+      detail: current ? t('dashboard.cacheHits') + ' · ' + formatNumber(current.promptCacheHits || 0) + ' / ' + t('dashboard.hitRate') + ' · ' + formatPercentage(hitRate) + '%' : undefined
+    },
+    {
+      key: 'efficiency', label: t('dashboard.avgEfficiency'), loading: loading.value,
+      value: current ? average(current.totalTokens) + ' Tk/Req' : DASH,
+      detail: current ? t('dashboard.input') + ' · ' + average(current.promptTokens) + ' / ' + t('dashboard.output') + ' · ' + average(current.completionTokens) : undefined
+    },
+    {
+      key: 'agents', label: t('dashboard.activeAgents'), loading: agentRequestLoading.value && !agents,
+      value: agents ? formatNumber(agents.agentCount) : DASH,
+      detail: agentStatsError.value || (agents ? (top ? top.label + ' · ' + t('dashboard.agentRequests', { count: formatNumber(top.requests) }) : t('dashboard.agentNone')) + ' / ' + t('dashboard.unattributed') + ' · ' + formatNumber(agents.unattributed?.requests || 0) : undefined),
+      hint: agentStatsError.value || t('dashboard.unattributedHint')
+    },
+    {
+      key: 'model', label: t('dashboard.popularModel'), loading: loading.value,
+      value: model?.model || DASH,
+      detail: model ? [model.provider_name, t('dashboard.requests') + ' · ' + formatNumber(Number(model.request_count || 0)), t('dashboard.tokenMetric') + ' · ' + formatTokenNumber(Number(model.total_tokens || 0))].filter(Boolean).join(' / ') : undefined
+    },
+    {
+      key: 'security', label: t('dashboard.piiProtections'), loading: loading.value,
+      value: current ? formatNumber(piiProtectionCount.value) : DASH,
+      detail: current ? t('dashboard.securityBlocks') + ' · ' + formatNumber(Number(threatIpStats.value?.blockedCount || 0)) : undefined
+    },
+    {
+      key: 'cost', label: t('dashboard.costAnalysis'), loading: loading.value,
+      value: costStats.value && current ? formatCost(costStats.value.totalCost) + ' USD' : DASH,
+      detail: costStats.value && current ? t('dashboard.billedModels') + ' · ' + t('dashboard.itemCount', { count: costStats.value.modelCosts.length }) : undefined
+    },
+    {
+      key: 'db', label: t('dashboard.dbStatus'), loading: loading.value,
+      value: current?.dbSize !== undefined ? current.dbSize + ' MB' : DASH,
+      detail: current?.dbUptime !== undefined ? t('dashboard.uptime') + ' · ' + formatUptime(current.dbUptime) : undefined
+    }
+  ]
 })
 
-const topModelProvider = computed(() => {
-  if (modelStats.value.length === 0 || !modelStats.value[0].provider_name) return '-'
-  return modelStats.value[0].provider_name
-})
-
-const topModelRequests = computed(() => {
-  if (modelStats.value.length === 0) return 0
-  return Number(modelStats.value[0].request_count || 0)
-})
-
-const topModelTokens = computed(() => {
-  if (modelStats.value.length === 0) return 0
-  return Number(modelStats.value[0].total_tokens || 0)
-})
-
-const cacheHitRate = computed(() => {
-  if (!stats.value) return 0
-  const cached = Number(stats.value.cachedTokens || 0)
-  const prompt = Number(stats.value.promptTokens || 0)
-  const denom = cached + prompt
-  return denom === 0 ? 0 : (cached / denom) * 100
-})
-
-const promptTokens = computed(() => {
-  if (!stats.value) return 0
-  return Number(stats.value.promptTokens || 0)
-})
-
-const completionTokens = computed(() => {
-  if (!stats.value) return 0
-  return Number(stats.value.completionTokens || 0)
-})
-
-const ipsumBlockedCount = computed(() => {
-  if (!threatIpStats.value) return 0
-  return Number(threatIpStats.value.blockedCount || 0)
-})
-
-const COLOR_PALETTE = [
-  { line: '#006241', gradient: ['rgba(0, 98, 65, 0.4)', 'rgba(0, 98, 65, 0.05)'] },
-  { line: '#C4996C', gradient: ['rgba(196, 153, 108, 0.4)', 'rgba(196, 153, 108, 0.05)'] },
-  { line: '#1E3932', gradient: ['rgba(30, 57, 50, 0.4)', 'rgba(30, 57, 50, 0.05)'] },
-  { line: '#2D8A6D', gradient: ['rgba(45, 138, 109, 0.4)', 'rgba(45, 138, 109, 0.05)'] },
-  { line: '#A89F91', gradient: ['rgba(168, 159, 145, 0.4)', 'rgba(168, 159, 145, 0.05)'] },
-  { line: '#6CA68D', gradient: ['rgba(108, 166, 141, 0.4)', 'rgba(108, 166, 141, 0.05)'] },
-  { line: '#4A4A4A', gradient: ['rgba(74, 74, 74, 0.4)', 'rgba(74, 74, 74, 0.05)'] },
-  { line: '#D4E9E2', gradient: ['rgba(212, 233, 226, 0.4)', 'rgba(212, 233, 226, 0.05)'] }
-]
+const tooltipStyle = {
+  renderMode: 'richText',
+  backgroundColor: neutralScale[0],
+  borderColor: neutralScale[200],
+  textStyle: { color: neutralScale[800], fontSize: 12 },
+  valueFormatter: (value: unknown) => chartMetric.value === 'requests' ? formatNumber(Number(value)) : formatTokenNumber(Number(value))
+}
 
 const chartOption = computed(() => {
-  if (!trendData.value || trendData.value.length === 0) {
-    return {}
-  }
-
-  const firstKeyData = trendData.value[0]?.data
-  if (!firstKeyData || firstKeyData.length === 0) {
-    return {}
-  }
-
-  const timePoints = firstKeyData.map(d => d.timestamp).filter(t => t && !isNaN(t))
-
-  if (timePoints.length === 0) {
-    return {}
-  }
-
-  const isMobile = windowWidth.value < 640
-
-  const series = trendData.value.map((keyTrend, index) => {
-    const colorScheme = COLOR_PALETTE[index % COLOR_PALETTE.length]
-
-    return {
-      name: keyTrend.virtualKeyName,
-      type: 'line',
-      smooth: true,
-      smoothMonotone: 'x',
-      symbol: 'circle',
-      symbolSize: isMobile ? 5 : 7,
-      showSymbol: false,
-      lineStyle: {
-        width: isMobile ? 2 : 3,
-        shadowColor: colorScheme.line,
-        shadowBlur: isMobile ? 4 : 8,
-        shadowOffsetY: 2
-      },
-      itemStyle: {
-        borderWidth: 2,
-        borderColor: neutralScale[0]
-      },
-      emphasis: {
-        focus: 'series',
-        scale: true,
-        itemStyle: {
-          borderWidth: 3,
-          shadowBlur: 10,
-          shadowColor: colorScheme.line
-        }
-      },
-      areaStyle: {
-        color: {
-          type: 'linear',
-          x: 0,
-          y: 0,
-          x2: 0,
-          y2: 1,
-          colorStops: [
-            { offset: 0, color: colorScheme.gradient[0] },
-            { offset: 1, color: colorScheme.gradient[1] }
-          ]
-        }
-      },
-      data: keyTrend.data.map(d =>
-        chartMetric.value === 'requests' ? d.requestCount : d.tokenCount
-      ),
-      color: colorScheme.line
-    }
-  })
-
+  const timestamps = trendData.value[0]?.data.map(point => point.timestamp) || []
+  const requests = chartMetric.value === 'requests'
   return {
-    backgroundColor: 'transparent',
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: 'rgba(255, 255, 255, 0.95)',
-      borderColor: neutralScale[200],
-      borderWidth: 1,
-      extraCssText: 'backdrop-filter: blur(8px);',
-      textStyle: {
-        color: neutralScale[800],
-        fontSize: isMobile ? 11 : 13
-      },
-      padding: isMobile ? [8, 12] : [12, 16],
-      axisPointer: {
-        type: 'line',
-        lineStyle: {
-          color: neutralScale[300],
-          width: 1,
-          type: 'solid'
-        },
-        crossStyle: {
-          color: neutralScale[300],
-          width: 1,
-          type: 'dashed'
-        }
-      },
-      formatter: (params: any) => {
-        if (!params || params.length === 0) return ''
-        const dataIndex = params[0].dataIndex
-        if (dataIndex === undefined || dataIndex >= timePoints.length) return ''
-        const timestamp = timePoints[dataIndex]
-        if (!timestamp || isNaN(timestamp)) return ''
-        const headerFontSize = isMobile ? 12 : 14
-        const itemFontSize = isMobile ? 11 : 13
-        const marginBottom = isMobile ? 6 : 10
-        const itemMargin = isMobile ? 4 : 6
-        let result = `<div style="font-weight: 600; margin-bottom: ${marginBottom}px; color: ${neutralScale[900]}; font-size: ${headerFontSize}px;">${formatTimestamp(timestamp, selectedPeriod.value)}</div>`
-        params.forEach((param: any) => {
-          const value =
-            chartMetric.value === 'requests'
-              ? t('dashboard.timesValue', { value: formatNumber(param.value) })
-              : t('dashboard.tokensValue', { value: formatTokenNumber(param.value) })
-          result += `<div style="display: flex; align-items: center; margin: ${itemMargin}px 0;">
-            <span style="display: inline-block; width: ${isMobile ? 10 : 12}px; height: ${isMobile ? 10 : 12}px; border-radius: 3px; background-color: ${param.color}; margin-right: ${isMobile ? 8 : 10}px;"></span>
-            <span style="flex: 1; color: ${neutralScale[700]}; font-size: ${itemFontSize}px;">${param.seriesName}</span>
-            <span style="font-weight: 600; margin-left: ${isMobile ? 12 : 16}px; color: ${neutralScale[900]}; font-size: ${itemFontSize}px;">${value}</span>
-          </div>`
-        })
-        return result
-      }
-    },
+    color: chartPalette.map(color => color.line),
+    tooltip: { ...tooltipStyle, trigger: 'axis' },
     legend: {
-      data: trendData.value.map(t => t.virtualKeyName),
-      top: isMobile ? 8 : 12,
-      left: 'center',
-      type: 'scroll',
-      pageButtonPosition: 'end',
-      itemWidth: isMobile ? 12 : 14,
-      itemHeight: isMobile ? 12 : 14,
-      itemGap: isMobile ? 12 : 20,
-      textStyle: {
-        color: neutralScale[600],
-        fontSize: isMobile ? 11 : 13,
-        fontWeight: 500
-      },
-      pageIconColor: brandScale[600],
-      pageIconInactiveColor: neutralScale[300],
-      pageTextStyle: {
-        color: neutralScale[600]
-      }
+      type: 'scroll', top: 4,
+      textStyle: { color: neutralScale[700], fontSize: 11 },
+      pageIconColor: brandScale[600], pageIconInactiveColor: neutralScale[300]
     },
-    grid: {
-      left: isMobile ? '1%' : '2%',
-      right: isMobile ? '1%' : '2%',
-      bottom: isMobile ? '3%' : '5%',
-      top: isMobile ? 55 : 70
-    },
+    grid: { left: 10, right: 14, top: 42, bottom: 10 },
     xAxis: {
-      type: 'category',
-      boundaryGap: false,
-      data: timePoints.map(t => formatTimestamp(t, selectedPeriod.value)),
-      axisLine: {
-        lineStyle: {
-          color: neutralScale[200],
-          width: 1
-        }
-      },
-      axisTick: {
-        show: false
-      },
-      axisLabel: {
-        rotate: selectedPeriod.value === '24h' ? 0 : 45,
-        interval: 'auto',
-        color: neutralScale[500],
-        fontSize: isMobile ? 10 : 12,
-        margin: isMobile ? 8 : 12
-      },
-      splitLine: {
-        show: false
-      }
+      type: 'category', boundaryGap: false,
+      data: timestamps.map(timestamp => formatTimestamp(timestamp, selectedPeriod.value)),
+      axisLine: { lineStyle: { color: neutralScale[200] } },
+      axisTick: { show: false },
+      axisLabel: { color: neutralScale[700], fontSize: windowWidth.value < 640 ? 10 : 11, hideOverlap: true }
     },
     yAxis: {
-      type: 'value',
-      axisLine: {
-        show: false
-      },
-      axisTick: {
-        show: false
-      },
-      axisLabel: {
-        color: neutralScale[500],
-        fontSize: isMobile ? 10 : 12,
-        margin: isMobile ? 8 : 12,
-        formatter: (value: number) => {
-          if (chartMetric.value === 'requests') {
-            return formatNumber(value)
-          }
-          return formatTokenNumber(value)
-        }
-      },
-      splitLine: {
-        lineStyle: {
-          color: neutralScale[100],
-          width: 1,
-          type: 'solid'
-        }
-      }
+      type: 'value', minInterval: 1,
+      axisLabel: { color: neutralScale[700], fontSize: 11, formatter: requests ? formatNumber : formatTokenNumber },
+      splitLine: { lineStyle: { color: neutralScale[200] } }
     },
-    series
+    series: trendData.value.map((entry, index) => {
+      const color = chartPalette[index % chartPalette.length]
+      return {
+        name: entry.virtualKeyName,
+        type: 'line', smooth: true, showSymbol: false,
+        lineStyle: { width: 2 },
+        emphasis: { focus: 'series' },
+        areaStyle: {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [{ offset: 0, color: color.gradient[0] }, { offset: 1, color: color.gradient[1] }]
+          }
+        },
+        data: entry.data.map(point => requests ? point.requestCount : point.tokenCount)
+      }
+    })
   }
 })
 
 const modelDistributionOption = computed(() => {
-  if (!modelStats.value || modelStats.value.length === 0) {
-    return {}
-  }
-
+  const requests = chartMetric.value === 'requests'
   const data = modelStats.value
-    .map(item => ({
-      name: item.model,
-      value:
-        chartMetric.value === 'requests'
-          ? Number(item.request_count || 0)
-          : Number(item.total_tokens || 0)
-    }))
-    .filter(d => d.value > 0)
-
-  if (data.length === 0) return {}
-
-  data.sort((a, b) => b.value - a.value)
-
-  const isMobile = windowWidth.value < 640
+    .map(item => ({ name: item.model, value: Number(requests ? item.request_count : item.total_tokens) }))
+    .filter(item => item.value > 0)
+    .sort((a, b) => b.value - a.value)
+  if (!data.length) return null
 
   return {
-    backgroundColor: 'transparent',
-    tooltip: {
-      trigger: 'item',
-      backgroundColor: 'rgba(255, 255, 255, 0.95)',
-      borderColor: neutralScale[200],
-      borderWidth: 1,
-      extraCssText: 'backdrop-filter: blur(8px);',
-      textStyle: {
-        color: neutralScale[800],
-        fontSize: isMobile ? 11 : 13
-      },
-      formatter: (params: any) => {
-        const val =
-          chartMetric.value === 'requests'
-            ? formatNumber(params.value)
-            : formatTokenNumber(params.value)
-        return `<div style="font-weight: 600; color: ${neutralScale[900]};">${params.name}</div>
-                <div style="margin-top: 4px;">${params.marker} ${val} (${params.percent}%)</div>`
-      }
-    },
+    color: chartPalette.map(color => color.line),
+    tooltip: { ...tooltipStyle, trigger: 'item' },
     legend: {
-      type: 'scroll',
-      orient: 'horizontal',
-      left: 'center',
-      bottom: 0,
-      textStyle: {
-        color: neutralScale[600],
-        fontSize: isMobile ? 11 : 12
-      },
-      formatter: (name: string) => {
-        return name.length > 15 ? name.slice(0, 15) + '...' : name
-      }
+      type: 'scroll', bottom: 4,
+      textStyle: { color: neutralScale[700], fontSize: 11 },
+      formatter: (name: string) => name.length > 24 ? name.slice(0, 24) + '…' : name
     },
-    series: [
-      {
-        name: chartMetric.value === 'requests' ? t('dashboard.requestCount') : t('dashboard.tokenConsumption'),
-        type: 'pie',
-        radius: ['40%', '60%'],
-        center: ['50%', '40%'],
-        avoidLabelOverlap: false,
-        itemStyle: {
-          borderRadius: 4,
-          borderColor: neutralScale[0],
-          borderWidth: 3
-        },
-        label: {
-          show: false,
-          position: 'center'
-        },
-        emphasis: {
-          label: {
-            show: true,
-            fontSize: isMobile ? 14 : 16,
-            fontWeight: '600',
-            color: brandScale[700],
-            formatter: '{b}\n{d}%'
-          },
-          scale: true,
-          scaleSize: 10
-        },
-        labelLine: {
-          show: false
-        },
-        data: data,
-        color: COLOR_PALETTE.map(c => c.line)
-      }
-    ]
+    series: [{
+      type: 'pie',
+      radius: ['42%', '63%'],
+      center: ['50%', '44%'],
+      itemStyle: { borderRadius: 3, borderColor: neutralScale[0], borderWidth: 2 },
+      label: { show: false, position: 'center' },
+      emphasis: { label: { show: true, fontSize: 14, fontWeight: 600, color: brandScale[700], formatter: '{d}%' } },
+      data
+    }]
   }
 })
 
-async function loadInitialData() {
-  await Promise.all([
-    providerStore.fetchProviders(),
-    virtualKeyStore.fetchVirtualKeys(),
-    loadStats()
-  ])
+function changePeriod(period: DashboardPeriod) {
+  if (selectedPeriod.value === period) return
+  selectedPeriod.value = period
+  failureWindow.value = makeFailureWindow(period)
+  stats.value = null
+  trendData.value = []
+  modelStats.value = []
+  agentTotals.value = null
+  topAgent.value = null
+  void loadStats()
+  void loadAgentStats()
 }
 
 async function refreshDashboard() {
-  await Promise.all([
-    providerStore.fetchProviders(),
-    virtualKeyStore.fetchVirtualKeys(),
-    loadStats(),
-    heatmapRef.value?.load()
-  ])
+  refreshing.value = true
+  failureWindow.value = makeFailureWindow(selectedPeriod.value)
+  void loadAgentStats()
+  try {
+    await Promise.all([loadResources(), loadStats(), loadRoutingHealth(), heatmapRef.value?.load()])
+  } finally {
+    refreshing.value = false
+  }
 }
 
 async function loadStats(opts: { silent?: boolean } = {}) {
   requestLoading.value = true
   loadError.value = null
-  void loadAgentStats()
   try {
     const result = await configApi.getStats(selectedPeriod.value, chartMetric.value)
-
-    if (!result || !result.stats) {
-      throw new Error(t('dashboard.statsFetchFailed'))
-    }
+    if (!result?.stats) throw new Error(t('dashboard.statsFetchFailed'))
 
     stats.value = result.stats
     trendData.value = result.trend || []
     modelStats.value = result.modelStats || []
-    circuitBreakerStats.value = result.circuitBreakerStats || {
-      totalTriggers: 0,
-      maxTriggeredProvider: '-',
-      maxTriggerCount: 0
-    }
     costStats.value = result.costStats || null
     threatIpStats.value = result.threatIpStats || null
     piiProtectionCount.value = result.piiProtectionCount || 0
-  } catch (error: any) {
-    const errorMsg = error.message || t('dashboard.dataLoadFailed')
-    loadError.value = errorMsg
-    if (!opts.silent) {
-      message.error(errorMsg)
-    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : t('dashboard.dataLoadFailed')
+    loadError.value = message
+    if (!opts.silent) notify.error(message)
   } finally {
     requestLoading.value = false
   }
 }
 
-// 饼图/趋势的 Top N 由后端按当前 metric 排序截断，切换指标需重新拉取
-watch(chartMetric, () => {
-  loadStats({ silent: true })
-})
+// 趋势与占比取服务端按指标截断的 Top N，切换指标需重新拉取。
+watch(chartMetric, () => { void loadStats({ silent: true }) })
 
-const formatProviderName = (name: string | undefined) => {
-  if (!name || name === '-') return '-'
-  return name.length > 15 ? name.slice(0, 15) + '...' : name
-}
-
-const formatCost = (cost: number) => {
-  if (cost === 0) return '0.00'
-  if (cost < 0.01) return cost.toFixed(4)
-  return cost.toFixed(2)
+function formatCost(cost: number) {
+  return cost > 0 && cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)
 }
 
 onMounted(() => {
-  loadInitialData()
+  void loadResources()
+  void loadStats()
+  void loadAgentStats()
+  void loadRoutingHealth()
 })
 </script>
 
 <style scoped src="@/styles/dashboard.css"></style>
-
-<style scoped>
-@media (prefers-reduced-motion: no-preference) {
-  .stat-main-value > span {
-    animation: stat-value-appear 180ms ease;
-  }
-}
-
-@keyframes stat-value-appear {
-  from { opacity: 0.4; }
-  to { opacity: 1; }
-}
-
-.stat-progress-bar {
-  transition: width 450ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .stat-progress-bar {
-    transition: none;
-  }
-}
-</style>
-
-<style scoped>
-@media (max-width: 639px) {
-  .dashboard-view .stat-card,
-  .dashboard-view .trend-card,
-  .dashboard-view .overview-card {
-    border-radius: 8px;
-  }
-
-  .dashboard-view .stat-content,
-  .dashboard-view .dashboard-secondary .stat-content {
-    padding: 14px 16px;
-  }
-
-  .dashboard-view .stat-main-value {
-    font-size: 28px;
-  }
-
-  .dashboard-view .dashboard-secondary .stat-main-value {
-    font-size: 22px;
-  }
-
-  .dashboard-view .trend-card :deep(.n-card__header) {
-    padding: 14px 16px 10px;
-  }
-
-  .dashboard-view .trend-chart-container {
-    padding: 12px 8px 8px;
-    min-height: 300px;
-  }
-
-  .dashboard-view .trend-chart,
-  .dashboard-view .chart-placeholder {
-    height: 300px;
-  }
-
-  .dashboard-view .trend-loading {
-    padding: 12px 8px 8px;
-  }
-
-  .dashboard-view .trend-card :deep([data-slot="empty"]),
-  .dashboard-view .trend-error {
-    min-height: 340px;
-  }
-}
-</style>

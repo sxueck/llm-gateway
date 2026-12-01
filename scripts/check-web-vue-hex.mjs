@@ -6,20 +6,15 @@ import { fileURLToPath } from 'node:url';
 const root = resolve('packages/web/src');
 const color = /#[0-9a-f]{8}(?![0-9a-f])|#[0-9a-f]{6}(?![0-9a-f])|#[0-9a-f]{4}(?![0-9a-f])|#[0-9a-f]{3}(?![0-9a-f])/gi;
 
-export function findVueHex(source, path) {
-  let inChartPalette = false;
+export function findVueHex(source) {
   const matches = [];
   for (const [index, line] of source.split('\n').entries()) {
-    if (path === 'views/DashboardView.vue' && /^const COLOR_PALETTE = \[$/.test(line)) inChartPalette = true;
-    if (!inChartPalette) {
-      for (const match of line.matchAll(color)) {
-        // Vue named slots start with # and are not color literals.
-        const before = line.slice(0, match.index);
-        if (/<template\s+$/.test(before)) continue;
-        matches.push({ line: index + 1, value: match[0] });
-      }
+    for (const match of line.matchAll(color)) {
+      // Vue named slots start with # and are not color literals.
+      const before = line.slice(0, match.index);
+      if (/<template\s+$/.test(before)) continue;
+      matches.push({ line: index + 1, value: match[0] });
     }
-    if (inChartPalette && /^\]$/.test(line)) inChartPalette = false;
   }
   return matches;
 }
@@ -39,12 +34,12 @@ async function main() {
   let count = 0;
   for (const path of await walk(root)) {
     const rel = relative(root, path).replaceAll('\\', '/');
-    for (const item of findVueHex(await readFile(path, 'utf8'), rel)) {
+    for (const item of findVueHex(await readFile(path, 'utf8'))) {
       console.warn(`warning[no-bare-hex-color-vue]: ${rel}:${item.line} ${item.value}`);
       count++;
     }
   }
-  console.log(`Vue hex color warnings: ${count} (Dashboard COLOR_PALETTE excluded)`);
+  console.log(`Vue hex color warnings: ${count}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
