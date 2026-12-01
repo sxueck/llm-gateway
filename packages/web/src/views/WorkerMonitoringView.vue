@@ -7,15 +7,14 @@
       :subtitle="t('workerMonitoring.subtitle')"
     >
       <template #actions>
-        <span class="refresh-badge"
-          ><span class="refresh-dot" />{{ t("workerMonitoring.autoRefresh") }}</span
-        >
-        <n-button size="small" :loading="loading" @click="load">
-          <template #icon
-            ><n-icon><RefreshOutline /></n-icon
-          ></template>
-          {{ t("common.refresh") }}
-        </n-button>
+        <span class="refresh-badge">
+          <span class="refresh-dot" />{{ t('workerMonitoring.autoRefresh') }}
+        </span>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="loading" @click="load()">
+          <LoaderCircle v-if="loading" :size="14" class="spin" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          {{ t('common.refresh') }}
+        </Button>
       </template>
     </PageHeader>
 
@@ -43,55 +42,105 @@
       </section>
     </div>
 
-    <n-card class="runs-card" :title="t('workerMonitoring.runs')">
-      <template #header-extra>
-        <n-space align="center">
-          <n-select
-            v-model:value="status"
-            clearable
-            :placeholder="t('workerMonitoring.allStatuses')"
-            :options="statusOptions"
-            style="width: 160px"
-            @update:value="handleStatusChange"
-          />
-          <n-button size="small" :loading="exporting" @click="exportCsv">
-            <template #icon
-              ><n-icon><DownloadOutline /></n-icon
-            ></template>
-            {{ t("workerMonitoring.exportCsv") }}
-          </n-button>
-        </n-space>
+    <Panel class="runs-panel" :title="t('workerMonitoring.runs')" flush>
+      <template #actions>
+        <Select
+          :model-value="status"
+          :options="statusOptions"
+          option-label="label"
+          option-value="value"
+          size="small"
+          show-clear
+          :placeholder="t('workerMonitoring.allStatuses')"
+          :aria-label="t('workerMonitoring.table.status')"
+          class="status-filter"
+          @update:model-value="handleStatusChange"
+        />
+        <Button size="small" severity="secondary" variant="outlined" :disabled="exporting" @click="exportCsv">
+          <LoaderCircle v-if="exporting" :size="14" class="spin" aria-hidden="true" />
+          <Download v-else :size="14" aria-hidden="true" />
+          {{ t('workerMonitoring.exportCsv') }}
+        </Button>
       </template>
-      <n-data-table
-        size="small"
-        :columns="columns"
-        :data="data?.items ?? []"
+      <DataTable
+        :value="data?.items ?? []"
         :loading="loading"
-        :bordered="false"
-        :row-key="(row: AgentRunMonitoringItem) => row.id"
-        :row-props="rowProps"
-        :pagination="pagination"
-        :scroll-x="1280"
-      />
-    </n-card>
+        lazy
+        paginator
+        :rows="pageSize"
+        :first="(page - 1) * pageSize"
+        :total-records="data?.summary.total ?? 0"
+        :paginator-template="paginatorTemplate"
+        current-page-report-template="{currentPage} / {totalPages}"
+        size="small"
+        data-key="id"
+        row-hover
+        table-style="min-width: 1280px"
+        :pt="{
+          tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('workerMonitoring.runs') },
+          bodyRow: { class: 'run-row' },
+          pcPaginator: {
+            prev: { 'aria-label': t('common.previous') },
+            next: { 'aria-label': t('common.next') },
+          },
+        }"
+        @page="handlePageChange"
+        @row-click="openDetail($event.data)"
+      >
+        <Column field="plugin_id" :header="t('workerMonitoring.table.plugin')" style="min-width: 210px">
+          <template #body="{ data: row }">
+            <strong class="plugin-name">{{ row.plugin_id }}</strong>
+            <code class="run-meta">{{ row.id }} · v{{ row.plugin_version }} · {{ row.model_profile }}</code>
+          </template>
+        </Column>
+        <Column field="status" :header="t('workerMonitoring.table.status')">
+          <template #body="{ data: row }">
+            <Tag :severity="statusSeverity[row.status as AgentRunStatus]" :value="t(`workerMonitoring.status.${row.status}`)" />
+          </template>
+        </Column>
+        <Column field="created_at" :header="t('workerMonitoring.table.createdAt')">
+          <template #body="{ data: row }"><time class="num">{{ formatTime(row.created_at) }}</time></template>
+        </Column>
+        <Column field="duration_ms" :header="t('workerMonitoring.table.duration')">
+          <template #body="{ data: row }"><span class="num">{{ formatDuration(row.duration_ms) }}</span></template>
+        </Column>
+        <Column :header="t('workerMonitoring.table.inputTokens')">
+          <template #body="{ data: row }"><span class="num">{{ formatNumber(row.usage?.input_tokens ?? 0) }}</span></template>
+        </Column>
+        <Column :header="t('workerMonitoring.table.outputTokens')">
+          <template #body="{ data: row }"><span class="num">{{ formatNumber(row.usage?.output_tokens ?? 0) }}</span></template>
+        </Column>
+        <Column :header="t('workerMonitoring.table.turnsTools')">
+          <template #body="{ data: row }"><span class="num">{{ row.usage?.turn_count ?? 0 }} / {{ row.usage?.tool_call_count ?? 0 }}</span></template>
+        </Column>
+        <Column :header="t('workerMonitoring.table.cost')">
+          <template #body="{ data: row }"><span class="num">{{ formatCost(row.usage?.cost ?? 0) }}</span></template>
+        </Column>
+        <Column field="error_message" :header="t('workerMonitoring.table.error')">
+          <template #body="{ data: row }">
+            <span class="error-cell" :title="row.error_message || undefined">{{ row.error_message || '—' }}</span>
+          </template>
+        </Column>
+        <Column :header="t('workerMonitoring.table.actions')">
+          <template #body="{ data: row }">
+            <Button size="small" variant="text" @click.stop="openDetail(row)">{{ t('workerMonitoring.viewRun') }}</Button>
+          </template>
+        </Column>
+        <template #empty><div class="table-empty">{{ t('common.noData') }}</div></template>
+      </DataTable>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import type { DataTableColumns } from "naive-ui";
-import {
-  NButton,
-  NCard,
-  NDataTable,
-  NIcon,
-  NSelect,
-  NSpace,
-  NTag,
-  useMessage,
-} from "naive-ui";
-import { RefreshCw as RefreshOutline, Download as DownloadOutline } from "lucide-vue-next";
+import Button from "primevue/button";
+import Column from "primevue/column";
+import DataTable, { type DataTablePageEvent } from "primevue/datatable";
+import Select from "primevue/select";
+import Tag from "primevue/tag";
+import { Download, LoaderCircle, RefreshCw } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import {
   configApi,
@@ -101,7 +150,10 @@ import {
 } from "@/api/config";
 import PageHeader from "@/components/PageHeader.vue";
 
-const message = useMessage();
+import Panel from "@/components/ui/Panel.vue";
+import { useNotify } from "@/composables/useNotify";
+
+const notify = useNotify();
 const router = useRouter();
 const { t } = useI18n();
 const loading = ref(false);
@@ -111,6 +163,7 @@ const data = ref<AgentRunMonitoringResponse | null>(null);
 const page = ref(1);
 const pageSize = 20;
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
+let latestRequest: symbol | undefined;
 
 type StatTone = "info" | "warning" | "success";
 interface StatItem {
@@ -202,46 +255,36 @@ const statGroups = computed<StatGroup[]>(() => {
   ];
 });
 
-const pagination = computed(() => ({
-  page: page.value,
-  pageSize,
-  itemCount: data.value?.summary.total ?? 0,
-  onUpdatePage: (newPage: number) => {
-    page.value = newPage;
-    load();
-  },
-}));
+const paginatorTemplate = {
+  "560px": "PrevPageLink CurrentPageReport NextPageLink",
+  default: "PrevPageLink PageLinks NextPageLink",
+};
 
-const statusOptions = computed(() =>
-  (
-    [
-      "queued",
-      "running",
-      "completed",
-      "failed",
-      "cancelled",
-      "timed_out",
-      "budget_exceeded",
-      "expired",
-    ] as AgentRunStatus[]
-  ).map((value) => ({
+function handlePageChange(event: DataTablePageEvent) {
+  page.value = event.page + 1;
+  void load(true);
+}
+
+const statusOptions = computed(() => [
+  { label: t("workerMonitoring.allStatuses"), value: null },
+  ...Object.keys(statusSeverity).map((value) => ({
     label: t(`workerMonitoring.status.${value}`),
     value,
   })),
-);
+]);
 
-const statusTypes: Record<
+const statusSeverity: Record<
   AgentRunStatus,
-  "default" | "info" | "success" | "warning" | "error"
+  "secondary" | "info" | "success" | "warn" | "danger"
 > = {
-  queued: "default",
+  queued: "secondary",
   running: "info",
   completed: "success",
-  failed: "error",
-  cancelled: "warning",
-  timed_out: "error",
-  budget_exceeded: "warning",
-  expired: "default",
+  failed: "danger",
+  cancelled: "warn",
+  timed_out: "danger",
+  budget_exceeded: "warn",
+  expired: "secondary",
 };
 
 function formatNumber(value: number): string {
@@ -270,106 +313,8 @@ function formatTime(value: number): string {
   return new Date(value).toLocaleString();
 }
 
-const columns = computed<DataTableColumns<AgentRunMonitoringItem>>(() => [
-  {
-    title: t("workerMonitoring.table.plugin"),
-    key: "plugin_id",
-    minWidth: 210,
-    render: (row) =>
-      h("div", null, [
-        h("div", { style: "font-weight: 500" }, row.plugin_id),
-        h(
-          "code",
-          { style: "font-size: 12px; color: var(--color-neutral-700)" },
-          `${row.id} · v${row.plugin_version} · ${row.model_profile}`,
-        ),
-      ]),
-  },
-  {
-    title: t("workerMonitoring.table.status"),
-    key: "status",
-    width: 110,
-    render: (row) =>
-      h(
-        NTag,
-        { type: statusTypes[row.status], bordered: false },
-        { default: () => t(`workerMonitoring.status.${row.status}`) },
-      ),
-  },
-  {
-    title: t("workerMonitoring.table.createdAt"),
-    key: "created_at",
-    width: 180,
-    render: (row) => formatTime(row.created_at),
-  },
-  {
-    title: t("workerMonitoring.table.duration"),
-    key: "duration_ms",
-    width: 110,
-    render: (row) => formatDuration(row.duration_ms),
-  },
-  {
-    title: t("workerMonitoring.table.inputTokens"),
-    key: "input",
-    width: 110,
-    render: (row) => formatNumber(row.usage?.input_tokens ?? 0),
-  },
-  {
-    title: t("workerMonitoring.table.outputTokens"),
-    key: "output",
-    width: 110,
-    render: (row) => formatNumber(row.usage?.output_tokens ?? 0),
-  },
-  {
-    title: t("workerMonitoring.table.turnsTools"),
-    key: "turns",
-    width: 120,
-    render: (row) =>
-      `${row.usage?.turn_count ?? 0} / ${row.usage?.tool_call_count ?? 0}`,
-  },
-  {
-    title: t("workerMonitoring.table.cost"),
-    key: "cost",
-    width: 100,
-    render: (row) => formatCost(row.usage?.cost ?? 0),
-  },
-  {
-    title: t("workerMonitoring.table.error"),
-    key: "error_message",
-    minWidth: 180,
-    ellipsis: { tooltip: true },
-    render: (row) => row.error_message || "—",
-  },
-  {
-    title: t("workerMonitoring.table.actions"),
-    key: "actions",
-    width: 90,
-    render: (row) =>
-      h(
-        NButton,
-        {
-          size: "small",
-          quaternary: true,
-          type: "primary",
-          onClick: (e: MouseEvent) => {
-            e.stopPropagation();
-            openDetail(row);
-          },
-        },
-        { default: () => t("workerMonitoring.viewRun") },
-      ),
-  },
-]);
-
 function openDetail(row: AgentRunMonitoringItem) {
-  router.push(`/worker-monitoring/runs/${row.id}`);
-}
-
-function rowProps(row: AgentRunMonitoringItem) {
-  return {
-    style: "cursor: pointer",
-    onClick: () => openDetail(row),
-  };
+  router.push({ name: "AgentRunDetail", params: { id: row.id } });
 }
 
 // 导出的是当前筛选下的全量行（分页拉取），而非仅当前已加载页；
@@ -381,9 +326,10 @@ async function exportCsv() {
   exporting.value = true;
   try {
     const rows: AgentRunMonitoringItem[] = [];
+    const exportStatus = status.value ?? undefined;
     for (;;) {
       const page = await configApi.getAgentRunMonitoring({
-        status: status.value ?? undefined,
+        status: exportStatus,
         limit: 100,
         offset: rows.length,
       });
@@ -391,11 +337,11 @@ async function exportCsv() {
       if (page.items.length < 100 || rows.length >= CSV_EXPORT_ROW_CAP) break;
     }
     downloadCsv(rows);
-    message.success(
+    notify.success(
       t("workerMonitoring.exportDone", { count: rows.length }),
     );
   } catch (error: any) {
-    message.error(error?.message || t("workerMonitoring.exportFailed"));
+    notify.error(error?.message || t("workerMonitoring.exportFailed"));
   } finally {
     exporting.value = false;
   }
@@ -470,26 +416,31 @@ function downloadCsv(rows: AgentRunMonitoringItem[]) {
   URL.revokeObjectURL(url);
 }
 
-async function load() {
-  if (loading.value) return;
+// Place user-selected filters and pages ahead of any in-flight auto-refresh.
+async function load(replacePending = false) {
+  if (loading.value && !replacePending) return;
+  const request = Symbol();
+  latestRequest = request;
   loading.value = true;
   try {
-    data.value = await configApi.getAgentRunMonitoring({
+    const result = await configApi.getAgentRunMonitoring({
       status: status.value ?? undefined,
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
     });
+    if (latestRequest === request) data.value = result;
   } catch (error: any) {
-    message.error(error?.message || t("workerMonitoring.loadFailed"));
+    if (latestRequest === request) notify.error(error?.message || t("workerMonitoring.loadFailed"));
   } finally {
-    loading.value = false;
+    if (latestRequest === request) loading.value = false;
   }
 }
 
 // 切换状态筛选时结果集变化，回到第一页避免 offset 越界
-function handleStatusChange() {
+function handleStatusChange(value: AgentRunStatus | null) {
+  status.value = value;
   page.value = 1;
-  load();
+  void load(true);
 }
 
 onMounted(() => {
@@ -498,7 +449,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  if (refreshTimer) clearInterval(refreshTimer);
+  latestRequest = undefined;
+  if (refreshTimer !== undefined) clearInterval(refreshTimer);
 });
 </script>
 
@@ -509,16 +461,6 @@ onBeforeUnmount(() => {
 }
 .worker-monitoring-page-header {
   margin-bottom: 24px;
-}
-
-/* 仅本视图内抹平全局卡片的阴影与大圆角，换成 hairline 扁平风 */
-.worker-monitoring-view :deep(.n-card) {
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 12px;
-  box-shadow: none;
-}
-.worker-monitoring-view :deep(.n-card:hover) {
-  box-shadow: none;
 }
 
 .refresh-badge {
@@ -571,7 +513,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   font-size: 12px;
   color: var(--color-neutral-700);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .stat-dot {
   flex: none;
@@ -593,11 +535,44 @@ onBeforeUnmount(() => {
   font-size: 20px;
   font-weight: 600;
   color: var(--color-neutral-900);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
-.runs-card {
+.runs-panel {
   margin-top: 16px;
+}
+.status-filter {
+  width: 11rem;
+  max-width: 100%;
+}
+.runs-panel :deep(.run-row) {
+  cursor: pointer;
+}
+.plugin-name {
+  font-weight: 600;
+}
+.run-meta {
+  display: block;
+  font-size: 12px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.error-cell {
+  display: block;
+  width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.table-empty {
+  padding: 24px 0;
+  color: var(--color-muted);
+  text-align: center;
+}
+.num {
+  font-family: var(--font-mono);
+  white-space: nowrap;
 }
 
 @media (max-width: 960px) {
@@ -608,5 +583,22 @@ onBeforeUnmount(() => {
     border-left: none;
     border-top: 1px solid var(--color-neutral-200);
   }
+}
+@media (max-width: 560px) {
+  .runs-panel :deep(.panel__head) {
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+  .runs-panel :deep(.panel__actions) {
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 </style>

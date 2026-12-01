@@ -34,20 +34,9 @@ vi.mock("@/components/PageHeader.vue", () => ({
   }),
 }));
 
-vi.mock("naive-ui", () => {
-  const stub = defineComponent({
-    inheritAttrs: false,
-    setup(_, { attrs, slots }) {
-      return () => h("n-stub", attrs, slots.default?.());
-    },
-  });
-  return {
-    useMessage: () => ({ error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn() }),
-    NAlert: stub, NButton: stub, NCard: stub, NDataTable: stub,
-    NDescriptions: stub, NDescriptionsItem: stub, NIcon: stub,
-    NTag: stub, NTimeline: stub, NTimelineItem: stub,
-  };
-});
+vi.mock("@/composables/useNotify", () => ({
+  useNotify: () => ({ error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn() }),
+}));
 
 import AgentRunDetailView from "./AgentRunDetailView.vue";
 import AgentRunEventTrace from "./AgentRunEventTrace.vue";
