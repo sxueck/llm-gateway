@@ -1,148 +1,139 @@
 <template>
   <div class="my-virtual-keys-view">
-    <n-space vertical :size="12">
-      <PageHeader
-        eyebrow="ACCESS"
-        :title="t('myKeys.title')"
-        :subtitle="t('myKeys.subtitle')"
+    <PageHeader eyebrow="ACCESS" :title="t('myKeys.title')" :subtitle="t('myKeys.subtitle')">
+      <template #actions>
+        <Button severity="secondary" variant="outlined" size="small" :disabled="loading" @click="load">
+          <LoaderCircle v-if="loading" class="spin" :size="14" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          {{ t('common.refresh') }}
+        </Button>
+      </template>
+    </PageHeader>
+
+    <Panel flush class="key-table-panel">
+      <div class="table-toolbar">
+        <div class="search-field">
+          <InputText v-model="searchText" size="small" :placeholder="t('common.searchPlaceholder')" :aria-label="t('common.search')" />
+          <Button v-if="searchText" icon-only variant="text" severity="secondary" size="small" :aria-label="t('common.clear')" @click="searchText = ''">
+            <X :size="14" aria-hidden="true" />
+          </Button>
+        </div>
+        <Select v-model="enabledFilter" :options="enabledOptions" option-label="label" option-value="value" size="small" :aria-label="t('virtualKeys.colStatus')" />
+      </div>
+
+      <DataTable
+        v-model:first="first"
+        v-model:rows="rows"
+        :value="filteredKeys"
+        :loading="loading"
+        paginator
+        removable-sort
+        :rows-per-page-options="[10, 20, 50]"
+        :page-link-size="3"
+        paginator-template="PrevPageLink PageLinks NextPageLink RowsPerPageDropdown CurrentPageReport"
+        :current-page-report-template="t('common.totalCount', { count: '{totalRecords}' })"
+        data-key="id"
+        size="small"
+        table-style="min-width: 48rem"
+        :pt="{
+          tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('myKeys.title') },
+          pcPaginator: {
+            pcRowPerPageDropdown: { label: { 'aria-label': t('models.itemsPerPage') } }
+          }
+        }"
       >
-        <template #actions>
-          <n-button secondary round :loading="loading" @click="load">
-            <template #icon>
-              <n-icon><RefreshOutlined /></n-icon>
-            </template>
-            {{ t('common.refresh') }}
-          </n-button>
-        </template>
-      </PageHeader>
+        <template #loadingicon><LoaderCircle class="spin" :size="24" aria-hidden="true" /></template>
+        <template #empty>{{ t('common.noData') }}</template>
+        <Column :header="t('virtualKeys.colName')" field="name" sortable>
+          <template #body="{ data }">
+            <Button variant="link" size="small" class="key-name" :title="data.name" @click="openDrawer(data)">{{ data.name }}</Button>
+          </template>
+        </Column>
+        <Column :header="t('virtualKeys.colKeyValue')" field="keyValue">
+          <template #body="{ data }"><code class="key-mono">{{ maskedKey(data.keyValue) }}</code></template>
+        </Column>
+        <Column :header="t('virtualKeys.colModels')">
+          <template #body="{ data }">
+            <div v-if="modelIdsOf(data).length" class="model-chips">
+              <Tag v-for="id in modelIdsOf(data).slice(0, 2)" :key="id" :value="id" severity="secondary" />
+              <Tag v-if="modelIdsOf(data).length > 2" severity="secondary" :value="t('virtualKeys.modelsMore', { n: modelIdsOf(data).length - 2 })" />
+            </div>
+            <template v-else>-</template>
+          </template>
+        </Column>
+        <Column :header="t('virtualKeys.colStatus')" field="enabled">
+          <template #body="{ data }">
+            <Tag :severity="data.enabled ? 'success' : 'secondary'" :value="data.enabled ? t('virtualKeys.filterEnabled') : t('virtualKeys.filterDisabled')" />
+          </template>
+        </Column>
+        <Column :header="t('virtualKeys.fieldCreatedAt')" field="createdAt" sortable>
+          <template #body="{ data }">{{ formatDateTime(data.createdAt) }}</template>
+        </Column>
+      </DataTable>
+    </Panel>
 
-      <n-card class="table-card">
-        <div class="table-toolbar">
-          <n-input
-            v-model:value="searchText"
-            :placeholder="t('common.searchPlaceholder')"
-            clearable
-            size="small"
-            style="width: 260px"
-          >
-            <template #prefix>
-              <n-icon :component="SearchOutlined" />
-            </template>
-          </n-input>
-          <n-select
-            v-model:value="enabledFilter"
-            :options="enabledOptions"
-            size="small"
-            style="width: 140px"
-          />
-        </div>
-
-        <n-data-table
-          :columns="columns"
-          :data="filteredKeys"
-          :loading="loading"
-          :pagination="pagination"
-          :row-key="rowKeyOf"
-          :bordered="false"
-          size="small"
-        />
-      </n-card>
-    </n-space>
-
-    <n-drawer v-model:show="showDrawer" :width="480" placement="right">
-      <n-drawer-content :title="t('virtualKeys.drawerTitle')" closable>
-        <div v-if="drawerKey" class="drawer-body">
-          <Divider title-placement="left" class="form-section">
-            {{ t('virtualKeys.sectionBasic') }}
-          </Divider>
-          <div class="detail-row">
-            <span class="detail-label">{{ t('virtualKeys.keyName') }}</span>
-            <span class="detail-value">{{ drawerKey.name }}</span>
+    <Drawer
+      v-model:visible="showDrawer"
+      :header="t('virtualKeys.drawerTitle')"
+      position="right"
+      class="key-drawer"
+      :aria-label="t('virtualKeys.drawerTitle')"
+      :close-button-props="{ 'aria-label': t('common.close') }"
+    >
+      <div v-if="drawerKey">
+        <Panel :title="t('virtualKeys.sectionBasic')">
+          <DescriptionList single>
+            <DescriptionItem :label="t('virtualKeys.keyName')" :value="drawerKey.name" />
+            <DescriptionItem :label="t('virtualKeys.fieldKeyValue')"><code class="key-mono">{{ drawerKey.keyValue }}</code></DescriptionItem>
+            <DescriptionItem :label="t('virtualKeys.colStatus')" :value="drawerKey.enabled ? t('virtualKeys.filterEnabled') : t('virtualKeys.filterDisabled')" />
+            <DescriptionItem :label="t('virtualKeys.fieldRateLimit')" :value="drawerKey.rateLimit ? t('virtualKeys.rateLimitPerMin', { n: drawerKey.rateLimit }) : '-'" />
+          </DescriptionList>
+        </Panel>
+        <Panel :title="t('virtualKeys.sectionModels')">
+          <div class="model-chips">
+            <Tag v-for="id in drawerModelIds" :key="id" :value="id" severity="secondary" />
+            <span v-if="!drawerModelIds.length">-</span>
           </div>
-          <div class="detail-row">
-            <span class="detail-label">{{ t('virtualKeys.fieldKeyValue') }}</span>
-            <span class="detail-value key-mono">{{ drawerKey.keyValue }}</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">{{ t('virtualKeys.colStatus') }}</span>
-            <span class="detail-value">
-              {{ drawerKey.enabled ? t('virtualKeys.filterEnabled') : t('virtualKeys.filterDisabled') }}
-            </span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">{{ t('virtualKeys.fieldRateLimit') }}</span>
-            <span class="detail-value">
-              {{
-                drawerKey.rateLimit
-                  ? t('virtualKeys.rateLimitPerMin', { n: drawerKey.rateLimit })
-                  : '-'
-              }}
-            </span>
-          </div>
-
-          <Divider title-placement="left" class="form-section">
-            {{ t('virtualKeys.sectionModels') }}
-          </Divider>
-          <n-space :size="4" wrap>
-            <n-tag v-for="modelId in collectBoundModelIds(drawerKey)" :key="modelId" size="small">
-              {{ modelId }}
-            </n-tag>
-            <span v-if="collectBoundModelIds(drawerKey).length === 0">-</span>
-          </n-space>
-
-          <Divider title-placement="left" class="form-section">
-            {{ t('virtualKeys.sectionMeta') }}
-          </Divider>
-          <div class="detail-row">
-            <span class="detail-label">{{ t('virtualKeys.fieldCreatedAt') }}</span>
-            <span class="detail-value">{{ formatDateTime(drawerKey.createdAt) }}</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">{{ t('virtualKeys.fieldUpdatedAt') }}</span>
-            <span class="detail-value">{{ formatDateTime(drawerKey.updatedAt) }}</span>
-          </div>
-
-          <n-button size="small" @click="goToRequests(drawerKey.id)">
-            <template #icon>
-              <n-icon :component="OpenInNewOutlined" />
-            </template>
-            {{ t('virtualKeys.viewRequests') }}
-          </n-button>
-        </div>
-      </n-drawer-content>
-    </n-drawer>
+        </Panel>
+        <Panel :title="t('virtualKeys.sectionMeta')">
+          <DescriptionList single>
+            <DescriptionItem :label="t('virtualKeys.fieldCreatedAt')" :value="formatDateTime(drawerKey.createdAt)" />
+            <DescriptionItem :label="t('virtualKeys.fieldUpdatedAt')" :value="formatDateTime(drawerKey.updatedAt)" />
+          </DescriptionList>
+        </Panel>
+        <Button size="small" variant="outlined" @click="goToRequests(drawerKey.id)">
+          <ExternalLink :size="14" aria-hidden="true" />
+          {{ t('virtualKeys.viewRequests') }}
+        </Button>
+      </div>
+    </Drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { useMessage } from 'naive-ui'
-import type { DataTableColumns, PaginationProps } from 'naive-ui'
-import {
-  NButton,
-  NCard,
-  NDataTable,
-  NDrawer,
-  NDrawerContent,
-  NIcon,
-  NInput,
-  NSelect,
-  NSpace,
-  NTag,
-} from 'naive-ui'
-import { ExternalLink as OpenInNewOutlined } from 'lucide-vue-next'
-import { RefreshCw as RefreshOutlined, Search as SearchOutlined } from 'lucide-vue-next'
+import Button from 'primevue/button'
+import Column from 'primevue/column'
+import DataTable from 'primevue/datatable'
+import Drawer from 'primevue/drawer'
+import InputText from 'primevue/inputtext'
+import Select from 'primevue/select'
+import Tag from 'primevue/tag'
+import { ExternalLink, LoaderCircle, RefreshCw, X } from 'lucide-vue-next'
 import { meApi } from '@/api/me'
 import type { VirtualKey } from '@/types'
 import { formatDateTime } from '@/utils/date'
 import { collectBoundModelIds, filterVirtualKeys } from '@/utils/virtual-key-helpers'
 import type { VirtualKeyEnabledFilter } from '@/utils/virtual-key-helpers'
 import PageHeader from '@/components/PageHeader.vue'
-import { Divider } from '@/components/ui/divider'
+import Panel from '@/components/ui/Panel.vue'
+import DescriptionItem from '@/components/ui/DescriptionItem.vue'
+import DescriptionList from '@/components/ui/DescriptionList.vue'
+import { useNotify } from '@/composables/useNotify'
 
-const message = useMessage()
+const notify = useNotify()
 const router = useRouter()
 const { t } = useI18n()
 
@@ -150,6 +141,8 @@ const loading = ref(false)
 const virtualKeys = ref<VirtualKey[]>([])
 const searchText = ref('')
 const enabledFilter = ref<VirtualKeyEnabledFilter>('all')
+const first = ref(0)
+const rows = ref(10)
 
 // 只读视图：/api/me 只规划了 GET，签发/轮换/启停都属于管理员操作
 async function load() {
@@ -158,7 +151,7 @@ async function load() {
     const response = await meApi.getVirtualKeys()
     virtualKeys.value = response.virtualKeys
   } catch (error: any) {
-    message.error(error?.message || t('myKeys.loadFailed'))
+    notify.error(error?.message || t('myKeys.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -172,7 +165,7 @@ const enabledOptions = computed(() => [
 
 watch([searchText, enabledFilter], () => {
   // 过滤后保留旧页码可能落在空页上
-  pagination.page = 1
+  first.value = 0
 })
 
 const filteredKeys = computed(() =>
@@ -182,19 +175,10 @@ const filteredKeys = computed(() =>
   }),
 )
 
-const pagination = reactive<PaginationProps>({
-  page: 1,
-  pageSize: 10,
-  pageSizes: [10, 20, 50],
-  showSizePicker: true,
-  prefix: (info) => t('common.totalCount', { count: info.itemCount ?? 0 }),
-  onUpdatePage: (page: number) => {
-    pagination.page = page
-  },
-  onUpdatePageSize: (pageSize: number) => {
-    pagination.pageSize = pageSize
-    pagination.page = 1
-  },
+watch(rows, () => { first.value = 0 })
+watch(filteredKeys, (keys) => {
+  const lastFirst = Math.max(0, Math.ceil(keys.length / rows.value) - 1) * rows.value
+  first.value = Math.min(first.value, lastFirst)
 })
 
 const showDrawer = ref(false)
@@ -217,74 +201,21 @@ function goToRequests(virtualKeyId: string) {
   router.push({ path: '/me/api-requests', query: { virtualKeyId } })
 }
 
-const columns = computed<DataTableColumns<VirtualKey>>(() => [
-  {
-    title: t('virtualKeys.colName'),
-    key: 'name',
-    width: 160,
-    ellipsis: { tooltip: true },
-    sorter: (a, b) => a.name.localeCompare(b.name),
-    render: (row) =>
-      h(
-        NButton,
-        {
-          text: true,
-          type: 'primary',
-          onClick: () => openDrawer(row),
-          'aria-label': t('virtualKeys.viewDetail'),
-        },
-        { default: () => row.name },
-      ),
-  },
-  {
-    title: t('virtualKeys.colKeyValue'),
-    key: 'keyValue',
-    width: 180,
-    ellipsis: { tooltip: true },
-    render: (row) => h('span', { class: 'key-mono' }, row.keyValue),
-  },
-  {
-    title: t('virtualKeys.colModels'),
-    key: 'modelIds',
-    width: 220,
-    render: (row) => {
-      // 自助视角拿不到模型表（/api/models 属管理端），只展示原始 id
-      const ids = collectBoundModelIds(row)
-      if (ids.length === 0) return '-'
-      const chips = ids.slice(0, 2).map((id) =>
-        h(NTag, { size: 'small', round: true }, { default: () => id }),
-      )
-      if (ids.length > 2) {
-        chips.push(h(NTag, { size: 'small' }, { default: () => t('virtualKeys.modelsMore', { n: ids.length - 2 }) }))
-      }
-      return h('div', { class: 'model-cell' }, chips)
-    },
-  },
-  {
-    title: t('virtualKeys.colStatus'),
-    key: 'enabled',
-    width: 90,
-    render: (row) =>
-      h(
-        NTag,
-        { size: 'small', type: row.enabled ? 'success' : 'default' },
-        {
-          default: () =>
-            row.enabled ? t('virtualKeys.filterEnabled') : t('virtualKeys.filterDisabled'),
-        },
-      ),
-  },
-  {
-    title: t('virtualKeys.fieldCreatedAt'),
-    key: 'createdAt',
-    width: 170,
-    sorter: (a, b) => a.createdAt - b.createdAt,
-    render: (row) => formatDateTime(row.createdAt),
-  },
-])
+// Keep raw model IDs; looking up model names requires the admin API.
+const modelIdsByKey = computed(() =>
+  new Map(virtualKeys.value.map((key) => [key.id, collectBoundModelIds(key)])),
+)
 
-function rowKeyOf(row: VirtualKey) {
-  return row.id
+const drawerModelIds = computed(() => drawerKey.value ? modelIdsByKey.value.get(drawerKey.value.id) ?? [] : [])
+
+function modelIdsOf(key: VirtualKey) {
+  return modelIdsByKey.value.get(key.id) ?? []
+}
+
+// Keep already-masked API values intact; never render a full key in the list.
+function maskedKey(value: string) {
+  if (/^\*{3}(?:[\w-]{4})?$/.test(value)) return value
+  return value.length <= 8 ? '***' : `***${value.slice(-4)}`
 }
 
 onMounted(load)
@@ -293,81 +224,73 @@ onMounted(load)
 <style scoped>
 .my-virtual-keys-view {
   max-width: 1400px;
+  min-width: 0;
   margin: 0 auto;
 }
 
-.table-toolbar {
+.key-table-panel {
+  overflow: hidden;
+}
+
+.table-toolbar,
+.search-field,
+.model-chips {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.table-toolbar {
+  padding: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  border-bottom: 1px solid var(--color-line);
 }
 
-.table-card {
-  overflow: hidden;
+.search-field {
+  flex: 0 1 17rem;
+  min-width: 0;
 }
 
-.table-card :deep(.n-data-table-th) {
-  background: var(--color-neutral-50);
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--color-neutral-700);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-  border-bottom: 1px solid var(--color-neutral-200);
-  padding: 10px 12px;
+.search-field :deep(input) {
+  flex: 1;
+  min-width: 0;
 }
 
-.table-card :deep(.n-data-table-td) {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--color-neutral-100);
-  font-size: 13px;
-  color: var(--color-neutral-800);
-}
-
-.model-cell {
-  display: flex;
-  align-items: center;
+.model-chips {
+  flex-wrap: wrap;
   gap: 4px;
+}
+
+.model-chips :deep(.p-tag) {
+  max-width: 14rem;
+  overflow-wrap: anywhere;
+}
+
+.key-name {
+  display: inline-block;
+  max-width: 12rem;
   overflow: hidden;
-  height: 24px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.model-cell :deep(.n-tag) {
-  flex-shrink: 0;
-}
-
 .key-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
-  word-break: break-all;
 }
 
-.detail-row {
-  display: flex;
-  gap: 12px;
-  padding: 4px 0;
-  font-size: 13px;
+.key-drawer.p-drawer {
+  width: min(30rem, 100vw);
 }
 
-.detail-label {
-  width: 120px;
-  flex-shrink: 0;
-  color: var(--color-neutral-700);
-}
+@media (max-width: 480px) {
+  .key-table-panel :deep(.p-paginator-content) {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
 
-.detail-value {
-  color: var(--color-neutral-800);
-  word-break: break-all;
-}
-
-.form-section {
-  margin-top: 4px;
-}
-
-.drawer-hint {
-  margin-bottom: 12px;
+  .search-field {
+    flex-basis: 100%;
+  }
 }
 </style>

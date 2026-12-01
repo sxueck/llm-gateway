@@ -1,14 +1,13 @@
 <template>
-  <n-modal
-    :show="show"
-    preset="card"
+  <Dialog
+    :visible="show"
+    modal
     class="quota-modal"
     :style="{ width: '760px', maxWidth: '92vw' }"
-    :segmented="{ content: 'soft', footer: 'soft' }"
     :closable="!mutating"
-    :mask-closable="!mutating"
-    :close-on-esc="!mutating"
-    @update:show="(value: boolean) => { if (!mutating) emit('update:show', value) }"
+    :dismissable-mask="!mutating"
+    :close-on-escape="!mutating"
+    @update:visible="(value: boolean) => { if (!mutating) emit('update:show', value) }"
   >
     <template #header>
       <VirtualKeyQuotaInfo
@@ -21,40 +20,31 @@
       <div class="quota-config">
         <div class="quota-config-line">
           <span class="quota-config-label">{{ t('virtualKeys.quotas.periodLabel') }}</span>
-          <n-radio-group v-model:value="period" size="small" :disabled="busy">
-            <n-radio-button value="daily">{{ t('virtualKeys.quotas.periodDaily') }}</n-radio-button>
-            <n-radio-button value="weekly">{{ t('virtualKeys.quotas.periodWeekly') }}</n-radio-button>
-          </n-radio-group>
+          <SelectButton v-model="period" :options="periodOptions" option-label="label" option-value="value" :allow-empty="false" :disabled="busy" />
           <template v-if="singleKeyId">
             <span class="quota-config-label">{{ t('virtualKeys.quotas.singleKeyLabel') }}</span>
-            <n-tag size="small" class="quota-config-target">{{ singleKeyName }}</n-tag>
+            <Tag class="quota-config-target" :value="singleKeyName" />
           </template>
         </div>
         <div v-if="!singleKeyId" class="quota-config-line">
-          <n-radio-group v-model:value="scope" size="small" :disabled="busy">
-            <n-space :size="16">
-              <n-radio value="selected" :disabled="liveSelectedIds.length === 0">
-                {{ t('virtualKeys.quotas.scopeSelected', { n: liveSelectedIds.length }) }}
-              </n-radio>
-              <n-radio value="all">
-                {{ t('virtualKeys.quotas.scopeAll', { n: virtualKeys.length }) }}
-              </n-radio>
-            </n-space>
-          </n-radio-group>
+          <div class="quota-scope">
+            <label><RadioButton v-model="scope" value="selected" :disabled="busy || liveSelectedIds.length === 0" /> {{ t('virtualKeys.quotas.scopeSelected', { n: liveSelectedIds.length }) }}</label>
+            <label><RadioButton v-model="scope" value="all" :disabled="busy" /> {{ t('virtualKeys.quotas.scopeAll', { n: virtualKeys.length }) }}</label>
+          </div>
           <span class="quota-apply-to" :class="{ 'quota-apply-to-danger': effectiveIds.length === 0 }">
             {{ t('virtualKeys.quotas.applyTo', { n: effectiveIds.length }) }}
           </span>
         </div>
       </div>
 
-      <n-alert v-if="usageError" type="warning" style="margin-bottom: 8px">
+      <Message v-if="usageError" severity="warn" :closable="false" style="margin-bottom: 8px">
         <div class="quota-usage-error">
           <span>{{ t('virtualKeys.quotas.loadError', { message: usageError }) }}</span>
-          <n-button size="tiny" :loading="usageLoading" :disabled="busy" @click="refreshUsage">
+          <Button size="small" :disabled="busy" @click="refreshUsage">
             {{ t('virtualKeys.quotas.retry') }}
-          </n-button>
+          </Button>
         </div>
-      </n-alert>
+      </Message>
 
       <div v-if="rows.length > 0" class="quota-row quota-row-head" :class="{ 'is-batch': !singleKeyId }">
         <span>{{ t('virtualKeys.quotas.colModel') }}</span>
@@ -66,7 +56,8 @@
         <span></span>
       </div>
 
-      <n-spin :show="usageLoading">
+      <div :aria-busy="usageLoading">
+        <ProgressSpinner v-if="usageLoading" class="quota-spinner" />
         <div class="quota-rows">
           <div
             v-for="(row, index) in rows"
@@ -74,31 +65,30 @@
             class="quota-row"
             :class="{ 'is-batch': !singleKeyId }"
           >
-            <n-select
-              v-model:value="row.model"
+            <Select
+              v-model="row.model"
               :disabled="busy || (singleKeyId !== null && isSaved(row))"
               :options="modelOptions"
+              option-label="label"
+              option-value="value"
               :placeholder="t('virtualKeys.quotas.modelPlaceholder')"
-              filterable
-              tag
+              filter
+              editable
               size="small"
               class="quota-cell-model"
             />
-            <n-radio-group v-if="!singleKeyId" v-model:value="row.op" size="small" :disabled="busy">
-              <n-radio-button value="set">{{ t('virtualKeys.quotas.opSet') }}</n-radio-button>
-              <n-radio-button value="remove">{{ t('virtualKeys.quotas.opRemove') }}</n-radio-button>
-            </n-radio-group>
-            <n-input-number
-              v-model:value="row.limitMillions"
+            <SelectButton v-if="!singleKeyId" v-model="row.op" :options="operationOptions" option-label="label" option-value="value" :allow-empty="false" :disabled="busy" />
+            <InputNumber
+              v-model="row.limitMillions"
               :min="VK_QUOTA_MIN_MILLIONS"
               :step="0.001"
+              :max-fraction-digits="3"
+              suffix=" M"
               :disabled="busy || row.op === 'remove'"
               :placeholder="t('virtualKeys.quotas.limitPlaceholder')"
               size="small"
               class="quota-cell-limit"
-            >
-              <template #suffix>M</template>
-            </n-input-number>
+            />
             <span v-if="singleKeyId && row.op === 'remove'" class="quota-usage">
               {{ t('virtualKeys.quotas.pendingRemoval') }}
             </span>
@@ -114,28 +104,16 @@
               }}
             </span>
             <div class="quota-actions">
-              <n-popconfirm
-                v-if="usageKeyId && isSaved(row) && row.op === 'set'"
-                :positive-text="t('virtualKeys.quotas.resetUsage')"
-                :negative-text="t('virtualKeys.cancel')"
-                @positive-click="resetUsage(row.model)"
-              >
-                <template #trigger>
-                  <n-button size="tiny" :disabled="busy">{{ t('virtualKeys.quotas.resetUsage') }}</n-button>
-                </template>
-                <div class="quota-reset-confirm">
-                  {{ t('virtualKeys.quotas.resetConfirm', { model: row.model, period: t(period === 'daily' ? 'virtualKeys.quotas.periodDaily' : 'virtualKeys.quotas.periodWeekly') }) }}
-                </div>
-              </n-popconfirm>
-              <n-button
-                size="tiny"
-                quaternary
-                :type="isSaved(row) && row.op === 'remove' ? 'default' : 'error'"
+              <Button v-if="usageKeyId && isSaved(row) && row.op === 'set'" size="small" :disabled="busy" @click="confirmReset(row.model)">{{ t('virtualKeys.quotas.resetUsage') }}</Button>
+              <Button
+                size="small"
+                variant="text"
+                :severity="isSaved(row) && row.op === 'remove' ? 'secondary' : 'danger'"
                 :disabled="busy"
                 @click="toggleRemove(index)"
               >
                 {{ t(removeLabel(row)) }}
-              </n-button>
+              </Button>
             </div>
           </div>
           <div v-if="rows.length === 0 && !usageLoading && !usageError" class="quota-empty">
@@ -146,44 +124,40 @@
             }}
           </div>
         </div>
-      </n-spin>
+      </div>
 
       <div v-if="singleKeyId && rows.some(isSaved)" class="quota-hint">{{ t('virtualKeys.quotas.deleteHint') }}</div>
-      <n-button size="small" dashed style="margin-top: 8px" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="addRow">
+      <Button size="small" variant="outlined" style="margin-top: 8px" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="addRow">
         {{ t('virtualKeys.quotas.addRow') }}
-      </n-button>
+      </Button>
     </div>
     <template #footer>
-      <n-space justify="end" :size="8">
-        <n-button size="small" :disabled="mutating" @click="emit('update:show', false)">
+      <div class="quota-footer">
+        <Button size="small" :disabled="mutating" @click="emit('update:show', false)">
           {{ t('virtualKeys.cancel') }}
-        </n-button>
-        <n-button type="primary" size="small" :loading="submitting" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="handleSubmit">
+        </Button>
+        <Button size="small" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="handleSubmit">
           {{ t('virtualKeys.quotas.submit') }}
-        </n-button>
-      </n-space>
+        </Button>
+      </div>
     </template>
-  </n-modal>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useMessage } from 'naive-ui'
-import {
-  NAlert,
-  NButton,
-  NInputNumber,
-  NModal,
-  NPopconfirm,
-  NRadioButton,
-  NRadioGroup,
-  NRadio,
-  NSpace,
-  NSelect,
-  NSpin,
-  NTag
-} from 'naive-ui'
+import Button from 'primevue/button'
+import Dialog from 'primevue/dialog'
+import InputNumber from 'primevue/inputnumber'
+import Message from 'primevue/message'
+import ProgressSpinner from 'primevue/progressspinner'
+import RadioButton from 'primevue/radiobutton'
+import Select from 'primevue/select'
+import SelectButton from 'primevue/selectbutton'
+import Tag from 'primevue/tag'
+import { useConfirm } from 'primevue/useconfirm'
+import { useNotify } from '@/composables/useNotify'
 import { useModelStore } from '@/stores/model'
 import { virtualKeyApi, type VirtualKeyQuotaBulkRequest, type VirtualKeyQuotaPeriod } from '@/api/virtual-key'
 import {
@@ -206,15 +180,24 @@ import VirtualKeyQuotaInfo from '@/components/VirtualKeyQuotaInfo.vue'
 const props = defineProps<{
   show: boolean
   virtualKeys: VirtualKey[]
-  /** Naive UI row keys of the table's checked rows (string ids in practice). */
-  selectedIds: Array<string | number>
+  /** IDs of the virtual keys selected for batch editing. */
+  selectedIds: string[]
   singleKeyId: string | null
 }>()
 
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void; (e: 'quota-changed'): void }>()
 
 const { t } = useI18n()
-const message = useMessage()
+const message = useNotify()
+const confirm = useConfirm()
+const periodOptions = computed(() => [
+  { label: t('virtualKeys.quotas.periodDaily'), value: 'daily' },
+  { label: t('virtualKeys.quotas.periodWeekly'), value: 'weekly' }
+])
+const operationOptions = computed(() => [
+  { label: t('virtualKeys.quotas.opSet'), value: 'set' },
+  { label: t('virtualKeys.quotas.opRemove'), value: 'remove' }
+])
 const modelStore = useModelStore()
 
 const scope = ref<'selected' | 'all'>('selected')
@@ -238,7 +221,7 @@ const keysById = computed(() => new Map(props.virtualKeys.map((key) => [key.id, 
 
 // Deleted keys must not stay in the batch scope.
 const liveSelectedIds = computed(() =>
-  props.selectedIds.map(String).filter((id) => keysById.value.has(id))
+  props.selectedIds.filter((id) => keysById.value.has(id))
 )
 
 const effectiveIds = computed(() => {
@@ -363,6 +346,17 @@ function toggleRemove(index: number) {
   else removeEditorRow(rows.value, index, isSaved(row) ? currentDraft.value.baseline : {})
 }
 
+function confirmReset(model: string) {
+  const keyId = usageKeyId.value
+  const selectedPeriod = period.value
+  confirm.require({
+    message: t('virtualKeys.quotas.resetConfirm', { model, period: t(selectedPeriod === 'daily' ? 'virtualKeys.quotas.periodDaily' : 'virtualKeys.quotas.periodWeekly') }),
+    acceptLabel: t('virtualKeys.quotas.resetUsage'),
+    rejectLabel: t('virtualKeys.cancel'),
+    accept: () => { if (props.show && usageKeyId.value === keyId && period.value === selectedPeriod) void resetUsage(model) }
+  })
+}
+
 async function resetUsage(model: string) {
   const virtualKeyId = usageKeyId.value
   if (!virtualKeyId || busy.value) return
@@ -453,6 +447,10 @@ async function handleSubmit() {
 </script>
 
 <style scoped>
+.quota-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.quota-scope { display: flex; flex-wrap: wrap; gap: 16px; }
+.quota-scope label { display: inline-flex; align-items: center; gap: 6px; }
+.quota-spinner { width: 24px; height: 24px; }
 .quota-body {
   display: flex;
   flex-direction: column;

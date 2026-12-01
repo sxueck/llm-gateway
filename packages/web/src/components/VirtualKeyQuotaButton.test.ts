@@ -3,16 +3,11 @@ import { renderToString } from 'vue/server-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('lucide-vue-next', () => ({ Gauge: 'icon-speedometer' }));
-vi.mock('naive-ui', () => {
-  const stub = defineComponent({
-    inheritAttrs: false,
-    setup(_, { attrs, slots }) {
-      return () => h('div', attrs, [...(slots.trigger?.() ?? []), ...(slots.default?.() ?? [])]);
-    },
-  });
-  return { NButton: stub, NIcon: stub, NTooltip: stub };
-});
+vi.mock('lucide-vue-next', () => ({ Gauge: 'icon-speedometer', LoaderCircle: 'icon-loader' }));
+vi.mock('primevue/button', () => ({ default: defineComponent({
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) { return () => h('button', attrs, slots.default?.()); },
+}) }));
 
 import VirtualKeyQuotaButton from './VirtualKeyQuotaButton.vue';
 import type { VirtualKeyQuotaStatus } from '@/composables/useVirtualKeyQuotaStatus';

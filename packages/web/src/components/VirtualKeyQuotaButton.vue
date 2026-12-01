@@ -1,25 +1,24 @@
 <template>
-  <n-tooltip placement="top" :show="focused ? true : undefined">
-    <template #trigger>
-      <n-button
+  <span class="quota-tooltip">
+      <Button
         size="small"
-        quaternary
-        circle
+        severity="secondary"
+        variant="text"
+        rounded
         class="quota-status-button"
         :class="{ 'is-exhausted': isExhausted }"
         :style="iconColor ? { color: iconColor } : undefined"
-        :loading="isLoading"
+        :disabled="isLoading"
         :aria-label="label"
         @focus="focused = true"
         @blur="focused = false"
         @keydown.esc="focused = false"
         @click="emit('select')"
       >
-        <template #icon>
-          <n-icon :component="SpeedometerOutline" />
-        </template>
-      </n-button>
-    </template>
+        <LoaderCircle v-if="isLoading" class="spin" />
+        <SpeedometerOutline v-else />
+      </Button>
+    <div class="quota-tooltip-content" role="tooltip" :class="{ visible: focused }">
     <div v-if="status?.phase === 'loaded' && preview?.length" class="quota-preview">
       <div v-for="item in preview.slice(0, 3)" :key="item.model" class="quota-preview-model">
         <div class="quota-preview-name">{{ item.model }}</div>
@@ -30,14 +29,15 @@
       <div>{{ t('virtualKeys.quotaStatus.openDialog') }}</div>
     </div>
     <template v-else>{{ label }}</template>
-  </n-tooltip>
+    </div>
+  </span>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NTooltip } from 'naive-ui'
-import { Gauge as SpeedometerOutline } from 'lucide-vue-next'
+import Button from 'primevue/button'
+import { Gauge as SpeedometerOutline, LoaderCircle } from 'lucide-vue-next'
 import { quotaHealthColor, type VirtualKeyQuotaPreviewModel } from '@/utils/virtual-key-quota'
 import { formatTokenNumber } from '@/utils/format'
 import type { VirtualKeyQuotaStatus } from '@/composables/useVirtualKeyQuotaStatus'
@@ -85,6 +85,9 @@ const label = computed(() => {
 </script>
 
 <style scoped>
+.quota-tooltip { position: relative; display: inline-flex; }
+.quota-tooltip-content { display: none; position: absolute; z-index: 5; bottom: 100%; right: 0; width: max-content; max-width: 70vw; padding: 8px; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-edge); border-radius: 6px; }
+.quota-tooltip:hover .quota-tooltip-content, .quota-tooltip-content.visible { display: block; }
 .quota-preview {
   max-width: min(320px, 70vw);
 }

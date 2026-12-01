@@ -59,7 +59,7 @@ export interface VirtualKeyPageQuery {
 }
 
 /**
- * Mirrors naive-ui's non-remote data pipeline: sort a copy of the filtered
+ * For local pagination, sort a copy of the filtered
  * list with the active column sorter (stable Array#sort keeps tied rows in
  * list order, exactly like the table), clamp the page to the last page, then
  * slice. The result is precisely the rows the table renders, so per-row side

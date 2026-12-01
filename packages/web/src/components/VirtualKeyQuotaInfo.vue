@@ -2,20 +2,19 @@
   <div class="quota-info">
     <div class="quota-info-row">
       <span class="quota-info-title">{{ title }}</span>
-      <n-button
-        size="tiny"
-        quaternary
-        circle
+      <Button
+        size="small"
+        severity="secondary"
+        variant="text"
+        rounded
         class="quota-info-trigger"
         :aria-expanded="open ? 'true' : 'false'"
         :aria-controls="PANEL_ID"
         :aria-label="t('virtualKeys.quotas.infoAria')"
         @click="emit('update:open', !open)"
       >
-        <template #icon>
-          <n-icon :component="InfoOutlined" />
-        </template>
-      </n-button>
+        <InfoOutlined />
+      </Button>
     </div>
     <!-- v-show (not v-if) so aria-controls always resolves to a real node. -->
     <div v-show="open" :id="PANEL_ID" class="quota-info-panel" role="note">
@@ -29,7 +28,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon } from 'naive-ui'
+import Button from 'primevue/button'
 import { Info as InfoOutlined } from 'lucide-vue-next'
 import type { VirtualKeyQuotaPeriod } from '@/api/virtual-key'
 
