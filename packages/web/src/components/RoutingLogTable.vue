@@ -1,210 +1,265 @@
 <template>
   <div class="routing-log-table">
-    <n-space vertical :size="12">
-      <n-space :size="12" align="center" wrap>
-        <n-select
-          v-model:value="bandFilter"
-          :options="bandOptions"
-          size="small"
-          clearable
-          :placeholder="t('expertRouting.allBands')"
-          class="filter-select"
-        />
-        <n-select
-          v-model:value="sourceFilter"
-          :options="sourceOptions"
-          size="small"
-          clearable
-          :placeholder="t('expertRouting.allSources')"
-          class="filter-select"
-        />
-        <n-input
-          v-model:value="virtualKeyFilter"
-          size="small"
-          clearable
-          :placeholder="t('expertRouting.virtualKeyFilter')"
-          class="filter-input"
-        />
-        <n-button size="small" :loading="exporting" @click="exportTrainingRecords">
-          {{ t('expertRouting.exportReplaySet') }}
-        </n-button>
-      </n-space>
-
-      <n-data-table
-        :scroll-x="1000"
-        :row-key="(row: ExpertRoutingLog) => row.id"
-        :columns="columns"
-        :data="filteredLogs"
-        :loading="loading"
-        :pagination="filteredLogs.length ? { pageSize: 20 } : false"
-        :row-props="rowProps"
+    <div class="toolbar" role="search" :aria-label="t('expertRouting.logs')">
+      <Select
+        v-model="bandFilter"
+        :options="bandOptions"
+        option-label="label"
+        option-value="value"
         size="small"
-      >
-        <template #empty>
-          <Empty :description="t('expertRouting.ui.noLogs')" class="log-empty" />
-        </template>
-      </n-data-table>
-    </n-space>
+        show-clear
+        :placeholder="t('expertRouting.allBands')"
+        class="filter-select"
+        :aria-label="t('expertRouting.allBands')"
+      />
+      <Select
+        v-model="sourceFilter"
+        :options="sourceOptions"
+        option-label="label"
+        option-value="value"
+        size="small"
+        show-clear
+        :placeholder="t('expertRouting.allSources')"
+        class="filter-select"
+        :aria-label="t('expertRouting.allSources')"
+      />
+      <InputText
+        v-model="virtualKeyFilter"
+        size="small"
+        :placeholder="t('expertRouting.virtualKeyFilter')"
+        class="filter-input"
+        :aria-label="t('expertRouting.virtualKeyFilter')"
+      />
+      <Button
+        size="small"
+        @click="exportTrainingRecords" :disabled="exporting">
+        <span v-if="exporting" class="ui-button-spinner" aria-hidden="true" />
+        {{ t('expertRouting.exportReplaySet') }}
+      </Button>
+    </div>
 
-    <n-drawer
-      v-model:show="showDetail"
-      width="min(520px, 92vw)"
-      placement="right"
-      :auto-focus="true"
-      :close-on-esc="true"
-      :trap-focus="true"
+    <DataTable
+      :value="filteredLogs"
+      :loading="loading"
+      data-key="id"
+      size="small"
+      :row-hover="true"
+      :row-class="() => 'log-row'"
+      :table-style="filteredLogs.length ? 'min-width: 1000px' : undefined"
+      scrollable
+      :paginator="filteredLogs.length > 0"
+      :rows="PAGE_SIZE"
+      paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink"
+      :page-link-size="5"
+      class="log-table"
+      :pt="{
+        tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('expertRouting.logs') },
+      }"
+      @row-click="event => handleRowClick(event.data as ExpertRoutingLog)"
     >
-      <n-drawer-content
-        :title="t('expertRouting.logDetails')"
-        closable
-        class="log-detail-drawer"
+      <template #empty>
+        <div class="empty">{{ t('expertRouting.ui.noLogs') }}</div>
+      </template>
+      <Column :header="t('common.time')" field="created_at" style="min-width: 170px">
+        <template #body="{ data }">{{ formatTime(data.created_at) }}</template>
+      </Column>
+      <Column :header="t('expertRouting.ui.bandLabel')" field="band" style="min-width: 90px">
+        <template #body="{ data }">
+          <Tag
+            v-if="data.band"
+            :value="data.band"
+            :severity="bandSeverity(data.band)"
+            rounded
+          />
+          <template v-else>—</template>
+        </template>
+      </Column>
+      <Column :header="t('expertRouting.source')" field="route_source" style="min-width: 130px">
+        <template #body="{ data }">
+          {{ data.route_source ? routeSourceLabel(data.route_source) : '—' }}
+        </template>
+      </Column>
+      <Column :header="t('expertRouting.difficulty')" field="difficulty" style="min-width: 90px">
+        <template #body="{ data }">{{ data.difficulty || '—' }}</template>
+      </Column>
+      <Column
+        :header="t('expertRouting.selectedExpert')"
+        field="selected_expert_name"
+        style="min-width: 160px"
+        body-class="ellipsis-cell"
       >
-        <n-spin :show="detailLoading">
-          <n-space v-if="detail" vertical :size="16">
-            <n-card size="small">
-              <n-space vertical :size="6">
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('common.time') }}</span>
-                  <span>{{ formatTime(detail.created_at) }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.difficulty') }}</span>
-                  <span>
-                    {{ detail.difficulty || '—' }} /
-                    {{ detail.band || '—' }}
-                  </span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.source') }}</span>
-                  <n-tag size="small" :type="sourceTagType(detail.route_source)">
-                    {{ detail.route_source ? routeSourceLabel(detail.route_source) : '—' }}
-                  </n-tag>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.selectedExpert') }}</span>
-                  <span>{{ detail.selected_expert_name || '—' }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.classifierModel') }}</span>
-                  <span>{{ detail.classifier_model || '—' }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.classificationTime') }}</span>
-                  <span>
-                    {{
-                      detail.classifier_time_ms != null
-                        ? `${detail.classifier_time_ms}ms`
-                        : `${detail.classification_time}ms`
-                    }}
-                  </span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.promptTokens') }}</span>
-                  <span>{{ detail.prompt_tokens ?? '—' }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.cleanedLength') }}</span>
-                  <span>{{ detail.cleaned_content_length ?? '—' }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.virtualKey') }}</span>
-                  <span>{{ detail.virtual_key_id || '—' }}</span>
-                </div>
-              </n-space>
-            </n-card>
+        <template #body="{ data }">
+          <span class="ellipsis-text" :title="data.selected_expert_name">
+            {{ data.selected_expert_name }}
+          </span>
+        </template>
+      </Column>
+      <Column
+        :header="t('expertRouting.classificationTime')"
+        field="classifier_time_ms"
+        style="min-width: 110px"
+      >
+        <template #body="{ data }">
+          {{ data.classifier_time_ms != null ? `${data.classifier_time_ms}ms` : '—' }}
+        </template>
+      </Column>
+      <Column
+        :header="t('expertRouting.verdictReused')"
+        field="verdict_reused"
+        style="min-width: 90px"
+      >
+        <template #body="{ data }">
+          {{
+            data.verdict_reused != null
+              ? data.verdict_reused
+                ? t('expertRouting.ui.yes')
+                : t('expertRouting.ui.no')
+              : '—'
+          }}
+        </template>
+      </Column>
+      <Column :header="t('common.actions')">
+        <template #body="{ data }">
+          <Button
+            size="small"
+            variant="text"
+            :aria-label="`${t('expertRouting.logDetails')} — ${data.id}`"
+            @click.stop="handleRowClick(data)"
+          >
+            {{ t('expertRouting.logDetails') }}
+          </Button>
+        </template>
+      </Column>
+    </DataTable>
 
-            <n-card size="small" :title="t('expertRouting.rankedProbabilities')">
-              <n-space v-if="ranked.length > 0" vertical :size="6">
-                <div v-for="item in ranked" :key="item.expertId" class="ranked-row">
-                  <span class="ranked-label">{{ item.expertId }}</span>
-                  <n-progress
-                    type="line"
-                    :percentage="Math.round(Number(item.probability || 0) * 100)"
-                    :show-indicator="false"
-                    class="ranked-progress"
-                  />
-                  <span class="ranked-value">
-                    {{ (Number(item.probability || 0) * 100).toFixed(1) }}%
-                  </span>
-                </div>
-              </n-space>
-              <Empty v-else :description="t('common.noData')" :show-icon="false" />
-            </n-card>
+    <Drawer
+      v-model:visible="showDetail"
+      position="right"
+      :header="t('expertRouting.logDetails')"
+      :dismissible="true"
+      :close-on-escape="true"
+      style="width: min(520px, 92vw)"
+      class="log-detail-drawer"
+    >
+      <div class="log-detail" :aria-busy="detailLoading">
+        <template v-if="detail">
+          <Panel>
+            <DescriptionList>
+              <DescriptionItem :label="t('common.time')">
+                {{ formatTime(detail.created_at) }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.difficulty')">
+                {{ detail.difficulty || '—' }} / {{ detail.band || '—' }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.source')">
+                <Tag
+                  v-if="detail.route_source"
+                  :value="routeSourceLabel(detail.route_source)"
+                  :severity="sourceSeverity(detail.route_source)"
+                />
+                <template v-else>—</template>
+              </DescriptionItem>
+              <DescriptionItem
+                :label="t('expertRouting.selectedExpert')"
+                :value="detail.selected_expert_name || '—'"
+              />
+              <DescriptionItem
+                :label="t('expertRouting.classifierModel')"
+                :value="detail.classifier_model || '—'"
+              />
+              <DescriptionItem :label="t('expertRouting.classificationTime')">
+                {{
+                  detail.classifier_time_ms != null
+                    ? `${detail.classifier_time_ms}ms`
+                    : `${detail.classification_time}ms`
+                }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.promptTokens')" :value="detail.prompt_tokens ?? '—'" />
+              <DescriptionItem
+                :label="t('expertRouting.cleanedLength')"
+                :value="detail.cleaned_content_length ?? '—'"
+              />
+              <DescriptionItem :label="t('expertRouting.virtualKey')" :value="detail.virtual_key_id || '—'" />
+            </DescriptionList>
+          </Panel>
 
-            <n-card size="small" :title="t('expertRouting.metaInfo')">
-              <n-space vertical :size="6">
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.verdictReused') }}</span>
-                  <span class="detail-value">{{ detail.verdict_reused ? t('expertRouting.ui.yes') : t('expertRouting.ui.no') }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.continuation') }}</span>
-                  <span class="detail-value">{{ classifierMeta.continuation ? t('expertRouting.ui.yes') : t('expertRouting.ui.no') }}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">{{ t('expertRouting.confidence') }}</span>
-                  <span>
-                    {{
-                      classifierMeta.verdictConfidence != null
-                        ? `${Math.round(Number(classifierMeta.verdictConfidence) * 100)}%`
-                        : '—'
-                    }}
-                  </span>
-                </div>
-              </n-space>
-            </n-card>
-            <n-card size="small" :title="t('expertRouting.feedbackTitle')">
-              <n-space :size="8" align="center">
-                <n-button
-                  size="small"
-                  type="warning"
-                  :loading="feedbackLoading"
-                  :disabled="!detailLogId"
-                  @click="submitFeedback('too_low')"
-                >
-                  {{ t('expertRouting.judgedTooLow') }}
-                </n-button>
-                <n-button
-                  size="small"
-                  type="warning"
-                  :loading="feedbackLoading"
-                  :disabled="!detailLogId"
-                  @click="submitFeedback('too_high')"
-                >
-                  {{ t('expertRouting.judgedTooHigh') }}
-                </n-button>
-                <n-text depth="3" style="font-size: 12px">
-                  {{ t('expertRouting.feedbackHint') }}
-                </n-text>
-              </n-space>
-            </n-card>
-          </n-space>
-        </n-spin>
-      </n-drawer-content>
-    </n-drawer>
+          <Panel :title="t('expertRouting.rankedProbabilities')">
+            <div v-if="ranked.length > 0" class="ranked-list">
+              <div v-for="item in ranked" :key="item.expertId" class="ranked-row">
+                <span class="ranked-label">{{ item.expertId }}</span>
+                <ProgressBar
+                  :value="percent(item.probability)"
+                  :show-value="false"
+                  class="ranked-progress"
+                  style="height: 6px"
+                />
+                <span class="ranked-value">{{ (Number(item.probability || 0) * 100).toFixed(1) }}%</span>
+              </div>
+            </div>
+            <div v-else class="empty">{{ t('common.noData') }}</div>
+          </Panel>
+
+          <Panel :title="t('expertRouting.metaInfo')">
+            <DescriptionList>
+              <DescriptionItem :label="t('expertRouting.verdictReused')">
+                {{ detail.verdict_reused ? t('expertRouting.ui.yes') : t('expertRouting.ui.no') }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.continuation')">
+                {{ classifierMeta.continuation ? t('expertRouting.ui.yes') : t('expertRouting.ui.no') }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.confidence')">
+                {{
+                  classifierMeta.verdictConfidence != null
+                    ? `${percent(classifierMeta.verdictConfidence)}%`
+                    : '—'
+                }}
+              </DescriptionItem>
+            </DescriptionList>
+          </Panel>
+
+          <Panel :title="t('expertRouting.feedbackTitle')">
+            <div class="feedback-row">
+              <Button
+                size="small"
+                severity="warn"
+                :disabled="(feedbackLoading) || (!detailLogId)"
+                @click="submitFeedback('too_low')">
+                <span v-if="feedbackLoading" class="ui-button-spinner" aria-hidden="true" />
+                {{ t('expertRouting.judgedTooLow') }}
+              </Button>
+              <Button
+                size="small"
+                severity="warn"
+                :disabled="(feedbackLoading) || (!detailLogId)"
+                @click="submitFeedback('too_high')">
+                <span v-if="feedbackLoading" class="ui-button-spinner" aria-hidden="true" />
+                {{ t('expertRouting.judgedTooHigh') }}
+              </Button>
+              <span class="feedback-hint">{{ t('expertRouting.feedbackHint') }}</span>
+            </div>
+          </Panel>
+        </template>
+        <div v-else-if="!detailLoading" class="empty">{{ t('common.noData') }}</div>
+      </div>
+    </Drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  NButton,
-  NCard,
-  NDataTable,
-  NDrawer,
-  NDrawerContent,
-  NInput,
-  NProgress,
-  NSelect,
-  NSpace,
-  NSpin,
-  NTag,
-  NText,
-  useMessage,
-  type DataTableColumns,
-} from 'naive-ui';
-import { Empty } from '@/components/ui/empty'
+import Button from 'primevue/button';
+import Column from 'primevue/column';
+import DataTable from 'primevue/datatable';
+import Drawer from 'primevue/drawer';
+import InputText from 'primevue/inputtext';
+import ProgressBar from 'primevue/progressbar';
+import Select from 'primevue/select';
+import Tag from 'primevue/tag';
+import DescriptionItem from '@/components/ui/DescriptionItem.vue';
+import DescriptionList from '@/components/ui/DescriptionList.vue';
+import Panel from '@/components/ui/Panel.vue';
+import { useNotify } from '@/composables/useNotify';
 import {
   expertRoutingApi,
   type ExpertRoutingLog,
@@ -228,6 +283,9 @@ const ROUTE_SOURCES = [
   'fallback',
 ] as const;
 
+/** 每页条数；无日志时不渲染分页。 */
+const PAGE_SIZE = 20;
+
 const logs = ref<ExpertRoutingLog[]>([]);
 const loading = ref(false);
 const bandFilter = ref<string | null>(null);
@@ -239,7 +297,7 @@ const detailLoading = ref(false);
 const detailLogId = ref<string | null>(null);
 const feedbackLoading = ref(false);
 const exporting = ref(false);
-const message = useMessage();
+const notify = useNotify();
 
 const bandOptions = computed(() => ['low', 'medium', 'high'].map((band) => ({
   label: t(`expertRouting.band.${band}`),
@@ -284,96 +342,31 @@ function formatTime(timestamp: number): string {
   return new Date(timestamp).toLocaleString();
 }
 
-function bandTagType(band?: string | null): 'success' | 'warning' | 'error' | 'default' {
-  const map: Record<string, 'success' | 'warning' | 'error'> = {
-    low: 'success',
-    medium: 'warning',
-    high: 'error',
-  };
-  return band ? map[band] ?? 'default' : 'default';
+function percent(value: number | string | null | undefined): number {
+  return Math.round(Number(value || 0) * 100);
 }
 
-function sourceTagType(source?: string): 'success' | 'warning' | 'error' | 'info' | 'default' {
-  const map: Record<string, 'success' | 'warning' | 'error' | 'info'> = {
+/** PrimeVue Tag severity：低→success，中→warn，高→danger。 */
+function bandSeverity(band?: string | null): 'success' | 'warn' | 'danger' | 'secondary' {
+  const map: Record<string, 'success' | 'warn' | 'danger'> = {
+    low: 'success',
+    medium: 'warn',
+    high: 'danger',
+  };
+  return band ? map[band] ?? 'secondary' : 'secondary';
+}
+
+function sourceSeverity(source?: string): 'success' | 'warn' | 'danger' | 'info' | 'secondary' {
+  const map: Record<string, 'success' | 'warn' | 'danger' | 'info'> = {
     session: 'info',
     jev: 'success',
-    fail_open: 'warning',
+    fail_open: 'warn',
     intent_api: 'info',
     llm_second_pass: 'success',
-    fallback: 'error',
+    fallback: 'danger',
   };
-  return source ? map[source] ?? 'default' : 'default';
+  return source ? map[source] ?? 'secondary' : 'secondary';
 }
-
-const columns: DataTableColumns<ExpertRoutingLog> = [
-  {
-    title: () => t('common.time'),
-    key: 'created_at',
-    width: 170,
-    render: (row) => formatTime(row.created_at),
-  },
-  {
-    title: () => t('expertRouting.ui.bandLabel'),
-    key: 'band',
-    width: 90,
-    render: (row) =>
-      row.band
-        ? h(
-            NTag,
-            { size: 'small', type: bandTagType(row.band), bordered: false },
-            { default: () => row.band },
-          )
-        : '—',
-  },
-  {
-    title: () => t('expertRouting.source'),
-    key: 'route_source',
-    width: 130,
-    render: (row) => (row.route_source ? routeSourceLabel(row.route_source) : '—'),
-  },
-  {
-    title: () => t('expertRouting.difficulty'),
-    key: 'difficulty',
-    width: 90,
-    render: (row) => row.difficulty || '—',
-  },
-  {
-    title: () => t('expertRouting.selectedExpert'),
-    key: 'selected_expert_name',
-    ellipsis: { tooltip: true },
-  },
-  {
-    title: () => t('expertRouting.classificationTime'),
-    key: 'classifier_time_ms',
-    width: 110,
-    render: (row) =>
-      row.classifier_time_ms != null ? `${row.classifier_time_ms}ms` : '—',
-  },
-  {
-    title: () => t('expertRouting.verdictReused'),
-    key: 'verdict_reused',
-    width: 90,
-    render: (row) =>
-      row.verdict_reused != null
-        ? row.verdict_reused
-          ? t('expertRouting.ui.yes')
-          : t('expertRouting.ui.no')
-        : '—',
-  },
-];
-
-const rowProps = (row: ExpertRoutingLog) => ({
-  style: 'cursor: pointer',
-  tabindex: 0,
-  'aria-label': t('expertRouting.ui.viewLogDetails'),
-  onClick: () => handleRowClick(row),
-  onKeydown: (event: KeyboardEvent) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      handleRowClick(row);
-    }
-  },
-});
 
 async function loadLogs() {
   loading.value = true;
@@ -381,13 +374,14 @@ async function loadLogs() {
     const response = await expertRoutingApi.getLogs(props.configId, 100);
     logs.value = response.logs;
   } catch (error: any) {
-    message.error(error.message || t('messages.operationFailed'));
+    notify.error(error.message || t('messages.operationFailed'));
   } finally {
     loading.value = false;
   }
 }
 
 async function handleRowClick(log: ExpertRoutingLog) {
+  if (!log) return;
   showDetail.value = true;
   detailLoading.value = true;
   detail.value = null;
@@ -395,7 +389,7 @@ async function handleRowClick(log: ExpertRoutingLog) {
   try {
     detail.value = await expertRoutingApi.getLogDetails(props.configId, log.id);
   } catch (error: any) {
-    message.error(error.message || t('messages.operationFailed'));
+    notify.error(error.message || t('messages.operationFailed'));
   } finally {
     detailLoading.value = false;
   }
@@ -411,11 +405,11 @@ async function submitFeedback(rating: 'too_low' | 'too_high') {
       detailLogId.value,
       rating,
     );
-    message.success(
+    notify.success(
       t('expertRouting.feedbackRecorded', { tier: result.corrected }),
     );
   } catch (error: any) {
-    message.error(error?.message || t('expertRouting.feedbackFailed'));
+    notify.error(error?.message || t('expertRouting.feedbackFailed'));
   } finally {
     feedbackLoading.value = false;
   }
@@ -438,7 +432,7 @@ async function exportTrainingRecords() {
     link.click();
     URL.revokeObjectURL(url);
   } catch (error: any) {
-    message.error(error?.message || t('expertRouting.feedbackFailed'));
+    notify.error(error?.message || t('expertRouting.feedbackFailed'));
   } finally {
     exporting.value = false;
   }
@@ -448,6 +442,19 @@ onMounted(loadLogs);
 </script>
 
 <style scoped>
+.routing-log-table {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
 .filter-select {
   width: 150px;
   max-width: 100%;
@@ -458,32 +465,54 @@ onMounted(loadLogs);
   max-width: 100%;
 }
 
-.log-empty {
+.log-table :deep(.log-row) {
+  cursor: pointer;
+}
+
+.ellipsis-cell {
+  max-width: 0;
+}
+
+.ellipsis-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
   padding: 24px 0;
-}
-
-.detail-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  text-align: center;
+  color: var(--color-neutral-600);
   font-size: 13px;
-  min-width: 0;
 }
 
-.detail-row > span:last-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.log-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.detail-value {
-  word-break: break-all;
+.log-detail :deep(.panel:last-child) {
+  margin-bottom: 0;
 }
 
-.detail-label {
-  flex: none;
-  width: 110px;
-  color: var(--color-neutral-700);
+.feedback-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.feedback-hint {
   font-size: 12px;
+  color: var(--color-neutral-600);
+}
+
+.ranked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .ranked-row {
@@ -493,7 +522,7 @@ onMounted(loadLogs);
   min-width: 0;
 }
 
-.ranked-row .n-progress {
+.ranked-row .ranked-progress {
   flex: 1 1 auto;
   min-width: 60px;
 }

@@ -1,414 +1,267 @@
 <template>
-  <div>
-    <n-space vertical :size="16">
-      <n-grid :cols="'1 s:2 l:3'" responsive="screen" :x-gap="12" :y-gap="12">
-        <n-gi>
-          <n-card size="small">
-            <n-statistic
-              :label="t('expertRouting.totalRequests')"
-              :value="statistics.totalRequests"
-            />
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card size="small">
-            <n-statistic
-              :label="t('expertRouting.avgClassificationTime')"
-              :value="statistics.avgClassificationTime"
-            >
-              <template #suffix>ms</template>
-            </n-statistic>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card size="small">
-            <n-statistic
-              :label="t('expertRouting.cleaningEfficiency')"
-              :value="cleaningEfficiency"
-            >
-              <template #suffix>%</template>
-            </n-statistic>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card size="small">
-            <n-statistic
-              :label="t('expertRouting.failOpenRate')"
-              :value="failOpenRateText"
-            />
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card size="small">
-            <n-statistic
-              :label="t('expertRouting.classifierLatencyP50')"
-              :value="statistics.classifierLatency?.p50 ?? '-'"
-            >
-              <template #suffix>ms</template>
-            </n-statistic>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card size="small">
-            <n-statistic
-              :label="t('expertRouting.classifierLatencyP95')"
-              :value="statistics.classifierLatency?.p95 ?? '-'"
-            >
-              <template #suffix>ms</template>
-            </n-statistic>
-          </n-card>
-        </n-gi>
-      </n-grid>
-
-      <n-card :title="t('expertRouting.routingDistribution')" size="small">
-        <n-space vertical :size="12">
-          <div
-            v-for="bar in distributionBars"
-            :key="bar.source"
-            class="distribution-bar"
-          >
-            <div class="dist-label">{{ bar.label }}</div>
-            <n-progress
-              type="line"
-              :percentage="getSourcePercentage(bar.source)"
-              :color="bar.color"
-              :height="20"
-              :show-indicator="true"
-            >
-              {{ statistics.routeSourceDistribution?.[bar.source] || 0 }}
-            </n-progress>
-          </div>
-        </n-space>
-      </n-card>
-
-      <n-grid :cols="'1 m:2'" responsive="screen" :x-gap="12" :y-gap="12">
-        <n-gi>
-          <n-card :title="t('expertRouting.ui.difficultyDistribution')" size="small">
-            <n-space vertical :size="8">
-              <div
-                v-for="(count, level) in statistics.difficultyDistribution"
-                :key="`difficulty-${level}`"
-                class="category-item"
-              >
-                <n-text>{{ ['low', 'medium', 'high'].includes(String(level)) ? t(`expertRouting.band.${level}`) : level }}</n-text>
-                <div class="dist-value">
-                  <n-progress
-                    type="line"
-                    :percentage="getDistributionPercentage(statistics.difficultyDistribution, count)"
-                    :show-indicator="false"
-                    class="dist-progress"
-                  />
-                  <n-text>{{ count }}</n-text>
-                </div>
-              </div>
-              <Empty
-                v-if="!hasDistributionData(statistics.difficultyDistribution)"
-                :description="t('expertRouting.ui.noDifficultyObservations')"
-                :show-icon="false"
-              />
-            </n-space>
-          </n-card>
-        </n-gi>
-        <n-gi>
-          <n-card :title="t('expertRouting.ui.bandDistribution')" size="small">
-            <n-space vertical :size="8">
-              <div
-                v-for="(count, band) in statistics.bandDistribution"
-                :key="`band-${band}`"
-                class="category-item"
-              >
-                <n-text>{{ ['low', 'medium', 'high'].includes(String(band)) ? t(`expertRouting.band.${band}`) : band }}</n-text>
-                <div class="dist-value">
-                  <n-progress
-                    type="line"
-                    :percentage="getDistributionPercentage(statistics.bandDistribution, count)"
-                    :show-indicator="false"
-                    class="dist-progress"
-                  />
-                  <n-text>{{ count }}</n-text>
-                </div>
-              </div>
-              <Empty
-                v-if="!hasDistributionData(statistics.bandDistribution)"
-                :description="t('expertRouting.ui.noBandObservations')"
-                :show-icon="false"
-              />
-            </n-space>
-          </n-card>
-        </n-gi>
-      </n-grid>
-
-      <n-card :title="t('expertRouting.logs')" size="small">
-        <n-data-table
-          :scroll-x="900"
-          :row-key="(row: ExpertRoutingLog) => row.id"
-          :columns="logColumns"
-          :data="logs"
-          :loading="loading"
-          :pagination="logs.length ? { pageSize: 10 } : false"
-          size="small"
-        >
-          <template #empty>
-            <Empty :description="t('expertRouting.ui.noLogs')" />
-          </template>
-        </n-data-table>
-      </n-card>
-    </n-space>
-
-    <n-modal
-      v-model:show="showLogDetailModal"
-      preset="card"
-      :title="t('expertRouting.logDetails')"
-      :auto-focus="true"
-      :trap-focus="true"
-      :close-on-esc="true"
-      :aria-modal="true"
-      style="width: 1000px; max-width: 92vw; max-height: 90vh"
-    >
-      <div class="log-detail-scroll-container">
-        <n-spin :show="logDetailLoading">
-          <n-space v-if="selectedLogDetail" vertical :size="16">
-            <n-card :title="t('expertRouting.basicInfo')" size="small">
-              <n-grid :cols="'1 m:2'" responsive="screen" :x-gap="24" :y-gap="12">
-                <n-gi>
-                  <n-space vertical :size="8">
-                    <div>
-                      <n-text strong
-                        >{{ t("expertRouting.classificationResult") }}:</n-text
-                      >
-                      {{ selectedLogDetail.classification_result }}
-                    </div>
-                    <div>
-                      <n-text strong
-                        >{{ t("expertRouting.selectedExpert") }}:</n-text
-                      >
-                      {{ selectedLogDetail.selected_expert_name }}
-                    </div>
-                    <div>
-                      <n-text strong
-                        >{{ t("expertRouting.classifierModel") }}:</n-text
-                      >
-                      {{ selectedLogDetail.classifier_model }}
-                    </div>
-                    <div>
-                      <n-text strong
-                        >{{ t("expertRouting.classificationTime") }}:</n-text
-                      >
-                      {{ selectedLogDetail.classification_time }}ms
-                    </div>
-                    <div>
-                      <n-text strong>{{ t("common.time") }}:</n-text>
-                      {{
-                        new Date(selectedLogDetail.created_at).toLocaleString(
-                          "zh-CN",
-                        )
-                      }}
-                    </div>
-                  </n-space>
-                </n-gi>
-                <n-gi>
-                  <n-space vertical :size="8">
-                    <div>
-                      <n-text strong>{{ t('expertRouting.ui.routeSource') }}:</n-text>
-                      <n-tag
-                        size="small"
-                        :type="getSourceTagType(selectedLogDetail.route_source)"
-                      >
-                        {{
-                          selectedLogDetail.route_source
-                            ? formatRouteSource(selectedLogDetail.route_source)
-                            : t('expertRouting.ui.notAvailable')
-                        }}
-                      </n-tag>
-                    </div>
-                    <div>
-                      <n-text strong>{{ t('expertRouting.ui.promptTokensEst') }}:</n-text>
-                      {{ selectedLogDetail.prompt_tokens ?? "-" }}
-                    </div>
-                    <div>
-                      <n-text strong>{{ t('expertRouting.ui.cleanedLength') }}:</n-text>
-                      {{
-                        selectedLogDetail.cleaned_content_length ?? "-"
-                      }}
-                      {{ t('expertRouting.ui.chars') }}
-                    </div>
-                    <div>
-                      <n-text strong>{{ t('expertRouting.ui.difficultyBand') }}:</n-text>
-                      {{ selectedLogDetail.difficulty || "-" }} /
-                      {{ selectedLogDetail.band || "-" }}
-                    </div>
-                    <div>
-                      <n-text strong>{{ t('expertRouting.verdictReused') }}:</n-text>
-                      {{
-                        selectedLogDetail.verdict_reused != null
-                          ? selectedLogDetail.verdict_reused
-                            ? t("expertRouting.ui.yes")
-                            : t("expertRouting.ui.no")
-                          : "-"
-                      }}
-                    </div>
-                    <div>
-                      <n-text strong>{{ t('expertRouting.ui.classifierLatency') }}:</n-text>
-                      {{
-                        selectedLogDetail.classifier_time_ms !== null &&
-                        selectedLogDetail.classifier_time_ms !== undefined
-                          ? selectedLogDetail.classifier_time_ms + "ms"
-                          : "-"
-                      }}
-                    </div>
-                  </n-space>
-                </n-gi>
-              </n-grid>
-            </n-card>
-
-            <n-card size="small" class="log-detail-card collapsible-card">
-              <template #header>
-                <div
-                  class="card-header"
-                  role="button"
-                  tabindex="0"
-                  :aria-expanded="showOriginalRequest"
-                  @click="toggleOriginalRequest"
-                  @keydown.enter.prevent="toggleOriginalRequest"
-                  @keydown.space.prevent="toggleOriginalRequest"
-                >
-                  <n-text>{{ t("expertRouting.originalRequest") }}</n-text>
-                  <n-icon :class="{ 'rotate-icon': !showOriginalRequest }">
-                    <ChevronDown aria-hidden="true" />
-                  </n-icon>
-                </div>
-              </template>
-              <div v-show="showOriginalRequest">
-                <n-code
-                  v-if="selectedLogDetail.original_request"
-                  :code="
-                    JSON.stringify(selectedLogDetail.original_request, null, 2)
-                  "
-                  language="json"
-                  class="log-detail-code"
-                  word-wrap
-                />
-                <Empty v-else :description="t('common.noData')" />
-              </div>
-            </n-card>
-
-            <n-card size="small" class="log-detail-card collapsible-card">
-              <template #header>
-                <div
-                  class="card-header"
-                  role="button"
-                  tabindex="0"
-                  :aria-expanded="showClassifierRequest"
-                  @click="toggleClassifierRequest"
-                  @keydown.enter.prevent="toggleClassifierRequest"
-                  @keydown.space.prevent="toggleClassifierRequest"
-                >
-                  <n-text>{{ t("expertRouting.classifierRequest") }}</n-text>
-                  <n-icon :class="{ 'rotate-icon': !showClassifierRequest }">
-                    <ChevronDown aria-hidden="true" />
-                  </n-icon>
-                </div>
-              </template>
-              <div v-show="showClassifierRequest">
-                <n-code
-                  v-if="selectedLogDetail.classifier_request"
-                  :code="
-                    JSON.stringify(
-                      selectedLogDetail.classifier_request,
-                      null,
-                      2,
-                    )
-                  "
-                  language="json"
-                  class="log-detail-code"
-                  word-wrap
-                />
-                <Empty
-                  v-else
-                  :description="t('common.noData')"
-                  :show-icon="false"
-                />
-              </div>
-            </n-card>
-
-            <n-card size="small" class="log-detail-card collapsible-card">
-              <template #header>
-                <div
-                  class="card-header"
-                  role="button"
-                  tabindex="0"
-                  :aria-expanded="showClassifierResponse"
-                  @click="toggleClassifierResponse"
-                  @keydown.enter.prevent="toggleClassifierResponse"
-                  @keydown.space.prevent="toggleClassifierResponse"
-                >
-                  <n-text>{{ t("expertRouting.classifierResponse") }}</n-text>
-                  <n-icon :class="{ 'rotate-icon': !showClassifierResponse }">
-                    <ChevronDown aria-hidden="true" />
-                  </n-icon>
-                </div>
-              </template>
-              <div v-show="showClassifierResponse">
-                <n-code
-                  v-if="selectedLogDetail.classifier_response"
-                  :code="
-                    JSON.stringify(
-                      selectedLogDetail.classifier_response,
-                      null,
-                      2,
-                    )
-                  "
-                  language="json"
-                  class="log-detail-code"
-                  word-wrap
-                />
-                <Empty
-                  v-else
-                  :description="t('common.noData')"
-                  :show-icon="false"
-                />
-              </div>
-            </n-card>
-          </n-space>
-        </n-spin>
+  <div class="expert-statistics">
+    <dl class="kpi-grid">
+      <div v-for="kpi in kpis" :key="kpi.key" class="kpi">
+        <dt>{{ kpi.label }}</dt>
+        <dd class="kpi__value">
+          <span>{{ kpi.value }}</span>
+          <small v-if="kpi.unit">{{ kpi.unit }}</small>
+        </dd>
       </div>
-    </n-modal>
+    </dl>
+
+    <Panel :title="t('expertRouting.routingDistribution')">
+      <div class="dist-list">
+        <div v-for="bar in distributionBars" :key="bar.source" class="dist-row">
+          <span class="dist-row__label" :title="bar.label">{{ bar.label }}</span>
+          <ProgressBar
+            :value="getSourcePercentage(bar.source)"
+            :show-value="false"
+            class="dist-row__bar"
+            :aria-label="bar.label"
+            :pt="{ value: { style: { background: bar.color } } }"
+          />
+          <span class="num dist-row__count">{{ statistics.routeSourceDistribution?.[bar.source] || 0 }}</span>
+        </div>
+      </div>
+    </Panel>
+
+    <div class="dist-grid">
+      <Panel :title="t('expertRouting.ui.difficultyDistribution')">
+        <div class="dist-list">
+          <div
+            v-for="(count, level) in statistics.difficultyDistribution"
+            :key="`difficulty-${level}`"
+            class="dist-row"
+          >
+            <span class="dist-row__label" :title="levelLabel(String(level))">{{ levelLabel(String(level)) }}</span>
+            <ProgressBar
+              :value="getDistributionPercentage(statistics.difficultyDistribution, count)"
+              :show-value="false"
+              class="dist-row__bar"
+              :aria-label="levelLabel(String(level))"
+              :pt="{ value: { style: { background: bandColor(String(level)) } } }"
+            />
+            <span class="num dist-row__count">{{ count }}</span>
+          </div>
+          <div v-if="!hasDistributionData(statistics.difficultyDistribution)" class="empty">
+            {{ t('expertRouting.ui.noDifficultyObservations') }}
+          </div>
+        </div>
+      </Panel>
+
+      <Panel :title="t('expertRouting.ui.bandDistribution')">
+        <div class="dist-list">
+          <div
+            v-for="(count, band) in statistics.bandDistribution"
+            :key="`band-${band}`"
+            class="dist-row"
+          >
+            <span class="dist-row__label" :title="levelLabel(String(band))">{{ levelLabel(String(band)) }}</span>
+            <ProgressBar
+              :value="getDistributionPercentage(statistics.bandDistribution, count)"
+              :show-value="false"
+              class="dist-row__bar"
+              :aria-label="levelLabel(String(band))"
+              :pt="{ value: { style: { background: bandColor(String(band)) } } }"
+            />
+            <span class="num dist-row__count">{{ count }}</span>
+          </div>
+          <div v-if="!hasDistributionData(statistics.bandDistribution)" class="empty">
+            {{ t('expertRouting.ui.noBandObservations') }}
+          </div>
+        </div>
+      </Panel>
+    </div>
+
+    <Panel :title="t('expertRouting.logs')" flush>
+      <DataTable
+        :value="logs"
+        :loading="loading"
+        data-key="id"
+        size="small"
+        table-style="min-width: 900px"
+        class="log-table"
+        :paginator="logs.length > 0"
+        :rows="10"
+        :page-link-size="5"
+        paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink"
+        :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('expertRouting.logs') } }"
+      >
+        <Column :header="t('expertRouting.classificationResult')" style="min-width: 180px">
+          <template #body="{ data }">
+            <span class="cell" :title="data.classification_result">{{ data.classification_result }}</span>
+          </template>
+        </Column>
+        <Column :header="t('expertRouting.source')" style="min-width: 110px">
+          <template #body="{ data }">
+            <Tag :severity="sourceSeverity(data.route_source)" :value="formatRouteSource(data.route_source)" />
+          </template>
+        </Column>
+        <Column :header="t('expertRouting.selectedExpert')" style="min-width: 160px">
+          <template #body="{ data }">
+            <span class="cell" :title="data.selected_expert_name">{{ data.selected_expert_name }}</span>
+          </template>
+        </Column>
+        <Column :header="t('expertRouting.classificationTime')" style="min-width: 100px">
+          <template #body="{ data }">
+            <span class="num">{{ data.classification_time }} ms</span>
+          </template>
+        </Column>
+        <Column :header="t('common.actions')" style="min-width: 90px">
+          <template #body="{ data }">
+            <Button size="small" variant="text" class="detail-link" @click="handleLogClick(data)">
+              <span>{{ t('common.details') }}</span>
+            </Button>
+          </template>
+        </Column>
+        <template #empty>
+          <div class="empty">{{ t('expertRouting.ui.noLogs') }}</div>
+        </template>
+      </DataTable>
+    </Panel>
+
+    <Dialog
+      v-model:visible="showLogDetailModal"
+      modal
+      :header="t('expertRouting.logDetails')"
+      :style="{ width: '1000px', maxWidth: '92vw' }"
+      :draggable="false"
+      class="log-dialog"
+    >
+      <div class="log-detail-scroll">
+        <div v-if="logDetailLoading" class="state" role="status" :aria-label="t('common.loading')">
+          <ProgressSpinner class="spinner" />
+        </div>
+
+        <div v-else-if="selectedLogDetail" class="log-detail">
+          <Panel :title="t('expertRouting.basicInfo')">
+            <DescriptionList>
+              <DescriptionItem :label="t('expertRouting.classificationResult')">
+                {{ selectedLogDetail.classification_result }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.ui.routeSource')">
+                <Tag
+                  :severity="sourceSeverity(selectedLogDetail.route_source)"
+                  :value="
+                    selectedLogDetail.route_source
+                      ? formatRouteSource(selectedLogDetail.route_source)
+                      : t('expertRouting.ui.notAvailable')
+                  "
+                />
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.selectedExpert')">
+                {{ selectedLogDetail.selected_expert_name }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.ui.promptTokensEst')">
+                <span class="num">{{ selectedLogDetail.prompt_tokens ?? '-' }}</span>
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.classifierModel')">
+                <span class="code">{{ selectedLogDetail.classifier_model }}</span>
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.ui.cleanedLength')">
+                <span class="num">{{ selectedLogDetail.cleaned_content_length ?? '-' }}</span>
+                {{ t('expertRouting.ui.chars') }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.classificationTime')">
+                <span class="num">{{ selectedLogDetail.classification_time }} ms</span>
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.ui.difficultyBand')">
+                {{ selectedLogDetail.difficulty || '-' }} / {{ selectedLogDetail.band || '-' }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('common.time')">
+                <time class="num">{{ formatTimestamp(selectedLogDetail.created_at) }}</time>
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.verdictReused')">
+                {{
+                  selectedLogDetail.verdict_reused != null
+                    ? selectedLogDetail.verdict_reused
+                      ? t('expertRouting.ui.yes')
+                      : t('expertRouting.ui.no')
+                    : '-'
+                }}
+              </DescriptionItem>
+              <DescriptionItem :label="t('expertRouting.ui.classifierLatency')" wide>
+                <span class="num">
+                  {{
+                    selectedLogDetail.classifier_time_ms !== null &&
+                    selectedLogDetail.classifier_time_ms !== undefined
+                      ? `${selectedLogDetail.classifier_time_ms} ms`
+                      : '-'
+                  }}
+                </span>
+              </DescriptionItem>
+            </DescriptionList>
+          </Panel>
+
+          <Accordion multiple :value="openSections" class="log-sections" @update:value="setOpenSections">
+            <AccordionPanel value="original">
+              <AccordionHeader>{{ t('expertRouting.originalRequest') }}</AccordionHeader>
+              <AccordionContent>
+                <CodeBlock
+                  v-if="selectedLogDetail.original_request"
+                  :code="JSON.stringify(selectedLogDetail.original_request, null, 2)"
+                  language="json"
+                />
+                <div v-else class="empty">{{ t('common.noData') }}</div>
+              </AccordionContent>
+            </AccordionPanel>
+            <AccordionPanel value="classifierRequest">
+              <AccordionHeader>{{ t('expertRouting.classifierRequest') }}</AccordionHeader>
+              <AccordionContent>
+                <CodeBlock
+                  v-if="selectedLogDetail.classifier_request"
+                  :code="JSON.stringify(selectedLogDetail.classifier_request, null, 2)"
+                  language="json"
+                />
+                <div v-else class="empty">{{ t('common.noData') }}</div>
+              </AccordionContent>
+            </AccordionPanel>
+            <AccordionPanel value="classifierResponse">
+              <AccordionHeader>{{ t('expertRouting.classifierResponse') }}</AccordionHeader>
+              <AccordionContent>
+                <CodeBlock
+                  v-if="selectedLogDetail.classifier_response"
+                  :code="JSON.stringify(selectedLogDetail.classifier_response, null, 2)"
+                  language="json"
+                />
+                <div v-else class="empty">{{ t('common.noData') }}</div>
+              </AccordionContent>
+            </AccordionPanel>
+          </Accordion>
+        </div>
+      </div>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, h } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
-import {
-  NSpace,
-  NCard,
-  NStatistic,
-  NProgress,
-  NText,
-  NDataTable,
-  NTag,
-  NModal,
-  NSpin,
-  NButton,
-  NCode,
-  NIcon,
-  NGrid,
-  NGi,
-  useMessage,
-  type DataTableColumns,
-} from "naive-ui";
-import { Empty } from "@/components/ui/empty"
-import { statefulColors } from "@/styles/color-tokens"
+import Accordion from "primevue/accordion";
+import AccordionContent from "primevue/accordioncontent";
+import AccordionHeader from "primevue/accordionheader";
+import AccordionPanel from "primevue/accordionpanel";
+import Button from "primevue/button";
+import Column from "primevue/column";
+import DataTable from "primevue/datatable";
+import Dialog from "primevue/dialog";
+import ProgressBar from "primevue/progressbar";
+import ProgressSpinner from "primevue/progressspinner";
+import Tag from "primevue/tag";
+import { statefulColors } from "@/styles/color-tokens";
 import {
   expertRoutingApi,
-  type ExpertRoutingStatistics,
   type ExpertRoutingLog,
   type ExpertRoutingLogDetail,
+  type ExpertRoutingStatistics as Statistics,
 } from "@/api/expert-routing";
-import { ChevronDown } from "lucide-vue-next";
-
-const { t } = useI18n();
-const message = useMessage();
+import CodeBlock from "@/components/ui/CodeBlock.vue";
+import DescriptionItem from "@/components/ui/DescriptionItem.vue";
+import DescriptionList from "@/components/ui/DescriptionList.vue";
+import Panel from "@/components/ui/Panel.vue";
+import { useNotify } from "@/composables/useNotify";
+import { formatTimestamp } from "@/utils/common";
 
 interface Props {
   configId: string;
@@ -416,7 +269,10 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const statistics = ref<ExpertRoutingStatistics>({
+const { t } = useI18n();
+const notify = useNotify();
+
+const statistics = ref<Statistics>({
   totalRequests: 0,
   avgClassificationTime: 0,
   routeSourceDistribution: {},
@@ -432,9 +288,10 @@ const loading = ref(false);
 const showLogDetailModal = ref(false);
 const selectedLogDetail = ref<ExpertRoutingLogDetail | null>(null);
 const logDetailLoading = ref(false);
-const showOriginalRequest = ref(false);
-const showClassifierRequest = ref(false);
-const showClassifierResponse = ref(false);
+const openSections = ref<string[]>([]);
+
+const intFormat = new Intl.NumberFormat("en-US");
+const msFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 const cleaningEfficiency = computed(() => {
   const stats = statistics.value.cleaningStats;
@@ -448,28 +305,48 @@ const cleaningEfficiency = computed(() => {
 
 const failOpenRateText = computed(() => {
   const rate = statistics.value.failOpenRate;
-  if (rate == null) return '-';
+  if (rate == null) return "-";
   return `${(rate * 100).toFixed(2)}%`;
 });
 
+const kpis = computed(() => {
+  const latency = statistics.value.classifierLatency;
+  const latencyValue = (value: number | null | undefined) => (value == null ? "-" : msFormat.format(value));
+  return [
+    { key: "total", label: t("expertRouting.totalRequests"), value: intFormat.format(statistics.value.totalRequests), unit: "" },
+    { key: "avg", label: t("expertRouting.avgClassificationTime"), value: msFormat.format(statistics.value.avgClassificationTime), unit: "ms" },
+    { key: "cleaning", label: t("expertRouting.cleaningEfficiency"), value: String(cleaningEfficiency.value), unit: "%" },
+    { key: "failOpen", label: t("expertRouting.failOpenRate"), value: failOpenRateText.value, unit: "" },
+    { key: "p50", label: t("expertRouting.classifierLatencyP50"), value: latencyValue(latency?.p50), unit: latency?.p50 == null ? "" : "ms" },
+    { key: "p95", label: t("expertRouting.classifierLatencyP95"), value: latencyValue(latency?.p95), unit: latency?.p95 == null ? "" : "ms" },
+  ];
+});
+
 type RouteSource = "session" | "jev" | "fail_open" | "intent_api" | "llm_second_pass" | "fallback";
-type NaiveTagType =
-  "info" | "success" | "warning" | "error" | "default" | "primary";
+type TagSeverity = "info" | "success" | "warn" | "danger" | "secondary";
+type Band = "low" | "medium" | "high";
 
 const ROUTE_SOURCE_META: Record<
   RouteSource,
-  { labelKey: string; color: string; tag: NaiveTagType }
+  { labelKey: string; color: string; severity: TagSeverity }
 > = {
-  session: { labelKey: "expertRouting.ui.source.session", color: statefulColors.info.pressed, tag: "info" },
-  jev: { labelKey: "expertRouting.ui.source.jev", color: statefulColors.success.base, tag: "success" },
-  fail_open: { labelKey: "expertRouting.ui.source.fail_open", color: statefulColors.warning.base, tag: "warning" },
-  intent_api: { labelKey: "expertRouting.ui.source.intent_api", color: statefulColors.info.base, tag: "info" },
+  session: { labelKey: "expertRouting.ui.source.session", color: statefulColors.info.pressed, severity: "info" },
+  jev: { labelKey: "expertRouting.ui.source.jev", color: statefulColors.success.base, severity: "success" },
+  fail_open: { labelKey: "expertRouting.ui.source.fail_open", color: statefulColors.warning.base, severity: "warn" },
+  intent_api: { labelKey: "expertRouting.ui.source.intent_api", color: statefulColors.info.base, severity: "info" },
   llm_second_pass: {
     labelKey: "expertRouting.ui.source.llm_second_pass",
     color: statefulColors.success.base,
-    tag: "success",
+    severity: "success",
   },
-  fallback: { labelKey: "expertRouting.ui.source.fallback", color: statefulColors.error.base, tag: "error" },
+  fallback: { labelKey: "expertRouting.ui.source.fallback", color: statefulColors.error.base, severity: "danger" },
+};
+
+// 难度/档位条与列表页梯队占比同色：低档绿、中档琥珀、高档红。
+const BAND_COLORS: Record<Band, string> = {
+  low: "var(--color-success)",
+  medium: "var(--color-warning)",
+  high: "var(--color-error)",
 };
 
 const distributionBars = computed(() => {
@@ -514,10 +391,10 @@ function getSourcePercentage(source: string): number {
   return Math.round((count / statistics.value.totalRequests) * 100);
 }
 
-function getSourceTagType(source?: string): NaiveTagType {
+function sourceSeverity(source?: string): TagSeverity {
   if (source && source in ROUTE_SOURCE_META)
-    return ROUTE_SOURCE_META[source as RouteSource].tag;
-  return "default";
+    return ROUTE_SOURCE_META[source as RouteSource].severity;
+  return "secondary";
 }
 
 function formatRouteSource(source?: string) {
@@ -527,55 +404,21 @@ function formatRouteSource(source?: string) {
   return source.replace(/_/g, " ");
 }
 
-const logColumns: DataTableColumns<ExpertRoutingLog> = [
-  {
-    title: () => t("expertRouting.classificationResult"),
-    key: "classification_result",
-    ellipsis: { tooltip: true },
-  },
-  {
-    title: () => t("expertRouting.source"),
-    key: "route_source",
-    width: 110,
-    render: (row) => {
-      return h(
-        NTag,
-        {
-          size: "small",
-          type: getSourceTagType(row.route_source),
-          bordered: false,
-        },
-        () => formatRouteSource(row.route_source),
-      );
-    },
-  },
-  {
-    title: () => t("expertRouting.selectedExpert"),
-    key: "selected_expert_name",
-    ellipsis: { tooltip: true },
-  },
-  {
-    title: () => t("expertRouting.classificationTime"),
-    key: "classification_time",
-    width: 100,
-    render: (row) => `${row.classification_time}ms`,
-  },
-  {
-    title: () => t("common.actions"),
-    key: "actions",
-    width: 80,
-    render: (row) => {
-      return h(
-        NButton,
-        {
-          size: "tiny",
-          onClick: () => handleLogClick(row),
-        },
-        () => t("common.details"),
-      );
-    },
-  },
-];
+function isBand(value: string): value is Band {
+  return value === "low" || value === "medium" || value === "high";
+}
+
+function levelLabel(level: string): string {
+  return isBand(level) ? t(`expertRouting.band.${level}`) : level;
+}
+
+function bandColor(level: string): string {
+  return isBand(level) ? BAND_COLORS[level] : "var(--color-primary)";
+}
+
+function setOpenSections(value: string | string[] | null | undefined) {
+  openSections.value = Array.isArray(value) ? value : value ? [value] : [];
+}
 
 function hasDistributionData(dist?: Record<string, number>): boolean {
   return Object.keys(dist || {}).length > 0;
@@ -594,7 +437,7 @@ async function loadStatistics() {
   try {
     statistics.value = await expertRoutingApi.getStatistics(props.configId);
   } catch (error) {
-    message.error(error instanceof Error ? error.message : t("messages.operationFailed"));
+    notify.error(error instanceof Error ? error.message : t("messages.operationFailed"));
   }
 }
 
@@ -604,7 +447,7 @@ async function loadLogs() {
     const response = await expertRoutingApi.getLogs(props.configId, 50);
     logs.value = response.logs;
   } catch (error) {
-    message.error(error instanceof Error ? error.message : t("messages.operationFailed"));
+    notify.error(error instanceof Error ? error.message : t("messages.operationFailed"));
   } finally {
     loading.value = false;
   }
@@ -614,29 +457,15 @@ async function handleLogClick(log: ExpertRoutingLog) {
   showLogDetailModal.value = true;
   logDetailLoading.value = true;
   selectedLogDetail.value = null;
-  showOriginalRequest.value = false;
-  showClassifierRequest.value = false;
-  showClassifierResponse.value = false;
+  openSections.value = [];
   try {
     const detail = await expertRoutingApi.getLogDetails(props.configId, log.id);
     selectedLogDetail.value = detail;
   } catch (error) {
-    message.error(error instanceof Error ? error.message : t("messages.operationFailed"));
+    notify.error(error instanceof Error ? error.message : t("messages.operationFailed"));
   } finally {
     logDetailLoading.value = false;
   }
-}
-
-function toggleOriginalRequest() {
-  showOriginalRequest.value = !showOriginalRequest.value;
-}
-
-function toggleClassifierRequest() {
-  showClassifierRequest.value = !showClassifierRequest.value;
-}
-
-function toggleClassifierResponse() {
-  showClassifierResponse.value = !showClassifierResponse.value;
 }
 
 onMounted(() => {
@@ -646,112 +475,200 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.collapsible-card .card-header:focus-visible {
-  outline: 1px solid var(--n-color-target, var(--color-success));
-  outline-offset: 2px;
-  border-radius: 3px;
-}
-
-.dist-progress {
-  flex: 1 1 auto;
-  min-width: 60px;
-  max-width: 220px;
-}
-
-.category-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 4px;
+.expert-statistics {
   min-width: 0;
+  color: var(--color-ink);
 }
 
-.dist-value {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  max-width: 70%;
-  min-width: 0;
+.num,
+.code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.distribution-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.distribution-bar .n-progress {
-  flex: 1 1 auto;
-  min-width: 80px;
-}
-
-.dist-label {
-  flex: none;
-  width: 120px;
-  max-width: 40%;
-  font-size: 13px;
-  color: var(--n-text-color-2);
+/* ---- KPI 条 ---- */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0 0 14px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-line);
 }
 
-.log-detail-card {
-  margin-bottom: 16px;
-  overflow: hidden;
+.kpi {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--color-surface);
 }
 
-.log-detail-card:last-child {
+.kpi dt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.kpi dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.kpi__value {
+  display: flex;
+  align-items: baseline;
+  min-height: 1.5rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.kpi__value small {
+  margin-left: 3px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-muted);
+}
+
+/* ---- 分布 ---- */
+.dist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.dist-grid > .panel {
   margin-bottom: 0;
 }
 
-.collapsible-card .card-header {
+.dist-list {
+  display: grid;
+  gap: 4px;
+}
+
+.dist-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  cursor: pointer;
-  user-select: none;
-  width: 100%;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
 }
 
-.collapsible-card .n-icon {
-  transition: transform 0.3s ease;
-  width: 20px;
-  height: 20px;
+.dist-row__label {
+  flex: none;
+  width: 120px;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--color-neutral-800);
 }
 
-.collapsible-card .rotate-icon {
-  transform: rotate(-90deg);
+.dist-row__bar {
+  flex: 1 1 auto;
+  min-width: 80px;
+  height: 8px;
+  border-radius: 4px;
 }
 
-.log-detail-code {
-  max-height: 300px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  word-break: break-all;
-  font-size: 12px;
+.dist-row__count {
+  flex: none;
+  min-width: 3ch;
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--color-neutral-800);
 }
 
-@media (max-height: 800px) {
-  .log-detail-code {
-    max-height: 200px;
-  }
+/* ---- 日志表 ---- */
+.log-table :deep(.p-datatable-table-container) {
+  border-top: 1px solid var(--color-line);
 }
 
-@media (max-height: 600px) {
-  .log-detail-code {
-    max-height: 150px;
-  }
+.log-table :deep(.p-datatable-tbody > tr > td) {
+  white-space: nowrap;
 }
 
-.log-detail-scroll-container {
-  max-height: calc(90vh - 100px);
+.cell {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 12.5px;
+  color: var(--color-neutral-800);
+}
+
+.detail-link {
+  font-weight: 500;
+}
+
+.empty {
+  padding: 20px 12px;
+  color: var(--color-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 0;
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+}
+
+/* ---- 日志详情弹窗 ---- */
+.log-detail-scroll {
+  max-height: calc(90vh - 120px);
   overflow-y: auto;
   padding-right: 8px;
+}
+
+.log-detail {
+  display: grid;
+  gap: 14px;
+}
+
+.log-detail > .panel {
+  margin-bottom: 0;
+}
+
+.log-sections {
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+@media (max-width: 900px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dist-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

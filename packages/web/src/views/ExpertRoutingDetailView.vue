@@ -1,358 +1,272 @@
 <template>
-  <div class="expert-routing-detail" :style="{ '--routing-border': themeVars.borderColor }">
-    <n-space vertical :size="24">
-      <PageHeader
-        eyebrow="ROUTING"
-        :title="routing?.name ?? t('expertRouting.detail')"
-        :subtitle="t('expertRouting.subtitle')"
-      >
-        <template #title-extra>
-          <n-tag v-if="routing" size="small" :type="routing.enabled ? 'success' : 'default'" :bordered="false">
-            {{ routing.enabled ? t('common.enabled') : t('common.disabled') }}
-          </n-tag>
-        </template>
-        <template #actions>
-          <n-button size="small" @click="goBack">
-            <template #icon>
-              <n-icon><ArrowBackOutline /></n-icon>
-            </template>
-            {{ t('common.back') }}
-          </n-button>
-          <n-tag v-if="isDirty" size="small" type="warning">
-            {{ t('expertRouting.unsavedChanges') }}
-          </n-tag>
-          <n-button
-            size="small"
-            type="primary"
-            :loading="saving"
-            :disabled="!isDirty"
-            @click="handleSave"
-          >
-            <template #icon>
-              <n-icon><SaveOutline /></n-icon>
-            </template>
-            {{ t('common.save') }}
-          </n-button>
-        </template>
-      </PageHeader>
+  <div class="expert-routing-detail">
+    <PageHeader
+      eyebrow="ROUTING"
+      :title="routing?.name ?? t('expertRouting.detail')"
+      :subtitle="t('expertRouting.subtitle')"
+    >
+      <template #title-extra>
+        <Tag
+          v-if="routing"
+          :severity="routing.enabled ? 'success' : 'secondary'"
+          :value="routing.enabled ? t('common.enabled') : t('common.disabled')"
+        />
+      </template>
+      <template #actions>
+        <Button size="small" severity="secondary" variant="outlined" @click="goBack">
+          <ArrowLeft :size="14" aria-hidden="true" />
+          <span>{{ t('common.back') }}</span>
+        </Button>
+        <Tag v-if="isDirty" severity="warn" :value="t('expertRouting.unsavedChanges')" />
+        <Button size="small" :disabled="!isDirty || saving" @click="handleSave">
+          <LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />
+          <Save v-else :size="14" aria-hidden="true" />
+          <span>{{ t('common.save') }}</span>
+        </Button>
+      </template>
+    </PageHeader>
 
-      <n-spin :show="loading">
-        <n-tabs v-model:value="activeTab" type="line">
-          <n-tab-pane name="config" :tab="t('expertRouting.tabs.config')">
-            <div class="config-grid">
-              <n-card
-                :title="t('expertRouting.basicInfo')"
-                size="small"
-                class="config-card"
-              >
-                <n-form label-placement="top" size="small">
-                  <n-form-item :label="t('expertRouting.configName')">
-                    <n-input v-model:value="form.name" :placeholder="t('expertRouting.configNamePlaceholder')" />
-                  </n-form-item>
-                  <n-form-item :label="t('expertRouting.configDescription')">
-                    <n-input
-                      v-model:value="form.description"
-                      type="textarea"
-                      :rows="2"
-                      :placeholder="t('expertRouting.configDescriptionPlaceholder')"
-                    />
-                  </n-form-item>
-                  <n-form-item :label="t('expertRouting.exposedModelName')">
-                    <n-input
-                      v-model:value="form.virtualModelName"
-                      :placeholder="t('expertRouting.exposedModelNamePlaceholder')"
-                    />
-                  </n-form-item>
-                </n-form>
-              </n-card>
+    <div v-if="loading" class="state" role="status" :aria-label="t('common.loading')">
+      <ProgressSpinner class="spinner" />
+    </div>
 
-              <n-card
-                :title="t('expertRouting.classifier')"
-                size="small"
-                class="config-card"
-              >
-                <n-space vertical :size="12">
-                  <div class="classifier-status">
-                    <n-spin v-if="jevLoading" size="small" />
-                    <n-space v-else-if="jevStatus" :size="20" align="center" wrap>
-                      <span>
-                        {{ t('expertRouting.classifier') }}:
-                        <n-tag
-                          size="small"
-                          :type="jevStatus.configured ? 'success' : 'warning'"
-                        >
-                          {{
-                            jevStatus.configured
-                              ? t('expertRouting.configured')
-                              : t('expertRouting.notConfigured')
-                          }}
-                        </n-tag>
-                      </span>
-                      <span v-if="jevStatus.model">
-                        {{ t('expertRouting.classifierModel') }}:
-                        {{ jevStatus.model }}
-                      </span>
-                      <span>
-                        {{ t('expertRouting.breakerState') }}:
-                        <n-tag
-                          size="small"
-                          :type="jevStatus.breaker.open ? 'error' : 'success'"
-                        >
-                          {{
-                            jevStatus.breaker.open
-                              ? t('expertRouting.breakerOpen')
-                              : t('expertRouting.breakerClosed')
-                          }}
-                        </n-tag>
-                      </span>
-                      <span v-if="jevStatus.breaker.consecutiveFailures > 0">
-                        {{ t('expertRouting.consecutiveFailures') }}:
-                        {{ jevStatus.breaker.consecutiveFailures }}
-                      </span>
-                      <n-button size="tiny" quaternary @click="loadJevStatus">
-                        <template #icon>
-                          <n-icon><RefreshOutline /></n-icon>
-                        </template>
-                        {{ t('common.refresh') }}
-                      </n-button>
-                    </n-space>
-                    <n-text v-else depth="3">
-                      {{ t('expertRouting.statusLoadFailed') }}
-                    </n-text>
+    <Tabs v-else v-model:value="activeTab" lazy class="detail-tabs">
+      <TabList>
+        <Tab value="config">{{ t('expertRouting.tabs.config') }}</Tab>
+        <Tab value="simulate">{{ t('expertRouting.tabs.simulate') }}</Tab>
+        <Tab value="monitor">{{ t('expertRouting.tabs.monitor') }}</Tab>
+        <Tab value="logs">{{ t('expertRouting.tabs.logs') }}</Tab>
+      </TabList>
+      <TabPanels>
+        <TabPanel value="config">
+          <div class="config-grid">
+            <Panel :title="t('expertRouting.basicInfo')" class="config-card">
+              <div class="fields">
+                <label class="field">
+                  <span class="field__label">{{ t('expertRouting.configName') }}</span>
+                  <InputText v-model="form.name" fluid :placeholder="t('expertRouting.configNamePlaceholder')" />
+                </label>
+                <label class="field">
+                  <span class="field__label">{{ t('expertRouting.configDescription') }}</span>
+                  <Textarea
+                    v-model="form.description"
+                    rows="2"
+                    fluid
+                    :placeholder="t('expertRouting.configDescriptionPlaceholder')"
+                  />
+                </label>
+                <label class="field">
+                  <span class="field__label">{{ t('expertRouting.exposedModelName') }}</span>
+                  <InputText
+                    v-model="form.virtualModelName"
+                    fluid
+                    :placeholder="t('expertRouting.exposedModelNamePlaceholder')"
+                  />
+                </label>
+              </div>
+            </Panel>
+
+            <Panel :title="t('expertRouting.classifier')" class="config-card">
+              <div class="stack">
+                <div class="classifier-status">
+                  <div v-if="jevLoading" class="state state--inline" role="status" :aria-label="t('common.loading')">
+                    <ProgressSpinner class="spinner spinner--small" />
                   </div>
-                  <n-alert
-                    v-if="jevStatus?.breaker.open"
-                    type="error"
-                    :show-icon="true"
-                  >
-                    <div v-if="jevStatus.breaker.openUntil">
-                      {{ t('expertRouting.openUntil') }}:
-                      {{ new Date(jevStatus.breaker.openUntil).toLocaleString() }}
-                    </div>
-                    <div v-if="jevStatus.breaker.lastError">
-                      {{ t('expertRouting.lastError') }}:
-                      {{ jevStatus.breaker.lastError }}
-                    </div>
-                  </n-alert>
-                  <n-alert v-if="jevStatus && !jevStatus.configured" type="warning" :show-icon="true">
-                    {{ t('expertRouting.ui.classifierUnavailable') }}
-                  </n-alert>
-                  <Divider style="margin: 4px 0" />
-                  <n-form label-placement="top" size="small">
-                    <n-form-item :label="t('expertRouting.timeoutMs')">
-                      <n-input-number
-                        v-model:value="form.classifier.timeout_ms"
-                        :min="100"
-                        :step="500"
-                        style="width: 100%"
+                  <div v-else-if="jevStatus" class="status-facts">
+                    <span class="fact">
+                      {{ t('expertRouting.classifier') }}:
+                      <Tag
+                        :severity="jevStatus.configured ? 'success' : 'warn'"
+                        :value="jevStatus.configured ? t('expertRouting.configured') : t('expertRouting.notConfigured')"
                       />
-                      <template #feedback>
-                        {{ t('expertRouting.timeoutMsHint') }}
-                      </template>
-                    </n-form-item>
-                    <n-form-item :label="t('expertRouting.onLowConfidence')">
-                      <n-radio-group v-model:value="form.classifier.on_low_confidence">
-                        <n-space>
-                          <n-radio value="escalate">
-                            {{ t('expertRouting.escalateToHigh') }}
-                          </n-radio>
-                          <n-radio value="keep">
-                            {{ t('expertRouting.keepVerdict') }}
-                          </n-radio>
-                        </n-space>
-                      </n-radio-group>
-                      <template #feedback>
-                        {{ t('expertRouting.onLowConfidenceHint') }}
-                      </template>
-                    </n-form-item>
-                    <n-form-item :label="t('expertRouting.minConfidence')">
-                      <n-input-number
-                        v-model:value="form.classifier.min_confidence"
-                        :min="0"
-                        :max="1"
-                        :step="0.05"
-                        style="width: 100%"
+                    </span>
+                    <span v-if="jevStatus.model" class="fact">
+                      {{ t('expertRouting.classifierModel') }}:
+                      <span class="code">{{ jevStatus.model }}</span>
+                    </span>
+                    <span class="fact">
+                      {{ t('expertRouting.breakerState') }}:
+                      <Tag
+                        :severity="jevStatus.breaker.open ? 'danger' : 'success'"
+                        :value="jevStatus.breaker.open ? t('expertRouting.breakerOpen') : t('expertRouting.breakerClosed')"
                       />
-                      <template #feedback>
-                        {{ t('expertRouting.minConfidenceHint') }}
-                      </template>
-                    </n-form-item>
-                  </n-form>
-                </n-space>
-              </n-card>
+                    </span>
+                    <span v-if="jevStatus.breaker.consecutiveFailures > 0" class="fact num">
+                      {{ t('expertRouting.consecutiveFailures') }}: {{ jevStatus.breaker.consecutiveFailures }}
+                    </span>
+                    <Button size="small" variant="text" severity="secondary" @click="loadJevStatus">
+                      <RefreshCw :size="14" aria-hidden="true" />
+                      <span>{{ t('common.refresh') }}</span>
+                    </Button>
+                  </div>
+                  <span v-else class="cell-muted">{{ t('expertRouting.statusLoadFailed') }}</span>
+                </div>
 
-              <n-card
-                :title="t('expertRouting.tierBoard')"
-                size="small"
-                class="config-card config-card--wide"
-              >
-                <TierBoard
-                  v-model:experts="form.experts"
-                  :routing-id="routingId"
-                  :resolve-model-label="resolveModelLabel"
-                />
-              </n-card>
+                <Message v-if="jevStatus?.breaker.open" severity="error">
+                  <div v-if="jevStatus.breaker.openUntil">
+                    {{ t('expertRouting.openUntil') }}: {{ formatTimestamp(jevStatus.breaker.openUntil) }}
+                  </div>
+                  <div v-if="jevStatus.breaker.lastError">
+                    {{ t('expertRouting.lastError') }}: {{ jevStatus.breaker.lastError }}
+                  </div>
+                </Message>
+                <Message v-if="jevStatus && !jevStatus.configured" severity="warn">
+                  {{ t('expertRouting.ui.classifierUnavailable') }}
+                </Message>
 
-              <div class="config-section config-card--wide">
-                <h3>{{ t('expertRouting.ui.advancedSettings') }}</h3>
-                <n-text depth="3">{{ t('expertRouting.ui.advancedSettingsHint') }}</n-text>
+                <hr class="rule" />
+
+                <div class="fields">
+                  <label class="field">
+                    <span class="field__label">{{ t('expertRouting.timeoutMs') }}</span>
+                    <InputNumber v-model="form.classifier.timeout_ms" :min="100" :step="500" fluid />
+                    <small class="field__hint">{{ t('expertRouting.timeoutMsHint') }}</small>
+                  </label>
+                  <div class="field">
+                    <span :id="`${uid}-low-confidence`" class="field__label">{{ t('expertRouting.onLowConfidence') }}</span>
+                    <RadioButtonGroup
+                      v-model="form.classifier.on_low_confidence"
+                      class="choices"
+                      :aria-labelledby="`${uid}-low-confidence`"
+                    >
+                      <label v-for="option in LOW_CONFIDENCE_OPTIONS" :key="option.value" class="choice">
+                        <RadioButton :value="option.value" />
+                        <span>{{ t(option.label) }}</span>
+                      </label>
+                    </RadioButtonGroup>
+                    <small class="field__hint">{{ t('expertRouting.onLowConfidenceHint') }}</small>
+                  </div>
+                  <label class="field">
+                    <span class="field__label">{{ t('expertRouting.minConfidence') }}</span>
+                    <InputNumber v-model="form.classifier.min_confidence" :min="0" :max="1" :step="0.05" fluid />
+                    <small class="field__hint">{{ t('expertRouting.minConfidenceHint') }}</small>
+                  </label>
+                </div>
               </div>
+            </Panel>
 
-              <n-card
-                :title="t('expertRouting.sessionPolicy')"
-                size="small"
-                class="config-card"
-              >
-                <SessionPolicyForm v-model:policy="form.sessionPolicy" />
-              </n-card>
+            <Panel :title="t('expertRouting.tierBoard')" class="config-card config-card--wide">
+              <TierBoard
+                v-model:experts="form.experts"
+                :routing-id="routingId"
+                :resolve-model-label="resolveModelLabel"
+              />
+            </Panel>
 
-              <n-card
-                :title="t('expertRouting.preprocessingTitle')"
-                size="small"
-                class="config-card"
-              >
-                <n-form label-placement="left" label-align="left" label-width="180" size="small" class="switch-form">
-                  <n-form-item :label="t('expertRouting.stripTools')">
-                    <n-switch v-model:value="form.preprocessing.strip_tools" />
-                    <template #feedback>
-                      {{ t('expertRouting.stripToolsHint') }}
-                    </template>
-                  </n-form-item>
-                  <n-form-item :label="t('expertRouting.stripFiles')">
-                    <n-switch v-model:value="form.preprocessing.strip_files" />
-                    <template #feedback>
-                      {{ t('expertRouting.stripFilesHint') }}
-                    </template>
-                  </n-form-item>
-                  <n-form-item :label="t('expertRouting.stripCodeBlocks')">
-                    <n-switch v-model:value="form.preprocessing.strip_code_blocks" />
-                    <template #feedback>
-                      {{ t('expertRouting.stripCodeBlocksHint') }}
-                    </template>
-                  </n-form-item>
-                  <n-form-item :label="t('expertRouting.stripSystemPrompt')">
-                    <n-switch v-model:value="form.preprocessing.strip_system_prompt" />
-                    <template #feedback>
-                      {{ t('expertRouting.stripSystemPromptHint') }}
-                    </template>
-                  </n-form-item>
-                </n-form>
-              </n-card>
-
-              <n-card
-                :title="t('expertRouting.failOpenStrategy')"
-                size="small"
-                class="config-card"
-              >
-                <n-form label-placement="top" size="small">
-                  <n-form-item :label="t('expertRouting.ui.failureAction')">
-                    <n-radio-group v-model:value="form.failOpen">
-                      <n-space>
-                        <n-radio value="fallback">
-                          {{ t('expertRouting.failOpenFallback') }}
-                        </n-radio>
-                        <n-radio value="parent">
-                          {{ t('expertRouting.failOpenParent') }}
-                        </n-radio>
-                        <n-radio value="error">
-                          {{ t('expertRouting.failOpenError') }}
-                        </n-radio>
-                      </n-space>
-                    </n-radio-group>
-                    <template #feedback>
-                      {{ t('expertRouting.failOpenStrategyHint') }}
-                    </template>
-                  </n-form-item>
-                  <n-form-item
-                    v-if="form.failOpen === 'fallback'"
-                    :label="t('expertRouting.fallbackModel')"
-                    class="fallback-selector"
-                  >
-                    <ModelSelector
-                      v-model:type="fallbackType"
-                      v-model:model-id="fallbackModelId"
-                      v-model:provider-id="fallbackProviderId"
-                      v-model:model="fallbackModelName"
-                      :provider-options="providerOptions"
-                      :virtual-model-options="virtualModelOptions"
-                    />
-                  </n-form-item>
-                </n-form>
-              </n-card>
-
-              <n-card
-                :title="t('expertRouting.exposure')"
-                size="small"
-                class="config-card"
-              >
-                <ExposureSettings v-model:exposure="form.exposure" />
-              </n-card>
-
-              <div class="config-card config-card--wide config-actions">
-                <n-text :type="isDirty ? 'warning' : 'default'" depth="3" aria-live="polite">
-                  {{ isDirty ? t('expertRouting.unsavedChanges') : t('expertRouting.ui.savedState') }}
-                </n-text>
-                <n-button
-                  size="small"
-                  type="primary"
-                  :loading="saving"
-                  :disabled="!isDirty"
-                  @click="handleSave"
-                >
-                  {{ t('common.save') }}
-                </n-button>
-              </div>
+            <div class="config-section config-card--wide">
+              <h3>{{ t('expertRouting.ui.advancedSettings') }}</h3>
+              <span class="cell-muted">{{ t('expertRouting.ui.advancedSettingsHint') }}</span>
             </div>
-          </n-tab-pane>
 
-          <n-tab-pane name="simulate" :tab="t('expertRouting.tabs.simulate')">
-            <RoutingSimulator
-              :routing-id="routingId"
-              :experts="form.experts"
-              :preprocessing="form.preprocessing"
-              :draft="isDirty"
-              :resolve-expert-label="resolveExpertLabel"
-            />
-          </n-tab-pane>
+            <Panel :title="t('expertRouting.sessionPolicy')" class="config-card">
+              <SessionPolicyForm v-model:policy="form.sessionPolicy" />
+            </Panel>
 
-          <n-tab-pane name="monitor" :tab="t('expertRouting.tabs.monitor')">
-            <ExpertRoutingStatistics :config-id="routingId" />
-          </n-tab-pane>
+            <Panel :title="t('expertRouting.preprocessingTitle')" class="config-card">
+              <div class="switch-list">
+                <div v-for="item in PREPROCESSING_SWITCHES" :key="item.key" class="switch-row">
+                  <div class="switch-row__text">
+                    <label class="switch-row__label" :for="`${uid}-${item.key}`">{{ t(item.label) }}</label>
+                    <span :id="`${uid}-${item.key}-hint`" class="field__hint">{{ t(item.hint) }}</span>
+                  </div>
+                  <ToggleSwitch
+                    :input-id="`${uid}-${item.key}`"
+                    v-model="form.preprocessing[item.key]"
+                    :pt="{ input: { 'aria-describedby': `${uid}-${item.key}-hint` } }"
+                  />
+                </div>
+              </div>
+            </Panel>
 
-          <n-tab-pane name="logs" :tab="t('expertRouting.tabs.logs')">
-            <RoutingLogTable :config-id="routingId" />
-          </n-tab-pane>
-        </n-tabs>
-      </n-spin>
-    </n-space>
+            <Panel :title="t('expertRouting.failOpenStrategy')" class="config-card">
+              <div class="fields">
+                <div class="field">
+                  <span :id="`${uid}-fail-open`" class="field__label">{{ t('expertRouting.ui.failureAction') }}</span>
+                  <RadioButtonGroup
+                    v-model="form.failOpen"
+                    class="choices"
+                    :aria-labelledby="`${uid}-fail-open`"
+                  >
+                    <label v-for="option in FAIL_OPEN_OPTIONS" :key="option.value" class="choice">
+                      <RadioButton :value="option.value" />
+                      <span>{{ t(option.label) }}</span>
+                    </label>
+                  </RadioButtonGroup>
+                  <small class="field__hint">{{ t('expertRouting.failOpenStrategyHint') }}</small>
+                </div>
+                <div v-if="form.failOpen === 'fallback'" class="field fallback-selector">
+                  <span class="field__label">{{ t('expertRouting.fallbackModel') }}</span>
+                  <ModelSelector
+                    v-model:type="fallbackType"
+                    v-model:model-id="fallbackModelId"
+                    v-model:provider-id="fallbackProviderId"
+                    v-model:model="fallbackModelName"
+                    :provider-options="providerOptions"
+                    :virtual-model-options="virtualModelOptions"
+                  />
+                </div>
+              </div>
+            </Panel>
+
+            <Panel :title="t('expertRouting.exposure')" class="config-card">
+              <ExposureSettings v-model:exposure="form.exposure" />
+            </Panel>
+
+            <div class="config-actions config-card--wide">
+              <span class="config-actions__state" :class="{ 'config-actions__state--dirty': isDirty }" aria-live="polite">
+                {{ isDirty ? t('expertRouting.unsavedChanges') : t('expertRouting.ui.savedState') }}
+              </span>
+              <Button size="small" :disabled="!isDirty || saving" @click="handleSave">
+                <LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />
+                <Save v-else :size="14" aria-hidden="true" />
+                <span>{{ t('common.save') }}</span>
+              </Button>
+            </div>
+          </div>
+        </TabPanel>
+
+        <TabPanel value="simulate">
+          <RoutingSimulator
+            :routing-id="routingId"
+            :experts="form.experts"
+            :preprocessing="form.preprocessing"
+            :draft="isDirty"
+            :resolve-expert-label="resolveExpertLabel"
+          />
+        </TabPanel>
+
+        <TabPanel value="monitor">
+          <ExpertRoutingStatistics :config-id="routingId" />
+        </TabPanel>
+
+        <TabPanel value="logs">
+          <RoutingLogTable :config-id="routingId" />
+        </TabPanel>
+      </TabPanels>
+    </Tabs>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, useId } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { useMessage, useThemeVars } from 'naive-ui';
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NForm,
-  NFormItem,
-  NIcon,
-  NInput,
-  NInputNumber,
-  NRadio,
-  NRadioGroup,
-  NSpace,
-  NSpin,
-  NSwitch,
-  NTabPane,
-  NTabs,
-  NTag,
-  NText,
-} from 'naive-ui';
-import { ArrowLeft as ArrowBackOutline, RefreshCw as RefreshOutline, Save as SaveOutline } from 'lucide-vue-next';
+import Button from 'primevue/button';
+import InputNumber from 'primevue/inputnumber';
+import InputText from 'primevue/inputtext';
+import Message from 'primevue/message';
+import ProgressSpinner from 'primevue/progressspinner';
+import RadioButton from 'primevue/radiobutton';
+import RadioButtonGroup from 'primevue/radiobuttongroup';
+import Tab from 'primevue/tab';
+import TabList from 'primevue/tablist';
+import TabPanel from 'primevue/tabpanel';
+import TabPanels from 'primevue/tabpanels';
+import Tabs from 'primevue/tabs';
+import Tag from 'primevue/tag';
+import Textarea from 'primevue/textarea';
+import ToggleSwitch from 'primevue/toggleswitch';
+import { ArrowLeft, LoaderCircle, RefreshCw, Save } from 'lucide-vue-next';
 import {
   expertRoutingApi,
   type ClassifierConfig,
@@ -367,7 +281,7 @@ import {
   type UpdateExpertRoutingRequest,
 } from '@/api/expert-routing';
 import PageHeader from '@/components/PageHeader.vue';
-import { Divider } from '@/components/ui/divider';
+import Panel from '@/components/ui/Panel.vue';
 import TierBoard from '@/components/TierBoard.vue';
 import SessionPolicyForm from '@/components/SessionPolicyForm.vue';
 import ExposureSettings from '@/components/ExposureSettings.vue';
@@ -375,8 +289,10 @@ import RoutingSimulator from '@/components/RoutingSimulator.vue';
 import ExpertRoutingStatistics from '@/components/ExpertRoutingStatistics.vue';
 import RoutingLogTable from '@/components/RoutingLogTable.vue';
 import ModelSelector from '@/components/ModelSelector.vue';
+import { useNotify } from '@/composables/useNotify';
 import { useProviderStore } from '@/stores/provider';
 import { useModelStore } from '@/stores/model';
+import { formatTimestamp } from '@/utils/common';
 import { createDefaultSessionPolicy } from '@/utils/expert-routing';
 
 interface DetailForm {
@@ -397,12 +313,30 @@ interface DetailForm {
 }
 
 const { t } = useI18n();
-const message = useMessage();
-const themeVars = useThemeVars();
+const notify = useNotify();
 const route = useRoute();
 const router = useRouter();
 const providerStore = useProviderStore();
 const modelStore = useModelStore();
+const uid = useId();
+
+const LOW_CONFIDENCE_OPTIONS: ReadonlyArray<{ value: 'escalate' | 'keep'; label: string }> = [
+  { value: 'escalate', label: 'expertRouting.escalateToHigh' },
+  { value: 'keep', label: 'expertRouting.keepVerdict' },
+];
+
+const FAIL_OPEN_OPTIONS: ReadonlyArray<{ value: FailOpenPolicy; label: string }> = [
+  { value: 'fallback', label: 'expertRouting.failOpenFallback' },
+  { value: 'parent', label: 'expertRouting.failOpenParent' },
+  { value: 'error', label: 'expertRouting.failOpenError' },
+];
+
+const PREPROCESSING_SWITCHES: ReadonlyArray<{ key: keyof PreprocessingConfig; label: string; hint: string }> = [
+  { key: 'strip_tools', label: 'expertRouting.stripTools', hint: 'expertRouting.stripToolsHint' },
+  { key: 'strip_files', label: 'expertRouting.stripFiles', hint: 'expertRouting.stripFilesHint' },
+  { key: 'strip_code_blocks', label: 'expertRouting.stripCodeBlocks', hint: 'expertRouting.stripCodeBlocksHint' },
+  { key: 'strip_system_prompt', label: 'expertRouting.stripSystemPrompt', hint: 'expertRouting.stripSystemPromptHint' },
+];
 
 const routingId = computed(() => String(route.params.id ?? ''));
 
@@ -560,7 +494,7 @@ async function loadRouting() {
   try {
     applyRouting(await expertRoutingApi.getById(routingId.value));
   } catch (error: any) {
-    message.error(error.message || t('messages.operationFailed'));
+    notify.error(error.message || t('messages.operationFailed'));
   } finally {
     loading.value = false;
   }
@@ -579,7 +513,7 @@ async function loadJevStatus() {
 
 async function handleSave() {
   if (!form.value.name.trim()) {
-    message.warning(t('validation.required'));
+    notify.warning(t('validation.required'));
     return;
   }
   saving.value = true;
@@ -589,16 +523,16 @@ async function handleSave() {
       buildPayload(),
     );
     applyRouting(updated);
-    message.success(t('expertRouting.updateSuccess'));
+    notify.success(t('expertRouting.updateSuccess'));
   } catch (error: any) {
-    message.error(error.message || t('messages.operationFailed'));
+    notify.error(error.message || t('messages.operationFailed'));
   } finally {
     saving.value = false;
   }
 }
 
 function goBack() {
-  router.push('/expert-routing');
+  router.push({ name: 'ExpertRouting' });
 }
 
 onMounted(async () => {
@@ -616,29 +550,160 @@ onMounted(async () => {
   margin: 0 auto;
 }
 
+.stack,
+.fields {
+  display: grid;
+  gap: 12px;
+}
+
+/* ---- 表单字段：标签在上、提示在下 ---- */
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field__label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-neutral-600);
+}
+
+.field__hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-muted);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-neutral-800);
+  cursor: pointer;
+}
+
+.fallback-selector > :deep(div) {
+  width: 100%;
+}
+
+/* ---- 开关行：左文案右开关 ---- */
+.switch-list {
+  display: grid;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.switch-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.switch-row:first-child {
+  padding-top: 0;
+}
+
+.switch-row__text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.switch-row__label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-neutral-800);
+  cursor: pointer;
+}
+
+/* ---- 分类器状态 ---- */
+.status-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  font-size: 13px;
+  color: var(--color-neutral-800);
+}
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.code,
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-muted {
+  font-size: 13px;
+  color: var(--color-neutral-600);
+}
+
+.rule {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+/* ---- 加载态 ---- */
+.state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+.state--inline {
+  padding: 4px 0;
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+}
+
+.spinner--small {
+  width: 18px;
+  height: 18px;
+}
+
+/* ---- 配置区布局 ---- */
 .config-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  gap: 14px;
   align-items: stretch;
   padding-top: 4px;
 }
 
-.config-card--wide {
-  grid-column: 1 / -1;
-}
-
-.config-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 0;
-  border-top: 1px solid var(--routing-border);
+.config-grid > .panel {
+  margin-bottom: 0;
 }
 
 .config-card {
   min-width: 0;
+}
+
+.config-card--wide {
+  grid-column: 1 / -1;
 }
 
 .config-section {
@@ -646,75 +711,63 @@ onMounted(async () => {
 }
 
 .config-section h3 {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
   font-size: 16px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
 }
 
-:deep(.n-form-item-feedback-wrapper) {
-  min-height: 24px;
-  padding-top: 6px;
-  line-height: 1.6;
-}
-
-:deep(.n-radio-group) {
-  max-width: 100%;
-}
-
-:deep(.config-card .n-form-item) {
-  margin-bottom: 12px;
-}
-
-:deep(.config-card .n-form-item:last-child) {
-  margin-bottom: 0;
-}
-
-:deep(.fallback-selector > .n-form-item-blank > div) {
-  width: 100%;
-}
-
-:deep(.switch-form .n-form-item-feedback-wrapper) {
-  grid-column: 1 / -1;
-}
-
-:deep(.switch-form .n-form-item) {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--routing-border);
-}
-
-:deep(.switch-form .n-form-item:last-child) {
-  border-bottom: 0;
-}
-
-:deep(.switch-form .n-form-item-blank:has(.n-switch)) {
-  justify-content: flex-end;
-}
-
-:deep(.page-heading__title) {
+.config-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
 }
 
-@media (max-width: 600px) {
-  :deep(.switch-form .n-form-item-label) {
-    width: auto !important;
-    max-width: calc(100% - 60px);
-  }
+.config-actions__state {
+  font-size: 13px;
+  color: var(--color-neutral-600);
+}
 
-  .config-grid {
-    gap: 12px;
+.config-actions__state--dirty {
+  color: var(--color-warning);
+  font-weight: 500;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
 @media (max-width: 900px) {
   .config-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.classifier-status {
-  font-size: 13px;
+@media (max-width: 600px) {
+  .status-facts {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .config-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .config-actions .p-button {
+    justify-content: center;
+  }
 }
 </style>
