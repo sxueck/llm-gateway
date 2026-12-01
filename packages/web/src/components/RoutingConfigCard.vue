@@ -1,47 +1,46 @@
 <template>
-  <Card class="routing-card" :class="`type-${config.type}`" :pt="{ root: { class: 'routing-card-root' }, body: { class: 'routing-card-body' } }">
+  <Card class="routing-card" :class="`type-${config.type}`">
     <template #title>
       <div class="card-header">
         <div class="header-main">
-          <span class="config-name">{{ config.name }}</span>
+          <span class="config-name" :title="config.name">{{ config.name }}</span>
           <Tag :severity="typeConfig.tagSeverity" class="type-tag" rounded>{{ typeConfig.label }}</Tag>
         </div>
-        <span v-if="config.description" class="config-desc">{{ config.description }}</span>
+        <div class="card-actions">
+          <Button
+            v-tooltip.top="t('virtualModels.viewConfig')"
+            icon-only
+            text
+            size="small"
+            :aria-label="t('virtualModels.viewConfig')"
+            @click="$emit('preview', config)">
+            <Code :size="14" aria-hidden="true" />
+          </Button>
+          <Button
+            v-tooltip.top="t('common.edit')"
+            icon-only
+            text
+            size="small"
+            :aria-label="t('common.edit')"
+            @click="$emit('edit', config)">
+            <Pencil :size="14" aria-hidden="true" />
+          </Button>
+          <Button
+            v-tooltip.top="t('virtualModels.deleteThis')"
+            icon-only
+            text
+            severity="danger"
+            size="small"
+            :aria-label="t('virtualModels.deleteThis')"
+            @click="confirmDelete($event)">
+            <Trash2 :size="14" aria-hidden="true" />
+          </Button>
+        </div>
+        <span v-if="config.description" class="config-desc" :title="config.description">{{ config.description }}</span>
       </div>
     </template>
 
     <template #content>
-    <div class="card-actions">
-      <Button
-        v-tooltip.top="t('virtualModels.viewConfig')"
-        text
-        rounded
-        size="small"
-        :aria-label="t('virtualModels.viewConfig')"
-        @click="$emit('preview', config)">
-        <Code :size="14" aria-hidden="true" />
-      </Button>
-      <Button
-        v-tooltip.top="t('common.edit')"
-        text
-        rounded
-        size="small"
-        :aria-label="t('common.edit')"
-        @click="$emit('edit', config)">
-        <Pencil :size="14" aria-hidden="true" />
-      </Button>
-      <Button
-        v-tooltip.top="t('virtualModels.deleteThis')"
-        text
-        rounded
-        severity="danger"
-        size="small"
-        :aria-label="t('virtualModels.deleteThis')"
-        @click="confirmDelete($event)">
-        <Trash2 :size="14" aria-hidden="true" />
-      </Button>
-    </div>
-
     <div class="card-body">
       <div v-if="config.type === 'fallback'" class="strategy-view fallback-view">
         <div class="timeline-connector"></div>
@@ -56,14 +55,12 @@
               <AlertCircleOutline v-else class="target-icon-svg is-warning" aria-hidden="true" />
             </div>
             <div class="target-content">
-              <div class="target-main target-main-split">
+              <div class="target-main">
                 <div class="target-identity">
-                  <Tag class="provider-tag" rounded>
-                    {{ target.providerName }}
-                  </Tag>
-                  <span class="model-name">{{ target.modelName }}</span>
+                  <Tag class="provider-tag" rounded :value="target.providerName" :title="target.providerName" />
+                  <span class="model-name" :title="target.modelName">{{ target.modelName }}</span>
                 </div>
-                <div class="target-main-side" v-if="getTargetStatus(target)">
+                <div class="target-status" v-if="getTargetStatus(target)">
                   <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
                     {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
                   </Tag>
@@ -96,30 +93,26 @@
           :key="target.provider + '-' + (target.modelName || index)"
           class="target-item lb-item"
         >
-          <div class="lb-info">
-            <div class="target-main target-main-split">
-              <div class="target-identity">
-                <Tag class="provider-tag" rounded>
-                  {{ target.providerName }}
+          <div class="target-main">
+            <div class="target-identity">
+              <Tag class="provider-tag" rounded :value="target.providerName" :title="target.providerName" />
+              <span class="model-name" :title="target.modelName">{{ target.modelName }}</span>
+            </div>
+            <div class="target-main-side">
+              <div class="target-status" v-if="getTargetStatus(target)">
+                <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
+                  {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
                 </Tag>
-                <span class="model-name">{{ target.modelName }}</span>
+                <Tag
+                  v-if="getTargetStatus(target)!.isAnonymousAffinitySelected"
+                  severity="info"
+                  class="status-badge is-secondary"
+                  rounded
+                >
+                  {{ t('virtualModels.selectedThisWindow') }}
+                </Tag>
               </div>
-              <div class="target-main-side">
-                <div class="target-status-inline" v-if="getTargetStatus(target)">
-                  <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
-                    {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
-                  </Tag>
-                  <Tag
-                    v-if="getTargetStatus(target)!.isAnonymousAffinitySelected"
-                    severity="info"
-                    class="status-badge is-secondary"
-                    rounded
-                  >
-                    {{ t('virtualModels.selectedThisWindow') }}
-                  </Tag>
-                </div>
-                <span class="weight-label">{{ (target.weight * 100).toFixed(0) }}%</span>
-              </div>
+              <span class="weight-label">{{ (target.weight * 100).toFixed(0) }}%</span>
             </div>
           </div>
           <ProgressBar
@@ -141,14 +134,12 @@
           class="target-item default-item"
         >
           <div class="target-content">
-            <div class="target-main target-main-split">
+            <div class="target-main">
               <div class="target-identity">
-                <Tag class="provider-tag" rounded>
-                  {{ target.providerName }}
-                </Tag>
-                <span class="model-name">{{ target.modelName }}</span>
+                <Tag class="provider-tag" rounded :value="target.providerName" :title="target.providerName" />
+                <span class="model-name" :title="target.modelName">{{ target.modelName }}</span>
               </div>
-              <div class="target-main-side" v-if="getTargetStatus(target)">
+              <div class="target-status" v-if="getTargetStatus(target)">
                 <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
                   {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
                 </Tag>
@@ -201,9 +192,9 @@
               :key="`${ruleIndex}-${pos}`"
               class="order-chip"
               rounded
-            >
-              {{ position + 1 }}. {{ ruleTargetLabel(pos) }}
-            </Tag>
+              :value="`${position + 1}. ${ruleTargetLabel(pos)}`"
+              :title="ruleTargetLabel(pos)"
+            />
           </div>
         </div>
       </div>
@@ -251,6 +242,7 @@ function confirmDelete(event: Event) {
     acceptLabel: t('common.delete'),
     rejectLabel: t('common.cancel'),
     acceptProps: { severity: 'danger' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
     defaultFocus: 'reject',
     accept: () => { emit('delete', props.config.id) }
   });
@@ -365,8 +357,9 @@ function getWeightColor(weight: number) {
 </script>
 
 <style scoped>
-.routing-card-root {
+.routing-card {
   height: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   border-radius: 12px;
@@ -375,7 +368,7 @@ function getWeightColor(weight: number) {
   transition: all 0.3s ease;
 }
 
-.routing-card-body {
+.routing-card :deep(.p-card-body) {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -391,18 +384,23 @@ function getWeightColor(weight: number) {
 .type-loadbalance:hover { border-color: color-mix(in srgb, var(--color-info) 30%, transparent); }
 
 .card-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
 }
 
 .header-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  align-content: center;
+  gap: 4px 8px;
+  min-height: 26px;
 }
 
 .config-name {
+  max-width: 100%;
   font-size: 15px;
   white-space: nowrap;
   overflow: hidden;
@@ -410,17 +408,18 @@ function getWeightColor(weight: number) {
 }
 
 .config-desc {
+  grid-column: 1 / -1;
   font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
 }
 
 .card-actions {
   display: flex;
-  justify-content: flex-end;
-  gap: 4px;
+  gap: 2px;
 }
 
 .card-body {
@@ -440,13 +439,10 @@ function getWeightColor(weight: number) {
   height: 4px;
 }
 
-:deep(.type-tag) { font-size: 12px; }
-:deep(.status-badge),
-:deep(.order-chip) { font-size: 10px; }
-:deep(.provider-tag) {
-  background: var(--color-neutral-50);
-  color: var(--color-neutral-700);
-  font-size: 11px;
+.type-tag {
+  max-width: 100%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .fallback-view {
@@ -494,13 +490,8 @@ function getWeightColor(weight: number) {
 .target-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
-}
-
-.target-main-split {
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .target-identity {
@@ -514,17 +505,13 @@ function getWeightColor(weight: number) {
 .target-main-side {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
-.target-status-inline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+.target-status {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
 }
 
 .target-meta {
@@ -534,6 +521,7 @@ function getWeightColor(weight: number) {
 }
 
 .status-badge {
+  white-space: nowrap;
   font-size: 10px;
   height: 18px;
   padding: 0 6px;
@@ -550,12 +538,16 @@ function getWeightColor(weight: number) {
 }
 
 .priority-badge {
+  flex: none;
   font-size: 10px;
   color: var(--color-neutral-700);
   font-family: monospace;
 }
 
 .provider-tag {
+  max-width: 45%;
+  min-width: 0;
+  flex: none;
   background: var(--color-neutral-50);
   color: var(--color-neutral-700);
   font-size: 11px;
@@ -563,10 +555,15 @@ function getWeightColor(weight: number) {
   padding: 0 4px;
 }
 
-.model-name {
+.model-name,
+.provider-tag :deep(.p-tag-label),
+.order-chip :deep(.p-tag-label) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.model-name {
   font-weight: 500;
   color: var(--color-text);
 }
@@ -583,11 +580,9 @@ function getWeightColor(weight: number) {
   gap: 4px;
 }
 
-.lb-info {
-  display: flex;
-}
-
 .weight-label {
+  min-width: 4ch;
+  text-align: end;
   font-size: 12px;
   color: var(--color-neutral-700);
   font-weight: 600;
@@ -609,18 +604,6 @@ function getWeightColor(weight: number) {
   border-radius: 6px;
 }
 
-@media (max-width: 768px) {
-  .target-main-split {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .target-main-side,
-  .target-status-inline {
-    justify-content: flex-start;
-  }
-}
-
 .strategy-meta {
   display: flex;
   align-items: center;
@@ -629,6 +612,12 @@ function getWeightColor(weight: number) {
   color: var(--color-neutral-700);
   margin-top: 4px;
   padding-left: 2px;
+}
+
+.strategy-meta svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .time-rule-summary {
@@ -670,9 +659,7 @@ function getWeightColor(weight: number) {
   font-size: 10px;
   height: 18px;
   padding: 0 6px;
+  min-width: 0;
   max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 </style>

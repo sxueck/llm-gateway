@@ -7,10 +7,17 @@
  * - 文案由前端按 code 走 i18n，这里只给 code + 参数 + 一句中文摘要（供日志/API 直读）。
  */
 import Docker from 'dockerode';
-import { modelDb, apiRequestDb } from '../db/index.js';
+import {
+  DEFAULT_PROMPT_CACHE_ALERT_RULE,
+  evaluateScopedPromptCacheHealth,
+  normalizePromptCacheAlertRule,
+  type PromptCacheAlertRuleConfig,
+} from '@llm-gateway/shared';
+import { modelDb, apiRequestDb, systemConfigDb } from '../db/index.js';
 import { backupDb } from '../db/backup.js';
 import { getMaxBufferSize, getBufferSize } from '../db/utils/buffer.js';
 import { agentMetricsRepository } from '../db/repositories/agent-metrics.repository.js';
+import { classifyAgent } from './agent-classifier.js';
 import { CircuitState, circuitBreaker } from './circuit-breaker.js';
 import { costMappingService } from './cost-mapping.js';
 import { modelPresetsService } from './model-presets.js';
@@ -34,6 +41,23 @@ export interface SystemAlert {
   /** 同类合并后的数量（如一次列出多个熔断供应商） */
   count?: number;
 }
+
+export interface AlertRuleDescriptor {
+  code: string;
+  category: SystemAlert['category'];
+  level: AlertLevel;
+  enabled: boolean;
+  configurable: boolean;
+  window: string;
+  params?: Record<string, string | number>;
+}
+
+export interface AlertRulesSnapshot {
+  promptCache: PromptCacheAlertRuleConfig;
+  rules: AlertRuleDescriptor[];
+}
+
+const ALERT_RULE_PROMPT_CACHE_CONFIG_KEY = 'alert_rule_prompt_cache';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 预设缓存超过一天就该提醒刷新：牌价与型号都在漂移。 */
@@ -349,11 +373,254 @@ async function checkStorage(): Promise<SystemAlert[]> {
   return alerts;
 }
 
+export async function getPromptCacheAlertRule(): Promise<PromptCacheAlertRuleConfig> {
+  const row = await systemConfigDb.get(ALERT_RULE_PROMPT_CACHE_CONFIG_KEY);
+  if (!row?.value) {
+    return { ...DEFAULT_PROMPT_CACHE_ALERT_RULE };
+  }
+  try {
+    const parsed = JSON.parse(row.value) as Partial<PromptCacheAlertRuleConfig>;
+    return normalizePromptCacheAlertRule(parsed);
+  } catch (error: any) {
+    memoryLogger.warn(`读取缓存告警规则失败，回退默认值: ${error?.message || error}`, 'Alerts');
+    return { ...DEFAULT_PROMPT_CACHE_ALERT_RULE };
+  }
+}
+
+export async function savePromptCacheAlertRule(
+  patch: Partial<PromptCacheAlertRuleConfig>,
+): Promise<PromptCacheAlertRuleConfig> {
+  const current = await getPromptCacheAlertRule();
+  const next = normalizePromptCacheAlertRule({ ...current, ...patch });
+  await systemConfigDb.set(
+    ALERT_RULE_PROMPT_CACHE_CONFIG_KEY,
+    JSON.stringify(next),
+    'Prompt 缓存命中率告警规则配置',
+  );
+  cached = null;
+  return next;
+}
+
+export async function getAlertRulesSnapshot(): Promise<AlertRulesSnapshot> {
+  const promptCache = await getPromptCacheAlertRule();
+  const workerConfigured = isWorkerConfigured();
+  const workerConcurrency = Number(process.env.AGENT_SEARCH_CONCURRENCY || 2);
+
+  const rules: AlertRuleDescriptor[] = [
+    {
+      code: 'agent_prompt_cache_hit_rate_low',
+      category: 'cost',
+      level: 'warning',
+      enabled: promptCache.enabled,
+      configurable: true,
+      window: '24h',
+      params: {
+        threshold: promptCache.thresholdPercent,
+        minRequests: promptCache.agentMinRequests,
+        minInputTokens: promptCache.agentMinInputTokens,
+        minAvgInputTokens: promptCache.agentMinAvgInputTokens,
+      },
+    },
+    {
+      code: 'prompt_cache_hit_rate_low',
+      category: 'cost',
+      level: 'warning',
+      enabled: promptCache.enabled,
+      configurable: true,
+      window: '24h',
+      params: {
+        threshold: promptCache.thresholdPercent,
+        minRequests: promptCache.fallbackMinRequests,
+        minInputTokens: promptCache.fallbackMinInputTokens,
+        minAvgInputTokens: promptCache.fallbackMinAvgInputTokens,
+      },
+    },
+    {
+      code: 'model_preset_unavailable',
+      category: 'cost',
+      level: 'error',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+    },
+    {
+      code: 'model_preset_stale',
+      category: 'cost',
+      level: 'warning',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+      params: { hours: Math.round(PRESET_STALE_MS / 3600000) },
+    },
+    {
+      code: 'model_price_missing',
+      category: 'cost',
+      level: 'warning',
+      enabled: true,
+      configurable: false,
+      window: '7d',
+    },
+    {
+      code: 'model_pricing_unmapped',
+      category: 'cost',
+      level: 'info',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+    },
+    {
+      code: 'provider_circuit_open',
+      category: 'provider',
+      level: 'error',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+    },
+    {
+      code: 'provider_degraded',
+      category: 'provider',
+      level: 'warning',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+      params: { failures: 3 },
+    },
+    {
+      code: 'api_request_buffer_backlog',
+      category: 'storage',
+      level: 'warning',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+      params: { ratio: Math.round(BUFFER_PRESSURE_RATIO * 100), max: getMaxBufferSize() },
+    },
+    {
+      code: 'backup_missing',
+      category: 'storage',
+      level: 'warning',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+    },
+    {
+      code: 'backup_stale',
+      category: 'storage',
+      level: 'warning',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+      params: { days: BACKUP_STALE_DAYS },
+    },
+    {
+      code: 'worker_executor_missing',
+      category: 'worker',
+      level: 'error',
+      enabled: true,
+      configurable: false,
+      window: '24h',
+    },
+    {
+      code: 'worker_image_missing',
+      category: 'worker',
+      level: 'error',
+      enabled: workerConfigured,
+      configurable: false,
+      window: 'realtime',
+    },
+    {
+      code: 'worker_docker_unavailable',
+      category: 'worker',
+      level: 'error',
+      enabled: workerConfigured,
+      configurable: false,
+      window: 'realtime',
+    },
+    {
+      code: 'worker_run_failed',
+      category: 'worker',
+      level: 'warning',
+      enabled: workerConfigured,
+      configurable: false,
+      window: '24h',
+    },
+    {
+      code: 'worker_queue_saturated',
+      category: 'worker',
+      level: 'warning',
+      enabled: workerConfigured,
+      configurable: false,
+      window: '24h',
+      params: { concurrency: workerConcurrency },
+    },
+    {
+      code: 'login_ip_lockout',
+      category: 'security',
+      level: 'error',
+      enabled: true,
+      configurable: false,
+      window: 'realtime',
+    },
+  ];
+
+  return { promptCache, rules };
+}
+
+async function checkCacheEfficiency(): Promise<SystemAlert[]> {
+  const rule = await getPromptCacheAlertRule();
+  if (!rule.enabled) return [];
+
+  const now = Date.now();
+  const startTime = now - DAY_MS;
+  const [stats, agentRows] = await Promise.all([
+    apiRequestDb.getStats({ startTime, endTime: now }),
+    agentMetricsRepository.getCodingAgentRows({ startTime, endTime: now }),
+  ]);
+
+  const codingAgent = { totalRequests: 0, promptTokens: 0, cachedTokens: 0 };
+  for (const row of agentRows) {
+    if (classifyAgent(row.userAgent).category !== 'coding-agent') continue;
+    codingAgent.totalRequests += Number(row.requests || 0);
+    codingAgent.promptTokens += Number(row.promptTokens || 0);
+    codingAgent.cachedTokens += Number(row.cachedTokens || 0);
+  }
+
+  const health = evaluateScopedPromptCacheHealth({ codingAgent, overall: stats }, rule);
+  if (!health.isLow) return [];
+
+  const hitRate = health.hitRate.toFixed(1);
+  if (health.scope === 'coding-agent') {
+    return [{
+      code: 'agent_prompt_cache_hit_rate_low',
+      level: 'warning',
+      category: 'cost',
+      message: `近 24 小时 Coding Agent Prompt 缓存命中率偏低（${hitRate}%，低于 ${health.thresholdPercent}%；共 ${health.totalRequests} 次请求）`,
+      params: {
+        hitRate,
+        threshold: health.thresholdPercent,
+        requests: health.totalRequests,
+      },
+    }];
+  }
+
+  return [{
+    code: 'prompt_cache_hit_rate_low',
+    level: 'warning',
+    category: 'cost',
+    message: `近 24 小时高流量长上下文 Prompt 缓存命中率偏低（${hitRate}%，低于 ${health.thresholdPercent}%；共 ${health.totalRequests} 次请求）`,
+    params: {
+      hitRate,
+      threshold: health.thresholdPercent,
+      requests: health.totalRequests,
+    },
+  }];
+}
+
 /** 全部检查并发跑，单个失败只丢它自己那一条告警。 */
 async function runChecks(): Promise<SystemAlert[]> {
   const checks = [
     checkWorkerRuntime(),
     checkCost(),
+    checkCacheEfficiency(),
     Promise.resolve(checkProviders()),
     checkStorage(),
   ];

@@ -360,6 +360,7 @@ async function onToggleCorsEnabled(val: boolean) {
       acceptLabel: t('common.confirm'),
       rejectLabel: t('common.cancel'),
       acceptProps: { severity: 'warn' },
+      rejectProps: { severity: 'secondary', variant: 'outlined' },
       defaultFocus: 'reject',
       accept: async () => {
         try {

@@ -40,6 +40,8 @@ function mountSetup<T>(component: Component, props = {}) {
 
 type MappingState = {
   activeTab: 'mappings' | 'prices'
+  mappings: CostMapping[]
+  prices: Array<{ model: string }>
   formModel: { pattern: string; target_model: string; priority: number | null; enabled: boolean }
   patternInvalid: boolean
   targetInvalid: boolean
@@ -150,6 +152,23 @@ it('searches on Enter without submitting the parent form and emits the complete 
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(preset)
     expect(presetsApi.getStats).toHaveBeenCalledOnce()
     expect(presetsApi.updatePresets).not.toHaveBeenCalled()
+  } finally {
+    app.unmount()
+  }
+})
+
+it('normalizes non-array mappings and prices payloads to empty arrays when switching tabs', async () => {
+  costApi.getAll.mockResolvedValueOnce({} as unknown as CostMapping[])
+  costApi.getPrices.mockResolvedValueOnce({} as unknown as Array<{ model: string }>)
+  const { app, state } = mountSetup<MappingState>(CostAnalysisView)
+  try {
+    await nextTick()
+    expect(state.mappings).toEqual([])
+    state.activeTab = 'prices'
+    await nextTick()
+    await nextTick()
+    expect(costApi.getPrices).toHaveBeenCalledTimes(1)
+    expect(state.prices).toEqual([])
   } finally {
     app.unmount()
   }

@@ -17,7 +17,7 @@ vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }));
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function renderModels(mode: 'name' | 'provider', count: number) {
+async function renderModels(mode: 'name' | 'provider', count: number, protocols?: string[]) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => key === 'modelsGroupMode' ? mode : null,
     removeItem: () => {},
@@ -38,6 +38,7 @@ async function renderModels(mode: 'name' | 'provider', count: number) {
     enabled: true,
     createdAt: 0,
     updatedAt: 0,
+    supportedProtocols: protocols,
   }));
   const app = createSSRApp({ render: () => h(ModelsView) });
   app.use(pinia);
@@ -68,6 +69,17 @@ describe('model list layout', () => {
     expect(html).toMatch(/<\/table>.*?class="models-pagination".*?21 total/s);
     expect(html).toContain('>Fixture 21<');
     expect(html).not.toContain('>Fixture 1<');
+  });
+
+  it('shows protocol support as one three-color mark per row', async () => {
+    const html = await renderModels('name', 1, ['openai', 'google']);
+    expect(html).toContain('class="protocol-marks"');
+    expect(html).toContain('title="OpenAI · Google"');
+    expect(html).toContain('protocol-mark--openai is-on');
+    expect(html).toContain('protocol-mark--anthropic');
+    expect(html).not.toContain('protocol-mark--anthropic is-on');
+    expect(html).toContain('protocol-mark--google is-on');
+    expect(html).not.toContain('>OpenAI<');
   });
 
   it('renders a single naturally sorted table in the saved name view', async () => {

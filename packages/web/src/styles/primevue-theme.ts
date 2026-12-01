@@ -320,6 +320,16 @@ const baseOverrides = {
     badge: {
       root: { fontWeight: '500', fontSize: SMALL_FONT },
       colorScheme: { light: badgeColors }
+    },
+    toggleswitch: {
+      root: {
+        width: '2rem',
+        height: '1.125rem',
+        gap: '0.125rem'
+      },
+      handle: {
+        size: '0.875rem'
+      }
     }
   },
   css: `
@@ -333,7 +343,9 @@ const baseOverrides = {
     .p-toast-message-info .p-toast-message-icon { color: var(--p-toast-info-icon-color); }
     .p-card-title { color: var(--color-text-primary); }
     .p-dialog-close-button.p-button,
-    .p-drawer-close-button.p-button {
+    .p-dialog-close-button.p-button.p-button-icon-only,
+    .p-drawer-close-button.p-button,
+    .p-drawer-close-button.p-button.p-button-icon-only {
       width: 1.75rem;
       height: 1.75rem;
       padding: 0;
@@ -343,7 +355,9 @@ const baseOverrides = {
       color: var(--color-neutral-500);
     }
     .p-dialog-close-button.p-button:hover,
-    .p-drawer-close-button.p-button:hover {
+    .p-dialog-close-button.p-button.p-button-icon-only:hover,
+    .p-drawer-close-button.p-button:hover,
+    .p-drawer-close-button.p-button.p-button-icon-only:hover {
       background: var(--color-neutral-100);
       border-color: transparent;
       color: var(--color-neutral-900);
@@ -357,6 +371,24 @@ const baseOverrides = {
     }
     .p-component {
         font-variant-numeric: tabular-nums;
+    }
+    .p-toggleswitch {
+      vertical-align: middle;
+    }
+    .p-button.p-button-icon-only {
+      height: var(--p-button-icon-only-width);
+      padding: 0;
+    }
+    .p-button.p-button-sm.p-button-icon-only {
+      height: var(--p-button-sm-icon-only-width);
+      padding: 0;
+    }
+    .p-button.p-button-lg.p-button-icon-only {
+      height: var(--p-button-lg-icon-only-width);
+      padding: 0;
+    }
+    .p-button-icon-only > svg {
+      flex-shrink: 0;
     }
   `
 }

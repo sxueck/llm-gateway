@@ -336,7 +336,8 @@ async function fetchPrices() {
   pricesLoading.value = true
   try {
     // Preserve the previous sort keys for unpriced rows.
-    prices.value = (await costMappingApi.getPrices()).map(price => ({
+    const data = await costMappingApi.getPrices()
+    prices.value = (Array.isArray(data) ? data : []).map(price => ({
       ...price,
       provider: price.provider || '',
       input_cost_per_token: price.input_cost_per_token || 0,
@@ -359,7 +360,8 @@ watch(pricesSearchQuery, () => { pricesFirst.value = 0 })
 async function fetchMappings() {
   loading.value = true
   try {
-    mappings.value = await costMappingApi.getAll()
+    const data = await costMappingApi.getAll()
+    mappings.value = Array.isArray(data) ? data : []
   } catch {
     notify.error(t('messages.loadFailed'))
   } finally {
@@ -417,6 +419,7 @@ function confirmDelete(event: MouseEvent, row: CostMapping) {
     acceptLabel: t('common.delete'),
     rejectLabel: t('common.cancel'),
     acceptProps: { severity: 'danger' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
     defaultFocus: 'reject',
     accept: () => void handleDelete(row)
   })

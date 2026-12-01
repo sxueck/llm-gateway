@@ -48,14 +48,13 @@ function resolveValue(raw: string, declarations: Record<string, string>): string
   return target;
 }
 
-describe('color-tokens 品牌色阶 50–900（冷调墨绿）', () => {
-  it('600/700/900 三步钉死品牌锚点 hex', () => {
-    expect(brandScale[600]).toBe(BRAND_ANCHORS.primary);
-    expect(brandScale[600]).toBe('#0f5132');
+describe('color-tokens 品牌色阶 50–900（冷调青绿）', () => {
+  it('深翡翠、孔雀绿和熔岩橘保持指定色值', () => {
+    expect(brandScale[600]).toBe('#0f524c');
+    expect(brandScale[500]).toBe('#1e7e74');
+    expect(cssColorVars['--color-accent-lava']).toBe('#ff5a1f');
     expect(brandScale[700]).toBe(BRAND_ANCHORS.deep);
-    expect(brandScale[700]).toBe('#0a3622');
     expect(brandScale[900]).toBe(BRAND_ANCHORS.ink);
-    expect(brandScale[900]).toBe('#062116');
   });
 
   it('全部为 6 位 hex，明度单调递减且步距 ≥ 0.02', () => {
@@ -66,12 +65,12 @@ describe('color-tokens 品牌色阶 50–900（冷调墨绿）', () => {
     }
   });
 
-  it('色相保持冷调墨绿（155°–170°）', () => {
+  it('色相保持冷调青绿（180°–192°）', () => {
     for (const step of BRAND_SCALE_STEPS) {
       const { C, H } = hexToOklch(brandScale[step]);
       expect(C).toBeLessThanOrEqual(0.14);
-      expect(H).toBeGreaterThanOrEqual(155);
-      expect(H).toBeLessThanOrEqual(170);
+      expect(H).toBeGreaterThanOrEqual(180);
+      expect(H).toBeLessThanOrEqual(192);
     }
   });
 });
@@ -243,14 +242,14 @@ describe('Tailwind :root 从同一色板引用', () => {
 
 describe('Canvas/ECharts 真实 JS 色值', () => {
   it('8 色盘与品牌/语义色同源，首色即主色', () => {
-    expect(CHART_LINE_COLORS.slice(0, 4)).toEqual(['#0f5132', '#2a7b6f', '#0284c7', '#d97706']);
+    expect(CHART_LINE_COLORS.slice(0, 4)).toEqual([brandScale[600], brandScale[500], '#0284c7', BRAND_ANCHORS.lava]);
     expect(new Set(CHART_LINE_COLORS).size).toBe(8);
     for (const color of CHART_LINE_COLORS) expect(color).toMatch(HEX_RE);
-    expect(CHART_LINE_COLORS[0]).toBe(brandScale[600]);
+    expect(contrastRatio(BRAND_ANCHORS.lava, neutralScale[0])).toBeGreaterThanOrEqual(3);
   });
 
   it('chartGradient 输出格式与既有 rgba 字面量一致', () => {
-    expect(chartGradient(brandScale[600])).toEqual(['rgba(15, 81, 50, 0.4)', 'rgba(15, 81, 50, 0.05)']);
+    expect(chartGradient(brandScale[600])).toEqual(['rgba(15, 82, 76, 0.4)', 'rgba(15, 82, 76, 0.05)']);
     expect(chartGradient('#a9c0e0')).toEqual(['rgba(169, 192, 224, 0.4)', 'rgba(169, 192, 224, 0.05)']);
   });
 });

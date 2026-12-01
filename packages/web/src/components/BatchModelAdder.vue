@@ -43,7 +43,7 @@
     </div>
 
     <div v-if="models.length > 0" class="batch-actions batch-footer">
-      <Button variant="outlined" size="small" @click="clearAll">{{ t('models.clearAll') }}</Button>
+      <Button variant="outlined" severity="secondary" size="small" @click="clearAll">{{ t('models.clearAll') }}</Button>
       <Button size="small" :disabled="creating" @click="handleBatchCreate">
         <LoaderCircle v-if="creating" class="spin" :size="15" aria-hidden="true" />
         {{ t('models.createCount', { count: models.length }) }}
@@ -69,7 +69,7 @@
         />
       </div>
       <template #footer>
-        <Button variant="outlined" size="small" @click="showBatchInput = false">{{ t('common.cancel') }}</Button>
+        <Button variant="outlined" severity="secondary" size="small" @click="showBatchInput = false">{{ t('common.cancel') }}</Button>
         <Button size="small" @click="handleBatchInputParse">{{ t('models.parseAndAdd') }}</Button>
       </template>
     </Dialog>

@@ -220,9 +220,18 @@ function openPalette() {
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.03em;
-  color: var(--color-ink);
+  color: var(--color-primary);
   text-decoration: none;
   user-select: none;
+}
+
+.brand::after {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--color-accent-lava);
 }
 
 .brand:hover {
@@ -317,7 +326,7 @@ function openPalette() {
 
 .navlink--active,
 .navlink--active:hover {
-  background: var(--color-bg-subtle);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-weight: 700;
 }
@@ -330,7 +339,7 @@ function openPalette() {
   bottom: 6px;
   width: 3px;
   border-radius: 0 2px 2px 0;
-  background: var(--color-primary);
+  background: var(--color-brand-500);
 }
 
 .navlink-icon {

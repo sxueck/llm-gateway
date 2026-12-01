@@ -13,7 +13,7 @@
  *
  * 本文件全部为纯常量与纯函数，不访问 DOM，SSR 与单测环境安全。
  *
- * 主色为冷调墨绿，浅冷灰画布承托白色表面。
+ * 深翡翠与孔雀绿构成主色阶，浅冷灰托住白色表面，熔岩橘只作点缀。
  * 测试检查色阶的明度、彩度和色相，以及品牌色和语义文字色对白底的对比度。
  */
 
@@ -129,34 +129,35 @@ export const FONT_MONO =
   'GeistMono, ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace'
 
 // ---------------------------------------------------------------------------
-// 品牌色阶 50–900（冷调墨绿；500/600/700 对应 hover/base/pressed）
+// 品牌色阶 50–900（青绿；500/600/700 对应 hover/base/pressed）
 // ---------------------------------------------------------------------------
 
-/** 品牌锚点：主色（600）、深绿（700）、墨绿（900）。 */
 export const BRAND_ANCHORS = {
-  primary: '#0f5132',
-  deep: '#0a3622',
-  ink: '#062116'
+  primary: '#0f524c', // 深翡翠
+  peacock: '#1e7e74', // 孔雀绿
+  lava: '#ff5a1f', // 熔岩橘；用于点缀和图表，不作为普通文字色
+  deep: '#083e39',
+  ink: '#052320'
 } as const
 
 export const BRAND_SCALE_STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900] as const
 export type BrandStep = (typeof BRAND_SCALE_STEPS)[number]
 
 export const brandScale: Readonly<Record<BrandStep, string>> = {
-  50: '#f3f7f5',
-  100: '#e3ece8',
-  200: '#c8dad2',
-  300: '#9bb8ab',
-  400: '#5e8c77',
-  500: '#146c43',
+  50: '#f2f9f8',
+  100: '#ddf0ed',
+  200: '#bde0db',
+  300: '#82bfb6',
+  400: '#499d93',
+  500: BRAND_ANCHORS.peacock,
   600: BRAND_ANCHORS.primary,
   700: BRAND_ANCHORS.deep,
-  800: '#082b1c',
+  800: '#082f2b',
   900: BRAND_ANCHORS.ink
 }
 
 /** PrimeVue 预设需要 50–950 色阶；950 比 900 再深一档，只给主题用。 */
-export const brandScale950 = '#04180f'
+export const brandScale950 = '#021816'
 
 // ---------------------------------------------------------------------------
 // 石板灰中性色 0–950
@@ -207,7 +208,7 @@ export const primaryColor: StatefulColor = {
   base: brandScale[600],
   hover: brandScale[500],
   pressed: brandScale[700],
-  disabled: '#b4c9bf'
+  disabled: '#c9d7d4'
 }
 
 export const successColor: StatefulColor = {
@@ -218,17 +219,17 @@ export const successColor: StatefulColor = {
 }
 
 export const infoColor: StatefulColor = {
-  base: '#14532d',
-  hover: '#104226',
-  pressed: '#0c3520',
-  disabled: '#c1cdc6'
+  base: '#245c59',
+  hover: '#1c4947',
+  pressed: '#153735',
+  disabled: '#ccd9d8'
 }
 
 export const warningColor: StatefulColor = {
-  base: '#b45309',
-  hover: '#92400e',
-  pressed: '#78350f',
-  disabled: '#e2d6c2'
+  base: '#a13a16',
+  hover: '#853216',
+  pressed: '#6b2b17',
+  disabled: '#d9c6bf'
 }
 
 export const errorColor: StatefulColor = {
@@ -242,9 +243,9 @@ export const primaryButtonColor = primaryColor
 
 /** 浅底标签、提示横幅共用前景、背景和边框。 */
 export const statusPalette = {
-  info: { background: '#f2f8f5', borderColor: '#d1e7dd', color: infoColor.base, iconColor: primaryColor.base },
-  success: { background: brandScale[50], borderColor: brandScale[200], color: successColor.base, iconColor: successColor.base },
-  warn: { background: '#fffbeb', borderColor: '#fde68a', color: warningColor.base, iconColor: warningColor.base },
+  info: { background: brandScale[50], borderColor: brandScale[200], color: infoColor.base, iconColor: primaryColor.base },
+  success: { background: '#f3f7f5', borderColor: '#c8dad2', color: successColor.base, iconColor: successColor.base },
+  warn: { background: '#fff4ee', borderColor: '#ffcbb6', color: warningColor.base, iconColor: warningColor.base },
   danger: { background: '#fef2f2', borderColor: '#fecaca', color: errorColor.base, iconColor: errorColor.base }
 } as const
 
@@ -296,6 +297,7 @@ export const cssColorVars: Readonly<Record<string, string>> = {
   ...statefulVars('info', infoColor),
   ...statefulVars('warning', warningColor),
   ...statefulVars('error', errorColor),
+  '--color-accent-lava': BRAND_ANCHORS.lava,
   '--color-primary-active': brandScale[700],
   '--color-primary-foreground': neutralScale[0],
   '--color-primary-subtle': brandScale[50],
@@ -315,6 +317,7 @@ export const cssColorVars: Readonly<Record<string, string>> = {
   '--color-success-border': statusPalette.success.borderColor,
   '--color-warning-bg': statusPalette.warn.background,
   '--color-warning-border': statusPalette.warn.borderColor,
+  '--color-protocol-anthropic': '#24556e',
   '--color-error-bg': statusPalette.danger.background,
   '--color-error-border': statusPalette.danger.borderColor,
   '--color-title': neutralScale[900],
@@ -339,9 +342,9 @@ export const cssColorVars: Readonly<Record<string, string>> = {
 /** 首色用品牌绿，其余系列保留不同色相，便于区分。 */
 export const CHART_LINE_COLORS = [
   BRAND_ANCHORS.primary,
-  '#2a7b6f',
+  BRAND_ANCHORS.peacock,
   '#0284c7',
-  '#d97706',
+  BRAND_ANCHORS.lava,
   errorColor.base,
   '#7053a0',
   neutralScale[700],

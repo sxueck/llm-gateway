@@ -1,46 +1,60 @@
 <template>
-  <span class="quota-tooltip">
-      <Button
-        size="small"
-        severity="secondary"
-        variant="text"
-        rounded
-        class="quota-status-button"
-        :class="{ 'is-exhausted': isExhausted }"
-        :style="iconColor ? { color: iconColor } : undefined"
-        :disabled="isLoading"
-        :aria-label="label"
-        @focus="focused = true"
-        @blur="focused = false"
-        @keydown.esc="focused = false"
-        @click="emit('select')"
+  <span
+    ref="triggerRef"
+    class="quota-tooltip"
+    @mouseenter="onMouseEnter"
+    @mouseleave="hovered = false"
+  >
+    <Button
+      icon-only
+      size="small"
+      severity="secondary"
+      variant="text"
+      class="quota-status-button"
+      :class="{ 'is-exhausted': isExhausted }"
+      :style="iconColor ? { color: iconColor } : undefined"
+      :disabled="isLoading"
+      :aria-label="label"
+      @focus="onFocus"
+      @blur="focused = false"
+      @keydown.esc="closeTooltip"
+      @click="emit('select')"
+    >
+      <LoaderCircle v-if="isLoading" class="spin" :size="15" aria-hidden="true" />
+      <SpeedometerOutline v-else :size="15" aria-hidden="true" />
+    </Button>
+    <Teleport to="body" :disabled="!isMounted">
+      <div
+        ref="tooltipRef"
+        class="quota-tooltip-content"
+        role="tooltip"
+        :class="{ visible }"
+        :style="visible ? tooltipStyle : undefined"
       >
-        <LoaderCircle v-if="isLoading" class="spin" />
-        <SpeedometerOutline v-else />
-      </Button>
-    <div class="quota-tooltip-content" role="tooltip" :class="{ visible: focused }">
-    <div v-if="status?.phase === 'loaded' && preview?.length" class="quota-preview">
-      <div v-for="item in preview.slice(0, 3)" :key="item.model" class="quota-preview-model">
-        <div class="quota-preview-name">{{ item.model }}</div>
-        <div v-if="item.daily">{{ t('virtualKeys.quotaStatus.remainingDaily', { remaining: formatTokenNumber(item.daily.remainingTokens) }) }}</div>
-        <div v-if="item.weekly">{{ t('virtualKeys.quotaStatus.remainingWeekly', { remaining: formatTokenNumber(item.weekly.remainingTokens) }) }}</div>
+        <div v-if="status?.phase === 'loaded' && preview?.length" class="quota-preview">
+          <div v-for="item in preview.slice(0, 3)" :key="item.model" class="quota-preview-model">
+            <div class="quota-preview-name">{{ item.model }}</div>
+            <div v-if="item.daily">{{ t('virtualKeys.quotaStatus.remainingDaily', { remaining: formatTokenNumber(item.daily.remainingTokens) }) }}</div>
+            <div v-if="item.weekly">{{ t('virtualKeys.quotaStatus.remainingWeekly', { remaining: formatTokenNumber(item.weekly.remainingTokens) }) }}</div>
+          </div>
+          <div v-if="preview.length > 3">{{ t('virtualKeys.quotaStatus.more', { n: preview.length - 3 }) }}</div>
+          <div>{{ t('virtualKeys.quotaStatus.openDialog') }}</div>
+        </div>
+        <template v-else>{{ label }}</template>
       </div>
-      <div v-if="preview.length > 3">{{ t('virtualKeys.quotaStatus.more', { n: preview.length - 3 }) }}</div>
-      <div>{{ t('virtualKeys.quotaStatus.openDialog') }}</div>
-    </div>
-    <template v-else>{{ label }}</template>
-    </div>
+    </Teleport>
   </span>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
 import { Gauge as SpeedometerOutline, LoaderCircle } from 'lucide-vue-next'
 import { quotaHealthColor, type VirtualKeyQuotaPreviewModel } from '@/utils/virtual-key-quota'
 import { formatTokenNumber } from '@/utils/format'
 import type { VirtualKeyQuotaStatus } from '@/composables/useVirtualKeyQuotaStatus'
+import { computeQuotaTooltipPosition } from './quota-tooltip-position'
 
 const props = defineProps<{
   status: VirtualKeyQuotaStatus | null
@@ -50,7 +64,69 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'select'): void }>()
 
 const { t } = useI18n()
+const triggerRef = ref<HTMLElement | null>(null)
+const tooltipRef = ref<HTMLElement | null>(null)
+const isMounted = ref(false)
+const hovered = ref(false)
 const focused = ref(false)
+const visible = computed(() => hovered.value || focused.value)
+const tooltipStyle = ref<{ top: string; left: string }>({ top: '0px', left: '0px' })
+
+function updatePosition() {
+  if (typeof window === 'undefined' || !triggerRef.value || !tooltipRef.value) return
+  const triggerRect = triggerRef.value.getBoundingClientRect()
+  const tooltipRect = tooltipRef.value.getBoundingClientRect()
+  const pos = computeQuotaTooltipPosition(
+    { top: triggerRect.top, bottom: triggerRect.bottom, right: triggerRect.right },
+    { width: tooltipRect.width, height: tooltipRect.height },
+    { width: window.innerWidth, height: window.innerHeight }
+  )
+  tooltipStyle.value = { top: `${pos.top}px`, left: `${pos.left}px` }
+}
+
+function onMouseEnter() {
+  hovered.value = true
+  void nextTick(updatePosition)
+}
+
+function onFocus() {
+  focused.value = true
+  void nextTick(updatePosition)
+}
+
+function closeTooltip() {
+  hovered.value = false
+  focused.value = false
+}
+
+function attachPositionListeners() {
+  if (typeof window === 'undefined') return
+  window.addEventListener('scroll', updatePosition, true)
+  window.addEventListener('resize', updatePosition)
+}
+
+function detachPositionListeners() {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('scroll', updatePosition, true)
+  window.removeEventListener('resize', updatePosition)
+}
+
+watch(visible, (next) => {
+  if (next) {
+    void nextTick(updatePosition)
+    attachPositionListeners()
+  } else {
+    detachPositionListeners()
+  }
+})
+
+onMounted(() => {
+  isMounted.value = true
+})
+
+onBeforeUnmount(() => {
+  detachPositionListeners()
+})
 
 const isLoading = computed(() => props.status == null || props.status.phase === 'loading')
 
@@ -86,8 +162,21 @@ const label = computed(() => {
 
 <style scoped>
 .quota-tooltip { position: relative; display: inline-flex; }
-.quota-tooltip-content { display: none; position: absolute; z-index: 5; bottom: 100%; right: 0; width: max-content; max-width: 70vw; padding: 8px; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-edge); border-radius: 6px; }
-.quota-tooltip:hover .quota-tooltip-content, .quota-tooltip-content.visible { display: block; }
+.quota-tooltip-content {
+  display: none;
+  position: fixed;
+  z-index: 1100;
+  width: max-content;
+  max-width: 70vw;
+  padding: 8px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-edge);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  pointer-events: none;
+}
+.quota-tooltip-content.visible { display: block; }
 .quota-preview {
   max-width: min(320px, 70vw);
 }

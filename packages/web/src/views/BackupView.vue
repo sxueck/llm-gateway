@@ -467,6 +467,7 @@ function confirmDeleteBackup(event: MouseEvent, id: string) {
     acceptLabel: t('common.delete'),
     rejectLabel: t('common.cancel'),
     acceptProps: { severity: 'danger' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
     defaultFocus: 'reject',
     accept: () => void deleteBackup(id)
   })

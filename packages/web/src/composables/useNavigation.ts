@@ -127,6 +127,12 @@ export function useNavigation() {
           label: t('settings.security'),
           iconName: 'security',
         },
+        {
+          key: 'alert-rules',
+          path: '/settings/alert-rules',
+          label: t('settings.alertRules'),
+          iconName: 'alerts',
+        },
         { key: 'user-access', path: '/settings/user-access', label: t('menu.userAccess'), iconName: 'users' },
         { key: 'backup', path: '/settings/backup', label: t('settings.backup'), iconName: 'backup' },
         {

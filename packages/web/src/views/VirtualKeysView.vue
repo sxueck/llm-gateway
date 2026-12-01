@@ -1028,6 +1028,7 @@ function confirmDelete(row: VirtualKey, event: MouseEvent) {
     acceptLabel: t('common.delete'),
     rejectLabel: t('common.cancel'),
     acceptProps: { severity: 'danger' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
     defaultFocus: 'reject',
     accept: () => { void handleDelete(row.id) }
   })

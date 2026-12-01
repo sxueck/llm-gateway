@@ -46,30 +46,48 @@ describe('shared request records', () => {
     for (const html of [personal, admin]) {
       expect(html).toContain('sample-model')
       expect(html).toContain('sample-virtual-key')
+      expect(html).toContain('apiRequests.colCacheRate')
+      expect(html).toContain('0%')
       expect(html).toContain('aria-label="apiRequests.requestDetail request-1"')
+      expect(html).not.toContain('apiRequests.colSession')
+      expect(html).not.toContain('sample-session')
     }
-    for (const label of ['apiRequests.requestId', 'apiRequests.colProvider', 'apiRequests.colSession', 'apiRequests.tffb', 'apiRequests.saved']) {
+    for (const label of ['apiRequests.requestId', 'apiRequests.colProvider', 'apiRequests.tffb', 'apiRequests.saved']) {
       expect(admin).toContain(label)
       expect(personal).not.toContain(label)
     }
     expect(admin).toContain('sample-provider')
-    expect(admin).toContain('sample-session')
     expect(admin).toContain('sample-model (Low)')
     expect(personal).not.toContain('sample-model (Low)')
     expect(personal).not.toContain('sample-provider')
-    expect(personal).not.toContain('sample-session')
+  })
+
+  it('renders cache rate variants in the request table', async () => {
+    const rows: ApiRequest[] = [
+      { ...request, id: 'req-prompt-cache', prompt_tokens: 1000, cached_tokens: 750, cache_hit: 0 },
+      { ...request, id: 'req-zero-cache', prompt_tokens: 1000, cached_tokens: 0, cache_hit: 0 },
+      { ...request, id: 'req-empty', prompt_tokens: 0, cached_tokens: 0, cache_hit: 0 },
+      { ...request, id: 'req-response-cache', prompt_tokens: 0, cached_tokens: 0, cache_hit: 1 }
+    ]
+    const html = await render(() => h(RequestTable, { ...tableProps, requests: rows, total: rows.length }))
+    expect(html).toContain('75.0%')
+    expect(html).toContain('0%')
+    expect(html).toContain('>-<')
+    expect(html).toContain('100%')
   })
 
   it('never renders admin-only detail fields or the session slot in the default personal drawer', async () => {
+    const cachedRequest: ApiRequest = { ...request, prompt_tokens: 1000, cached_tokens: 750 }
     const slots = { session: () => h('section', 'session-replay-marker') }
-    const personal = await render(() => h(RequestDetailDrawer, { request, visible: true }, slots))
-    const admin = await render(() => h(RequestDetailDrawer, { request, visible: true, admin: true }, slots))
+    const personal = await render(() => h(RequestDetailDrawer, { request: cachedRequest, visible: true }, slots))
+    const admin = await render(() => h(RequestDetailDrawer, { request: cachedRequest, visible: true, admin: true }, slots))
     for (const html of [personal, admin]) {
       expect(html).toContain('request-payload')
       expect(html).toContain('response-payload')
       expect(html).toContain('sample-virtual-key')
+      expect(html).toContain('750 (75.0%)')
     }
-    for (const field of ['192.0.2.80', 'sample-ua', 'sample-provider', 'session-replay-marker', 'apiRequests.tffb', 'apiRequests.streamResume', 'apiRequests.compressionSavedTokens']) {
+    for (const field of ['192.0.2.80', 'sample-ua', 'sample-provider', 'sample-session', 'session-replay-marker', 'apiRequests.filterSessionId', 'apiRequests.tffb', 'apiRequests.streamResume', 'apiRequests.compressionSavedTokens']) {
       expect(admin).toContain(field)
       expect(personal).not.toContain(field)
     }

@@ -62,3 +62,54 @@ export function getRequestTokens(row: ApiRequest, type: 'input' | 'output'): num
     return 0
   }
 }
+
+function toPositiveFiniteNumber(value: unknown): number | null {
+  const num = Number(value)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+export function getRequestCachedTokens(row: ApiRequest): number {
+  const direct = toPositiveFiniteNumber(row.cached_tokens)
+  if (direct !== null) return direct
+
+  const metaCached = toPositiveFiniteNumber(parseJsonLike(row.response_meta_json)?.cached_tokens)
+  if (metaCached !== null) return metaCached
+
+  const usage = parseJsonLike(row.response_body)?.usage
+  if (!usage || typeof usage !== 'object') return 0
+
+  const bodyCached = toPositiveFiniteNumber(
+    usage.input_tokens_details?.cached_tokens ??
+      usage.prompt_tokens_details?.cached_tokens ??
+      usage.cache_read_input_tokens
+  )
+  return bodyCached ?? 0
+}
+
+export function getRequestTotalInputTokens(row: ApiRequest): number {
+  const inputTokens = getRequestTokens(row, 'input')
+  const cachedTokens = getRequestCachedTokens(row)
+  return cachedTokens > inputTokens ? inputTokens + cachedTokens : inputTokens
+}
+
+export function getRequestCacheRate(row: ApiRequest): number | null {
+  if (row.cache_hit === 1) return 100
+
+  const inputTokens = getRequestTokens(row, 'input')
+  const cachedTokens = getRequestCachedTokens(row)
+  if (inputTokens <= 0 && cachedTokens <= 0) return null
+
+  const totalInput = getRequestTotalInputTokens(row)
+  if (totalInput <= 0) return null
+
+  return Math.min(100, Math.max(0, (cachedTokens / totalInput) * 100))
+}
+
+export function formatCacheRate(rate: number | null): string {
+  if (rate == null || !Number.isFinite(rate)) return '-'
+  if (rate <= 0) return '0%'
+  if (rate >= 100) return '100%'
+  if (rate < 0.1) return '<0.1%'
+  if (rate >= 99.95) return '99.9%'
+  return `${rate.toFixed(1)}%`
+}

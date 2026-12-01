@@ -2,11 +2,13 @@
   <Dialog
     :visible="show"
     modal
+    :draggable="false"
     class="quota-modal"
     :style="{ width: '760px', maxWidth: '92vw' }"
     :closable="!mutating"
     :dismissable-mask="!mutating"
     :close-on-escape="!mutating"
+    :close-button-props="{ severity: 'secondary', text: true, iconOnly: true, 'aria-label': t('common.close') }"
     @update:visible="(value: boolean) => { if (!mutating) emit('update:show', value) }"
   >
     <template #header>
@@ -20,7 +22,7 @@
       <div class="quota-config">
         <div class="quota-config-line">
           <span class="quota-config-label">{{ t('virtualKeys.quotas.periodLabel') }}</span>
-          <SelectButton v-model="period" :options="periodOptions" option-label="label" option-value="value" :allow-empty="false" :disabled="busy" />
+          <SelectButton v-model="period" :options="periodOptions" option-label="label" option-value="value" :allow-empty="false" :disabled="busy" size="small" />
           <template v-if="singleKeyId">
             <span class="quota-config-label">{{ t('virtualKeys.quotas.singleKeyLabel') }}</span>
             <Tag class="quota-config-target" :value="singleKeyName" />
@@ -28,8 +30,8 @@
         </div>
         <div v-if="!singleKeyId" class="quota-config-line">
           <div class="quota-scope">
-            <label><RadioButton v-model="scope" value="selected" :disabled="busy || liveSelectedIds.length === 0" /> {{ t('virtualKeys.quotas.scopeSelected', { n: liveSelectedIds.length }) }}</label>
-            <label><RadioButton v-model="scope" value="all" :disabled="busy" /> {{ t('virtualKeys.quotas.scopeAll', { n: virtualKeys.length }) }}</label>
+            <label><RadioButton v-model="scope" value="selected" size="small" :disabled="busy || liveSelectedIds.length === 0" /> {{ t('virtualKeys.quotas.scopeSelected', { n: liveSelectedIds.length }) }}</label>
+            <label><RadioButton v-model="scope" value="all" size="small" :disabled="busy" /> {{ t('virtualKeys.quotas.scopeAll', { n: virtualKeys.length }) }}</label>
           </div>
           <span class="quota-apply-to" :class="{ 'quota-apply-to-danger': effectiveIds.length === 0 }">
             {{ t('virtualKeys.quotas.applyTo', { n: effectiveIds.length }) }}
@@ -40,7 +42,7 @@
       <Message v-if="usageError" severity="warn" :closable="false" style="margin-bottom: 8px">
         <div class="quota-usage-error">
           <span>{{ t('virtualKeys.quotas.loadError', { message: usageError }) }}</span>
-          <Button size="small" :disabled="busy" @click="refreshUsage">
+          <Button size="small" severity="warn" variant="text" :disabled="busy" @click="refreshUsage">
             {{ t('virtualKeys.quotas.retry') }}
           </Button>
         </div>
@@ -75,9 +77,10 @@
               filter
               editable
               size="small"
+              fluid
               class="quota-cell-model"
             />
-            <SelectButton v-if="!singleKeyId" v-model="row.op" :options="operationOptions" option-label="label" option-value="value" :allow-empty="false" :disabled="busy" />
+            <SelectButton v-if="!singleKeyId" v-model="row.op" :options="operationOptions" option-label="label" option-value="value" :allow-empty="false" :disabled="busy" size="small" />
             <InputNumber
               v-model="row.limitMillions"
               :min="VK_QUOTA_MIN_MILLIONS"
@@ -87,6 +90,7 @@
               :disabled="busy || row.op === 'remove'"
               :placeholder="t('virtualKeys.quotas.limitPlaceholder')"
               size="small"
+              fluid
               class="quota-cell-limit"
             />
             <span v-if="singleKeyId && row.op === 'remove'" class="quota-usage">
@@ -104,7 +108,7 @@
               }}
             </span>
             <div class="quota-actions">
-              <Button v-if="usageKeyId && isSaved(row) && row.op === 'set'" size="small" :disabled="busy" @click="confirmReset(row.model)">{{ t('virtualKeys.quotas.resetUsage') }}</Button>
+              <Button v-if="usageKeyId && isSaved(row) && row.op === 'set'" size="small" variant="text" severity="secondary" :disabled="busy" @click="confirmReset(row.model)">{{ t('virtualKeys.quotas.resetUsage') }}</Button>
               <Button
                 size="small"
                 variant="text"
@@ -127,13 +131,13 @@
       </div>
 
       <div v-if="singleKeyId && rows.some(isSaved)" class="quota-hint">{{ t('virtualKeys.quotas.deleteHint') }}</div>
-      <Button size="small" variant="outlined" style="margin-top: 8px" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="addRow">
+      <Button size="small" variant="outlined" severity="secondary" style="margin-top: 8px" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="addRow">
         {{ t('virtualKeys.quotas.addRow') }}
       </Button>
     </div>
     <template #footer>
       <div class="quota-footer">
-        <Button size="small" :disabled="mutating" @click="emit('update:show', false)">
+        <Button size="small" variant="outlined" severity="secondary" :disabled="mutating" @click="emit('update:show', false)">
           {{ t('virtualKeys.cancel') }}
         </Button>
         <Button size="small" :disabled="busy || (!!singleKeyId && !currentDraft.loaded)" @click="handleSubmit">
@@ -350,9 +354,12 @@ function confirmReset(model: string) {
   const keyId = usageKeyId.value
   const selectedPeriod = period.value
   confirm.require({
+    header: t('virtualKeys.quotas.resetUsage'),
     message: t('virtualKeys.quotas.resetConfirm', { model, period: t(selectedPeriod === 'daily' ? 'virtualKeys.quotas.periodDaily' : 'virtualKeys.quotas.periodWeekly') }),
     acceptLabel: t('virtualKeys.quotas.resetUsage'),
     rejectLabel: t('virtualKeys.cancel'),
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
+    defaultFocus: 'reject',
     accept: () => { if (props.show && usageKeyId.value === keyId && period.value === selectedPeriod) void resetUsage(model) }
   })
 }
@@ -455,7 +462,7 @@ async function handleSubmit() {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 16px 20px;
+  padding: 4px 0 0;
   max-height: calc(85vh - 160px);
   overflow-y: auto;
 }
@@ -506,19 +513,21 @@ async function handleSubmit() {
 
 .quota-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(104px, 128px) minmax(0, 1fr) 156px;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1.15fr) 116px minmax(0, 1fr) 156px;
+  gap: 10px;
   align-items: center;
 }
 
 .quota-row.is-batch {
-  grid-template-columns: minmax(0, 1.3fr) 112px minmax(104px, 128px) 100px;
+  grid-template-columns: minmax(0, 1.3fr) 116px 116px 88px;
 }
 
 .quota-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 4px;
+  white-space: nowrap;
 }
 
 .quota-row-head {
@@ -527,17 +536,23 @@ async function handleSubmit() {
   padding-bottom: 0;
 }
 
-.quota-cell-model {
+.quota-cell-model,
+.quota-cell-limit {
   min-width: 0;
+  width: 100%;
 }
 
-.quota-cell-limit {
+.quota-cell-limit :deep(.p-inputnumber-input) {
+  min-width: 0;
   width: 100%;
 }
 
 .quota-usage {
+  min-width: 0;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--color-neutral-700);
+  overflow-wrap: anywhere;
 }
 
 .quota-usage.is-over {

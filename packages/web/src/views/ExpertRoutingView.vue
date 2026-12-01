@@ -209,7 +209,7 @@ function confirmDelete(id: string) {
     acceptLabel: t('common.delete'),
     rejectLabel: t('common.cancel'),
     acceptProps: { severity: 'danger' },
-    rejectProps: { variant: 'outlined' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
     defaultFocus: 'reject',
     accept: () => {
       void handleDelete(id)

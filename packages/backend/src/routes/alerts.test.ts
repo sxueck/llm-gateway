@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   collectAlerts: vi.fn(),
+  getAlertRulesSnapshot: vi.fn(),
+  savePromptCacheAlertRule: vi.fn(),
   getReadCodes: vi.fn(),
   markRead: vi.fn(),
   collectLockoutAlerts: vi.fn(),
@@ -10,6 +12,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../services/alerts.js", () => ({
   collectAlerts: mocks.collectAlerts,
+  getAlertRulesSnapshot: mocks.getAlertRulesSnapshot,
+  savePromptCacheAlertRule: mocks.savePromptCacheAlertRule,
   // 路由从采集层复用同一份级别排序表，mock 里也得给出真值。
   ALERT_LEVEL_ORDER: { error: 0, warning: 1, info: 2 },
 }));
@@ -32,6 +36,7 @@ function buildHandlers() {
     addHook: vi.fn(),
     get: vi.fn((path: string, handler: Function) => handlers.set(`GET ${path}`, handler)),
     post: vi.fn((path: string, handler: Function) => handlers.set(`POST ${path}`, handler)),
+    put: vi.fn((path: string, handler: Function) => handlers.set(`PUT ${path}`, handler)),
   };
   return { handlers, fastify };
 }
@@ -177,5 +182,45 @@ describe("POST /admin/alerts/read", () => {
       "backup_stale",
     ]);
     expect(response).toEqual({ marked: 3 });
+  });
+});
+
+describe("alert rules endpoints", () => {
+  it("GET /admin/alerts/rules returns snapshot", async () => {
+    const snapshot = { promptCache: { enabled: true, thresholdPercent: 60 }, rules: [] };
+    mocks.getAlertRulesSnapshot.mockResolvedValue(snapshot);
+
+    const { handlers, fastify } = buildHandlers();
+    await alertRoutes(fastify as any);
+
+    const response = await handlers.get("GET /rules")!({ user: USER });
+    expect(response).toEqual(snapshot);
+  });
+
+  it("PUT /admin/alerts/rules/prompt-cache saves valid config and rejects invalid threshold", async () => {
+    const updated = { promptCache: { enabled: true, thresholdPercent: 65 }, rules: [] };
+    mocks.savePromptCacheAlertRule.mockResolvedValue(updated.promptCache);
+    mocks.getAlertRulesSnapshot.mockResolvedValue(updated);
+
+    const { handlers, fastify } = buildHandlers();
+    await alertRoutes(fastify as any);
+
+    const ok = await handlers.get("PUT /rules/prompt-cache")!({
+      body: { enabled: true, thresholdPercent: 65 },
+      user: USER,
+    }, { code: vi.fn() });
+    expect(mocks.savePromptCacheAlertRule).toHaveBeenCalledWith({ enabled: true, thresholdPercent: 65 });
+    expect(ok).toEqual(updated);
+
+    const send = vi.fn();
+    const code = vi.fn(() => ({ send }));
+    await handlers.get("PUT /rules/prompt-cache")!({
+      body: { thresholdPercent: 120 },
+      user: USER,
+    }, { code });
+    expect(code).toHaveBeenCalledWith(400);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      error: expect.objectContaining({ code: "invalid_alert_rule" }),
+    }));
   });
 });

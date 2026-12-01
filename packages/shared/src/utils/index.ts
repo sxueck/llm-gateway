@@ -1,4 +1,5 @@
 export * from './protocol-types.js';
+export * from './cache-health.js';
 
 export const sleep = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms));

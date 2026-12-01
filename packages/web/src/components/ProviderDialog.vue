@@ -240,7 +240,7 @@
       </p>
     </div>
     <template #footer>
-      <Button @click="showModelPicker = false">{{ t('common.close') }}</Button>
+      <Button variant="outlined" severity="secondary" @click="showModelPicker = false">{{ t('common.close') }}</Button>
     </template>
   </Dialog>
 </template>
@@ -602,7 +602,7 @@ function confirmKeyReplacement() {
       message: t('providers.apiKeyChangedContent'),
       acceptLabel: t('providers.confirmSave'),
       rejectLabel: t('common.cancel'),
-      rejectProps: { variant: 'outlined' },
+      rejectProps: { severity: 'secondary', variant: 'outlined' },
       defaultFocus: 'reject',
       accept: () => resolve(true),
       reject: () => resolve(false),

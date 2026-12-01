@@ -134,7 +134,7 @@
     >
       <p class="import-errors">{{ importError?.detail }}</p>
       <template #footer>
-        <Button autofocus @click="importError = null">{{ t('common.close') }}</Button>
+        <Button variant="outlined" severity="secondary" autofocus @click="importError = null">{{ t('common.close') }}</Button>
       </template>
     </Dialog>
   </div>
@@ -338,7 +338,7 @@ function confirmDelete(id: string, event: MouseEvent) {
     acceptLabel: t('common.delete'),
     rejectLabel: t('common.cancel'),
     acceptProps: { severity: 'danger' },
-    rejectProps: { variant: 'outlined' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
     defaultFocus: 'reject',
     accept: () => { void handleDelete(id) }
   })
@@ -402,7 +402,7 @@ async function handleImportFile({ files }: FileUploadSelectEvent) {
       message: t('providers.importConfirmContent', { count: importData.providers.length }),
       acceptLabel: t('providers.importConfirm'),
       rejectLabel: t('common.cancel'),
-      rejectProps: { variant: 'outlined' },
+      rejectProps: { severity: 'secondary', variant: 'outlined' },
       defaultFocus: 'reject',
       accept: () => { void executeImport(importData.providers).finally(cancelImport) },
       reject: cancelImport,

@@ -26,6 +26,13 @@
         <RouterLink :to="{ name: 'VirtualModels' }" class="dashboard-link">{{ t('menu.virtualModels') }} <ArrowUpRight :size="13" aria-hidden="true" /></RouterLink>
       </div>
     </Message>
+    <Message v-if="showLowCacheAlert" severity="warn" class="dashboard-incident">
+      <div class="dashboard-incident__line">
+        <TriangleAlert :size="16" aria-hidden="true" />
+        <strong>{{ lowCacheAlertMessage }}</strong>
+        <RouterLink :to="{ name: 'OperationsMonitoring' }" class="dashboard-link">{{ t('menu.operationsMonitoring') }} <ArrowUpRight :size="13" aria-hidden="true" /></RouterLink>
+      </div>
+    </Message>
     <Message v-if="loadError && stats" severity="error">{{ loadError }}</Message>
     <Message v-if="stats?.legacyTokenSemantics || (isTokenCardFlipped && statsAllTime?.legacyTokenSemantics)" severity="warn">
       {{ t('dashboard.legacyTokenWarning') }}
@@ -142,8 +149,11 @@
           </dd>
         </dl>
         <dl v-for="metric in secondaryMetrics" :key="metric.key" class="dashboard-metric">
-          <dt>{{ metric.label }}</dt>
-          <dd class="dashboard-metric__value" :title="metric.value">
+          <dt>
+            <span>{{ metric.label }}</span>
+            <Tag v-if="metric.badge && !metric.loading" severity="warn" :value="metric.badge" />
+          </dt>
+          <dd class="dashboard-metric__value" :class="{ 'dashboard-metric__value--warn': metric.warn }" :title="metric.value">
             <Skeleton v-if="metric.loading" width="4.5rem" height="1.25rem" />
             <span v-else>{{ metric.value }}</span>
           </dd>
@@ -154,15 +164,13 @@
       </div>
     </Panel>
 
-    <Panel :title="t('dashboard.modelDistribution')">
-      <div v-if="loading" class="dashboard-chart-state" role="status" :aria-label="t('common.loading')">
-        <Skeleton width="100%" height="100%" />
-      </div>
-      <VChart v-else-if="modelDistributionOption" :option="modelDistributionOption" autoresize class="dashboard-chart" />
-      <div v-else class="dashboard-chart-state dashboard-empty">
-        {{ loadError && !stats ? t('dashboard.statsFetchFailed') : t('common.noData') }}
-      </div>
-    </Panel>
+    <DashboardModelDistribution
+      :model-stats="modelStats"
+      :cost-stats="costStats"
+      :metric="chartMetric"
+      :loading="loading"
+      :error-text="loadError && !stats ? t('dashboard.statsFetchFailed') : null"
+    />
     <RequestHeatmap ref="heatmapRef" />
   </div>
 </template>
@@ -184,7 +192,11 @@ import Panel from '@/components/ui/Panel.vue'
 import StatsStrip from '@/components/ui/StatsStrip.vue'
 import RequestHeatmap from '@/components/RequestHeatmap.vue'
 import DashboardFailedRequests from '@/components/dashboard/DashboardFailedRequests.vue'
+import DashboardModelDistribution from '@/components/dashboard/DashboardModelDistribution.vue'
+import { formatModelCost } from '@/components/dashboard/model-distribution'
 import { collectRoutingTargets } from '@/components/dashboard/routing-targets'
+import { evaluatePromptCacheHealth, evaluateScopedPromptCacheHealth, DEFAULT_PROMPT_CACHE_ALERT_RULE, type PromptCacheAlertRuleConfig } from '@llm-gateway/shared'
+import { alertsApi } from '@/api/alerts'
 import { useProviderStore } from '@/stores/provider'
 import { useDebouncedWindowSize } from '@/composables/useDebouncedWindowSize'
 import { useNotify } from '@/composables/useNotify'
@@ -210,6 +222,8 @@ type SecondaryMetric = {
   detail?: string
   hint?: string
   loading?: boolean
+  warn?: boolean
+  badge?: string
 }
 
 const PERIOD_DAYS: Record<DashboardPeriod, number> = { '24h': 1, '7d': 7, '30d': 30 }
@@ -225,7 +239,9 @@ const tokenSummaryLoading = ref(false)
 const tokenStats = computed(() => isTokenCardFlipped.value ? statsAllTime.value : stats.value)
 const trendData = ref<VirtualKeyTrend[]>([])
 const agentTotals = ref<CodingAgentTotals | null>(null)
+const codingAgents = ref<CodingAgentSummary[]>([])
 const topAgent = ref<CodingAgentSummary | null>(null)
+const promptCacheRule = ref<PromptCacheAlertRuleConfig>({ ...DEFAULT_PROMPT_CACHE_ALERT_RULE })
 const agentRequestLoading = ref(true)
 const agentStatsError = ref<string | null>(null)
 let agentLoadId = 0
@@ -250,6 +266,44 @@ const providerNames = computed(() => new Map(providerStore.providers.map(provide
 const affectedTargetCount = computed(() => routingError.value ? 0 : routingTargets.value.filter(target => target.state !== 'CLOSED').length)
 const successRate = computed(() => stats.value?.totalRequests ? stats.value.successfulRequests / stats.value.totalRequests * 100 : 0)
 const avgResponseTime = computed(() => Number(stats.value?.avgResponseTime || 0))
+const codingAgentCacheInput = computed(() => {
+  let totalRequests = 0
+  let promptTokens = 0
+  let cachedTokens = 0
+  for (const agent of codingAgents.value) {
+    if (agent.category !== 'coding-agent') continue
+    totalRequests += Number(agent.requests || 0)
+    promptTokens += Number(agent.promptTokens || 0)
+    cachedTokens += Number(agent.cachedTokens || 0)
+  }
+  return { totalRequests, promptTokens, cachedTokens }
+})
+const cacheHealth = computed(() =>
+  evaluateScopedPromptCacheHealth(
+    {
+      codingAgent: codingAgentCacheInput.value,
+      overall: stats.value
+    },
+    promptCacheRule.value
+  )
+)
+const showLowCacheAlert = computed(() =>
+  !agentRequestLoading.value && Boolean(stats.value) && cacheHealth.value.isLow
+)
+const lowCacheAlertMessage = computed(() => {
+  if (cacheHealth.value.scope === 'coding-agent') {
+    return t('dashboard.lowAgentCacheAlert', {
+      rate: formatPercentage(cacheHealth.value.hitRate),
+      threshold: cacheHealth.value.thresholdPercent,
+      tokens: formatTokenNumber(cacheHealth.value.inputTokens)
+    })
+  }
+  return t('dashboard.lowCacheAlert', {
+    rate: formatPercentage(cacheHealth.value.hitRate),
+    threshold: cacheHealth.value.thresholdPercent,
+    avgTokens: formatNumber(Math.round(cacheHealth.value.avgInputTokens))
+  })
+})
 
 const periodOptions = computed(() => [
   { label: t('dashboard.period.last24Hours'), value: '24h' },
@@ -295,7 +349,8 @@ async function loadAgentStats() {
     const result = await agentMetricsApi.getCodingAgents({ period: selectedPeriod.value })
     if (loadId !== agentLoadId) return
     agentTotals.value = result.totals || null
-    topAgent.value = [...(result.agents || [])].sort((a, b) => b.requests - a.requests)[0] || null
+    codingAgents.value = result.agents || []
+    topAgent.value = [...codingAgents.value].sort((a, b) => b.requests - a.requests)[0] || null
   } catch (error) {
     if (loadId !== agentLoadId) return
     agentStatsError.value = error instanceof Error ? error.message : t('dashboard.agentStatsFailed')
@@ -330,8 +385,7 @@ const secondaryMetrics = computed<SecondaryMetric[]>(() => {
   const current = stats.value
   const requests = current?.totalRequests || 0
   const cached = Number(current?.cachedTokens || 0)
-  const prompt = Number(current?.promptTokens || 0)
-  const hitRate = cached + prompt === 0 ? 0 : cached / (cached + prompt) * 100
+  const { hitRate } = evaluatePromptCacheHealth(current)
   const average = (value: number | undefined) => formatNumber(requests ? Math.round(Number(value || 0) / requests) : 0)
   const model = current ? modelStats.value[0] : undefined
   const agents = agentTotals.value
@@ -341,7 +395,9 @@ const secondaryMetrics = computed<SecondaryMetric[]>(() => {
     {
       key: 'cache', label: t('dashboard.cachedTokens'), loading: loading.value,
       value: current ? formatTokenNumber(cached) : DASH,
-      detail: current ? t('dashboard.cacheHits') + ' · ' + formatNumber(current.promptCacheHits || 0) + ' / ' + t('dashboard.hitRate') + ' · ' + formatPercentage(hitRate) + '%' : undefined
+      detail: current ? t('dashboard.cacheHits') + ' · ' + formatNumber(current.promptCacheHits || 0) + ' / ' + t('dashboard.hitRate') + ' · ' + formatPercentage(hitRate) + '%' : undefined,
+      warn: showLowCacheAlert.value,
+      badge: showLowCacheAlert.value ? t('dashboard.lowCacheBadge') : undefined
     },
     {
       key: 'efficiency', label: t('dashboard.avgEfficiency'), loading: loading.value,
@@ -366,7 +422,7 @@ const secondaryMetrics = computed<SecondaryMetric[]>(() => {
     },
     {
       key: 'cost', label: t('dashboard.costAnalysis'), loading: loading.value,
-      value: costStats.value && current ? formatCost(costStats.value.totalCost) + ' USD' : DASH,
+      value: costStats.value && current ? formatModelCost(costStats.value.totalCost) + ' USD' : DASH,
       detail: costStats.value && current ? t('dashboard.billedModels') + ' · ' + t('dashboard.itemCount', { count: costStats.value.modelCosts.length }) : undefined
     },
     {
@@ -428,34 +484,6 @@ const chartOption = computed(() => {
   }
 })
 
-const modelDistributionOption = computed(() => {
-  const requests = chartMetric.value === 'requests'
-  const data = modelStats.value
-    .map(item => ({ name: item.model, value: Number(requests ? item.request_count : item.total_tokens) }))
-    .filter(item => item.value > 0)
-    .sort((a, b) => b.value - a.value)
-  if (!data.length) return null
-
-  return {
-    color: chartPalette.map(color => color.line),
-    tooltip: { ...tooltipStyle, trigger: 'item' },
-    legend: {
-      type: 'scroll', bottom: 4,
-      textStyle: { color: neutralScale[700], fontSize: 11 },
-      formatter: (name: string) => name.length > 24 ? name.slice(0, 24) + '…' : name
-    },
-    series: [{
-      type: 'pie',
-      radius: ['42%', '63%'],
-      center: ['50%', '44%'],
-      itemStyle: { borderRadius: 3, borderColor: neutralScale[0], borderWidth: 2 },
-      label: { show: false, position: 'center' },
-      emphasis: { label: { show: true, fontSize: 14, fontWeight: 600, color: brandScale[700], formatter: '{d}%' } },
-      data
-    }]
-  }
-})
-
 function changePeriod(period: DashboardPeriod) {
   if (selectedPeriod.value === period) return
   selectedPeriod.value = period
@@ -464,15 +492,26 @@ function changePeriod(period: DashboardPeriod) {
   trendData.value = []
   modelStats.value = []
   agentTotals.value = null
+  codingAgents.value = []
   topAgent.value = null
   void loadStats()
   void loadAgentStats()
+}
+
+async function loadAlertRules() {
+  try {
+    const res = await alertsApi.getRules()
+    if (res?.promptCache) promptCacheRule.value = res.promptCache
+  } catch {
+    // Fallback to DEFAULT_PROMPT_CACHE_ALERT_RULE when alert rules endpoint is unavailable
+  }
 }
 
 async function refreshDashboard() {
   refreshing.value = true
   failureWindow.value = makeFailureWindow(selectedPeriod.value)
   void loadAgentStats()
+  void loadAlertRules()
   try {
     await Promise.all([loadResources(), loadStats(), loadRoutingHealth(), heatmapRef.value?.load()])
   } finally {
@@ -505,14 +544,11 @@ async function loadStats(opts: { silent?: boolean } = {}) {
 // 趋势与占比取服务端按指标截断的 Top N，切换指标需重新拉取。
 watch(chartMetric, () => { void loadStats({ silent: true }) })
 
-function formatCost(cost: number) {
-  return cost > 0 && cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)
-}
-
 onMounted(() => {
   void loadResources()
   void loadStats()
   void loadAgentStats()
+  void loadAlertRules()
   void loadRoutingHealth()
 })
 </script>

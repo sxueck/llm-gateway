@@ -48,16 +48,16 @@ describe('PrimeVue 预设从 color-tokens 取色', () => {
     const button = preset.components.button.colorScheme.light.root.primary;
     expect(button.background).toBe(primaryButtonColor.base);
     expect(button).toMatchObject({
-      background: '#0f5132', hoverBackground: '#146c43', activeBackground: '#0a3622',
-      borderColor: '#0f5132', hoverBorderColor: '#146c43', activeBorderColor: '#0a3622',
+      background: '#0f524c', hoverBackground: '#1e7e74', activeBackground: '#083e39',
+      borderColor: '#0f524c', hoverBorderColor: '#1e7e74', activeBorderColor: '#083e39',
       color: '#ffffff', hoverColor: '#ffffff', activeColor: '#ffffff'
     });
   });
 
   it.each([
-    ['info', 'info', '#f2f8f5', '#d1e7dd', '#14532d', '#0f5132'],
+    ['info', 'info', '#f2f9f8', '#bde0db', '#245c59', '#0f524c'],
     ['success', 'success', '#f3f7f5', '#c8dad2', '#047857', '#047857'],
-    ['warn', 'warn', '#fffbeb', '#fde68a', '#b45309', '#b45309'],
+    ['warn', 'warn', '#fff4ee', '#ffcbb6', '#a13a16', '#a13a16'],
     ['danger', 'error', '#fef2f2', '#fecaca', '#b91c1c', '#b91c1c']
   ])('%s 标签和通知具有一致的背景、边框与文字', (severity, notice, background, borderColor, color, iconColor) => {
     for (const component of ['tag', 'badge']) {
@@ -76,6 +76,17 @@ describe('PrimeVue 预设从 color-tokens 取色', () => {
 
   it('主题源码里不出现裸 hex（颜色只能来自 token）', () => {
     expect(code).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+
+  it('ToggleSwitch 使用紧凑尺寸 token，且修复小/大号 icon-only 按钮的内边距覆盖', () => {
+    expect(preset.components.toggleswitch).toMatchObject({
+      root: { width: '2rem', height: '1.125rem', gap: '0.125rem' },
+      handle: { size: '0.875rem' }
+    });
+    expect(preset.css).toContain('.p-button.p-button-sm.p-button-icon-only');
+    expect(preset.css).toContain('.p-button.p-button-lg.p-button-icon-only');
+    expect(preset.css).toContain('padding: 0');
+    expect(preset.css).toContain('.p-button-icon-only > svg');
   });
 });
 

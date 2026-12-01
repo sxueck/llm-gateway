@@ -1,8 +1,26 @@
 import { FastifyInstance } from 'fastify';
-import { ALERT_LEVEL_ORDER, collectAlerts, type SystemAlert } from '../services/alerts.js';
+import { z } from 'zod';
+import {
+  ALERT_LEVEL_ORDER,
+  collectAlerts,
+  getAlertRulesSnapshot,
+  savePromptCacheAlertRule,
+  type SystemAlert,
+} from '../services/alerts.js';
 import { loginLockoutService } from '../services/login-lockout.js';
 import { alertReadDb } from '../db/index.js';
 import { memoryLogger } from '../services/logger.js';
+
+const promptCacheRulePatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  thresholdPercent: z.number().min(1).max(99).optional(),
+  agentMinRequests: z.number().int().min(0).optional(),
+  agentMinInputTokens: z.number().int().min(0).optional(),
+  agentMinAvgInputTokens: z.number().int().min(0).optional(),
+  fallbackMinRequests: z.number().int().min(0).optional(),
+  fallbackMinInputTokens: z.number().int().min(0).optional(),
+  fallbackMinAvgInputTokens: z.number().int().min(0).optional(),
+});
 
 /**
  * 系统告警接口：头部铃铛轮询 + 全部已读。
@@ -59,5 +77,25 @@ export async function alertRoutes(fastify: FastifyInstance) {
       alerts.map(alert => alert.code),
     );
     return { marked };
+  });
+
+  fastify.get('/rules', async () => {
+    return getAlertRulesSnapshot();
+  });
+
+  fastify.put('/rules/prompt-cache', async (request, reply) => {
+    const parsed = promptCacheRulePatchSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          message: parsed.error.issues[0]?.message || '告警规则参数无效',
+          type: 'invalid_request_error',
+          param: parsed.error.issues[0]?.path?.join('.') || null,
+          code: 'invalid_alert_rule',
+        },
+      });
+    }
+    await savePromptCacheAlertRule(parsed.data);
+    return getAlertRulesSnapshot();
   });
 }

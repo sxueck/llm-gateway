@@ -38,8 +38,8 @@
           <DescriptionItem :label="t('apiRequests.outputTokens')">
             <span class="num">{{ formatTokens(getRequestTokens(request, 'output')) }}</span>
           </DescriptionItem>
-          <DescriptionItem v-if="request.cached_tokens" :label="t('apiRequests.cachedTokens')">
-            <span class="num">{{ formatTokens(request.cached_tokens) }}</span>
+          <DescriptionItem v-if="cachedTokens > 0" :label="t('apiRequests.cachedTokens')">
+            <span class="num">{{ cacheRate != null ? `${formatTokens(cachedTokens)} (${formatCacheRate(cacheRate)})` : formatTokens(cachedTokens) }}</span>
           </DescriptionItem>
           <DescriptionItem
             v-if="admin && requestParams?.stream_resumed"
@@ -69,6 +69,9 @@
           </DescriptionItem>
           <DescriptionItem v-if="admin && request.ip" :label="t('apiRequests.filterIp')">
             <span class="code">{{ request.ip }}</span>
+          </DescriptionItem>
+          <DescriptionItem v-if="admin && request.session_id" :label="t('apiRequests.filterSessionId')" wide>
+            <span class="code">{{ request.session_id }}</span>
           </DescriptionItem>
           <DescriptionItem v-if="admin && request.user_agent" :label="t('apiRequests.detailClient')" wide>
             <span class="detail__ua">{{ request.user_agent }}</span>
@@ -105,12 +108,14 @@ import DescriptionItem from '@/components/ui/DescriptionItem.vue'
 import DescriptionList from '@/components/ui/DescriptionList.vue'
 import Panel from '@/components/ui/Panel.vue'
 import { formatJson, formatTimestamp } from '@/utils/common'
-import { formatMs, formatTokens, getRequestParams, getRequestTokens } from '@/utils/api-request-display'
+import { formatCacheRate, formatMs, formatTokens, getRequestCacheRate, getRequestCachedTokens, getRequestParams, getRequestTokens } from '@/utils/api-request-display'
 
 const visible = defineModel<boolean>('visible', { required: true })
 const props = defineProps<{ request: ApiRequest | null; admin?: boolean; busy?: boolean }>()
 const { t } = useI18n()
 const requestParams = computed(() => (props.admin && props.request ? getRequestParams(props.request) : null))
+const cachedTokens = computed(() => (props.request ? getRequestCachedTokens(props.request) : 0))
+const cacheRate = computed(() => (props.request ? getRequestCacheRate(props.request) : null))
 const truncatedError = computed(() => {
   const error = props.request?.error_message ?? ''
   return error.length > 80 ? error.slice(0, 80) + '…' : error

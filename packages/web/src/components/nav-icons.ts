@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bell,
   Box,
   Database,
   FlaskConical,
@@ -30,6 +31,7 @@ export const NAV_GLYPHS = {
   tools: SquareTerminal,
   system: Settings,
   settings: SlidersHorizontal,
+  alerts: Bell,
   security: Shield,
   users: Users,
   backup: HardDrive,

@@ -43,6 +43,13 @@
   font-weight: 600;
 }
 
+.dashboard-metric dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .dashboard-kpi dd,
 .dashboard-metric dd {
   min-width: 0;
@@ -74,6 +81,7 @@
 }
 
 .dashboard-kpi__value--error { color: var(--color-error); }
+.dashboard-metric__value--warn { color: var(--color-warning); }
 
 .dashboard-metric__detail {
   color: var(--color-muted);

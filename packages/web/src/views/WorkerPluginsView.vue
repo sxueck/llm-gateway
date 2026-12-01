@@ -267,6 +267,7 @@ function confirmVersionAction(
     acceptLabel: label,
     rejectLabel: t("common.cancel"),
     acceptProps: { severity: "danger" },
+    rejectProps: { severity: "secondary", variant: "outlined" },
     defaultFocus: "reject",
     onHide: dismiss,
     reject: dismiss,

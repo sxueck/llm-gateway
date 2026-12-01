@@ -149,10 +149,23 @@
                   </button>
                 </template>
               </Column>
-              <Column :header="t('models.protocol')" style="width: 11%">
+              <Column :header="t('models.protocol')" style="width: 6.75rem">
                 <template #body="{ data: row }">
-                  <div v-if="row.supportedProtocols?.length" class="cell-row protocol-tags">
-                    <Tag v-for="protocol in protocolTags(row)" :key="protocol.key" :value="protocol.label" :severity="protocol.severity" />
+                  <div
+                    v-if="row.supportedProtocols?.length"
+                    class="protocol-marks"
+                    role="img"
+                    :aria-label="protocolLabel(row)"
+                    :title="protocolLabel(row)"
+                  >
+                    <span
+                      v-for="mark in protocolMarks(row)"
+                      :key="mark.key"
+                      class="protocol-mark"
+                      :class="[`protocol-mark--${mark.key}`, { 'is-on': mark.on }]"
+                    >
+                      <span class="protocol-mark-letter" aria-hidden="true">{{ mark.letter }}</span>
+                    </span>
                   </div>
                   <span v-else>—</span>
                 </template>
@@ -347,7 +360,7 @@
 
       <template #footer>
         <div class="control-row dialog-actions">
-          <Button @click="closeBatchModal" size="small">{{ t('common.cancel') }}</Button>
+          <Button variant="outlined" severity="secondary" size="small" @click="closeBatchModal">{{ t('common.cancel') }}</Button>
         </div>
       </template>
     </Dialog>
@@ -596,13 +609,23 @@ const providerOptions = computed(() => {
     }));
 });
 
-const protocolSeverities = { default: 'secondary', error: 'danger', warning: 'warn', info: 'info', success: 'success' } as const;
+const protocolMarkOrder = ['openai', 'anthropic', 'google'] as const;
 
-function protocolTags(row: Model) {
-  return (row.supportedProtocols ?? []).map((key) => {
-    const { label, type } = getProtocolInfo(key);
-    return { key, label, severity: protocolSeverities[type as keyof typeof protocolSeverities] ?? 'secondary' };
+function protocolMarks(row: Model) {
+  const supported = new Set(row.supportedProtocols ?? []);
+  return protocolMarkOrder.map((key) => {
+    const { label } = getProtocolInfo(key);
+    return { key, label, letter: label.slice(0, 1), on: supported.has(key) };
   });
+}
+
+function protocolLabel(row: Model) {
+  const known = new Set<string>(protocolMarkOrder);
+  const enabled = protocolMarks(row).filter((mark) => mark.on).map((mark) => mark.label);
+  const extras = (row.supportedProtocols ?? [])
+    .filter((key) => !known.has(key))
+    .map((key) => getProtocolInfo(key).label);
+  return [...enabled, ...extras].join(' · ');
 }
 
 async function copyModelIdentifier(identifier: string) {
@@ -621,6 +644,8 @@ function confirmDelete(row: Model) {
     rejectLabel: t('common.cancel'),
     acceptLabel: t('common.delete'),
     acceptProps: { severity: 'danger' },
+    rejectProps: { severity: 'secondary', variant: 'outlined' },
+    defaultFocus: 'reject',
     accept: () => handleDelete(row.id),
   });
 }
@@ -942,16 +967,27 @@ onMounted(async () => {
 }
 
 .models-split-layout {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  block-size: max(20rem, calc(100dvh - 16rem));
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.models-split-layout:has(> .group-sidebar) {
+  grid-template-columns: 232px minmax(0, 1fr);
 }
 
 .group-sidebar {
   display: flex;
-  flex: 0 0 232px;
   flex-direction: column;
   min-inline-size: 0;
+  min-block-size: 0;
   gap: 6px;
   padding: 16px 12px;
+  overflow: hidden;
   border-inline-end: 1px solid var(--color-line);
   background: var(--color-fog);
 }
@@ -961,7 +997,8 @@ onMounted(async () => {
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 2px;
-  max-block-size: max(12rem, 55dvh);
+  flex: 1 1 auto;
+  min-block-size: 0;
   overflow: hidden auto;
 }
 
@@ -1039,8 +1076,11 @@ onMounted(async () => {
 }
 
 .group-table-area {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-block-size: 0;
+  overflow: hidden;
   padding: var(--models-inset);
 }
 
@@ -1068,11 +1108,12 @@ onMounted(async () => {
 .models-loading,
 .models-empty {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 14px;
-  min-block-size: 17rem;
+  min-block-size: 0;
   padding: 24px 0;
   text-align: center;
   color: var(--color-muted);
@@ -1115,8 +1156,16 @@ onMounted(async () => {
   gap: var(--space-sm);
 }
 
+.models-table {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
 .models-table :deep(.p-datatable-table-container) {
-  max-block-size: max(14rem, calc(100dvh - 24rem));
+  flex: 1 1 auto;
+  min-block-size: 0;
   overflow: auto;
   border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
@@ -1132,6 +1181,7 @@ onMounted(async () => {
 
 .models-pagination {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -1177,8 +1227,48 @@ onMounted(async () => {
   text-decoration: underline;
 }
 
-.protocol-tags {
-  flex-wrap: wrap;
+.protocol-marks {
+  display: inline-flex;
+  align-items: stretch;
+  height: 18px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 5px;
+  background: var(--color-neutral-100);
+}
+
+.protocol-mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  color: var(--color-neutral-400);
+  background: transparent;
+}
+
+.protocol-mark + .protocol-mark {
+  box-shadow: inset 1px 0 0 var(--color-line);
+}
+
+.protocol-mark-letter {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.protocol-mark.is-on {
+  color: var(--color-neutral-0);
+}
+
+.protocol-mark--openai.is-on {
+  background: var(--color-primary);
+}
+
+.protocol-mark--anthropic.is-on {
+  background: var(--color-protocol-anthropic);
+}
+
+.protocol-mark--google.is-on {
+  background: var(--color-warning);
 }
 
 @media (max-width: 700px) {
@@ -1190,18 +1280,32 @@ onMounted(async () => {
     width: 100%;
   }
 
-  .models-split-layout {
-    flex-direction: column;
+  .models-split-layout,
+  .models-split-layout:has(> .group-sidebar) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    block-size: auto;
+    overflow: visible;
   }
 
   .group-sidebar {
-    flex: none;
+    overflow: visible;
     border-inline-end: 0;
     border-bottom: 1px solid var(--color-line);
   }
 
   .provider-list {
+    flex: none;
     max-block-size: 9rem;
+  }
+
+  .group-table-area {
+    overflow: visible;
+  }
+
+  .models-table {
+    display: block;
+    flex: none;
   }
 
   .models-table :deep(.p-datatable-table-container) {

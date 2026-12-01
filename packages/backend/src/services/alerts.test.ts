@@ -8,7 +8,11 @@ vi.hoisted(() => {
 
 const listImages = vi.hoisted(() => vi.fn());
 const getRunTotals = vi.hoisted(() => vi.fn());
+const getCodingAgentRows = vi.hoisted(() => vi.fn());
+const getStats = vi.hoisted(() => vi.fn());
 const getModelStats = vi.hoisted(() => vi.fn());
+const getSystemConfig = vi.hoisted(() => vi.fn());
+const setSystemConfig = vi.hoisted(() => vi.fn());
 const modelGetAll = vi.hoisted(() => vi.fn());
 const resolveModelCost = vi.hoisted(() => vi.fn());
 const presetStats = vi.hoisted(() => vi.fn());
@@ -22,7 +26,8 @@ vi.mock('dockerode', () => ({
 }));
 vi.mock('../db/index.js', () => ({
   modelDb: { getAll: modelGetAll },
-  apiRequestDb: { getModelStats },
+  apiRequestDb: { getModelStats, getStats },
+  systemConfigDb: { get: getSystemConfig, set: setSystemConfig },
 }));
 vi.mock('../db/backup.js', () => ({ backupDb: { getLastCompletedBackup } }));
 vi.mock('../db/utils/buffer.js', () => ({
@@ -30,7 +35,7 @@ vi.mock('../db/utils/buffer.js', () => ({
   getMaxBufferSize: () => 200,
 }));
 vi.mock('../db/repositories/agent-metrics.repository.js', () => ({
-  agentMetricsRepository: { getRunTotals },
+  agentMetricsRepository: { getRunTotals, getCodingAgentRows },
 }));
 vi.mock('./circuit-breaker.js', () => ({
   CircuitState: { OPEN: 'OPEN', CLOSED: 'CLOSED', HALF_OPEN: 'HALF_OPEN' },
@@ -46,13 +51,29 @@ vi.mock('../agent/run/scheduler.js', () => ({
   searchRunScheduler: { queueDepth },
 }));
 
-const { collectAlerts, imagePresentInList } = await import('./alerts.js');
+const { collectAlerts, getAlertRulesSnapshot, imagePresentInList, savePromptCacheAlertRule } = await import('./alerts.js');
 
 const IMAGE = 'ghcr.io/sxueck/llm-gateway/craft-worker:latest';
 
 function quietEnvironment() {
   presetStats.mockReturnValue({ totalModels: 3800, cacheAge: 60_000, lastUpdate: Date.now(), providers: [] });
+  getStats.mockResolvedValue({
+    totalRequests: 0,
+    successfulRequests: 0,
+    failedRequests: 0,
+    totalTokens: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    cachedTokens: 0,
+    avgResponseTime: 0,
+    cacheHits: 0,
+    promptCacheHits: 0,
+    cacheSavedTokens: 0,
+  });
   getModelStats.mockResolvedValue([]);
+  getCodingAgentRows.mockResolvedValue([]);
+  getSystemConfig.mockResolvedValue(null);
+  setSystemConfig.mockResolvedValue(undefined);
   modelGetAll.mockResolvedValue([]);
   getRunTotals.mockResolvedValue({ runs: 0, completed: 0, failed: 0, queued: 0 });
   allCircuitStats.mockReturnValue(new Map());
@@ -226,6 +247,173 @@ describe('成本与容量告警', () => {
 
     getLastCompletedBackup.mockResolvedValue(null);
     expect((await collectAlerts({ fresh: true })).map(a => a.code)).toContain('backup_missing');
+  });
+});
+
+describe('缓存命中率告警', () => {
+  it('Coding Agent 达标且缓存命中率低于默认 60% 阈值 -> agent_prompt_cache_hit_rate_low', async () => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getCodingAgentRows.mockResolvedValue([
+      {
+        userAgent: 'claude-cli/1.0.51 (external, cli)',
+        model: 'claude-3-7-sonnet',
+        requests: 30,
+        promptTokens: 600_000,
+        cachedTokens: 180_000,
+      },
+      {
+        userAgent: 'OpenAI/Python 1.54.0',
+        model: 'gpt-4o-mini',
+        requests: 500,
+        promptTokens: 200_000,
+        cachedTokens: 0,
+      },
+    ]);
+    getStats.mockResolvedValue({
+      totalRequests: 530,
+      promptTokens: 800_000,
+      cachedTokens: 180_000,
+    });
+
+    const alerts = await collectAlerts({ fresh: true });
+    const hit = alerts.find(a => a.code === 'agent_prompt_cache_hit_rate_low');
+    expect(hit).toBeDefined();
+    expect(hit?.level).toBe('warning');
+    expect(hit?.category).toBe('cost');
+    expect(hit?.params).toEqual({
+      hitRate: '30.0',
+      threshold: 60,
+      requests: 30,
+    });
+    expect(alerts.map(a => a.code)).not.toContain('prompt_cache_hit_rate_low');
+  });
+
+  it.each([
+    { rate: 60, cachedTokens: 360_000 },
+    { rate: 100, cachedTokens: 600_000 },
+  ])('Coding Agent 命中率 $rate% 时健康，不被非 Agent 翻译流量拉低而误报', async ({ cachedTokens }) => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getCodingAgentRows.mockResolvedValue([
+      {
+        userAgent: 'cursor/0.49.0',
+        model: 'claude-3-7-sonnet',
+        requests: 40,
+        promptTokens: 600_000,
+        cachedTokens,
+      },
+    ]);
+    getStats.mockResolvedValue({
+      totalRequests: 2040,
+      promptTokens: 2_600_000,
+      cachedTokens,
+    });
+
+    const alerts = await collectAlerts({ fresh: true });
+    expect(alerts.map(a => a.code)).not.toContain('agent_prompt_cache_hit_rate_low');
+    expect(alerts.map(a => a.code)).not.toContain('prompt_cache_hit_rate_low');
+  });
+
+  it('无 Coding Agent 的短文本翻译高并发流量（均值 < 2K/req）不误报', async () => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getStats.mockResolvedValue({
+      totalRequests: 2000,
+      promptTokens: 1_500_000,
+      cachedTokens: 0,
+    });
+
+    const alerts = await collectAlerts({ fresh: true });
+    expect(alerts.map(a => a.code)).not.toContain('prompt_cache_hit_rate_low');
+  });
+
+  it('无 Coding Agent 但整体达到高流量长上下文门槛且低于 60% -> prompt_cache_hit_rate_low', async () => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getStats.mockResolvedValue({
+      totalRequests: 50,
+      promptTokens: 1_200_000,
+      cachedTokens: 480_000,
+    });
+
+    const alerts = await collectAlerts({ fresh: true });
+    const hit = alerts.find(a => a.code === 'prompt_cache_hit_rate_low');
+    expect(hit).toBeDefined();
+    expect(hit?.level).toBe('warning');
+    expect(hit?.category).toBe('cost');
+    expect(hit?.params).toEqual({
+      hitRate: '40.0',
+      threshold: 60,
+      requests: 50,
+    });
+  });
+
+  it('支持从 system_config 读取自定义阈值与禁用状态', async () => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getCodingAgentRows.mockResolvedValue([
+      {
+        userAgent: 'claude-cli/1.0.51',
+        model: 'claude-3-7-sonnet',
+        requests: 30,
+        promptTokens: 600_000,
+        cachedTokens: 180_000,
+      },
+    ]);
+    getSystemConfig.mockResolvedValue({
+      value: JSON.stringify({ enabled: true, thresholdPercent: 25 }),
+    });
+    expect((await collectAlerts({ fresh: true })).map(a => a.code)).not.toContain('agent_prompt_cache_hit_rate_low');
+
+    getSystemConfig.mockResolvedValue({
+      value: JSON.stringify({ enabled: false, thresholdPercent: 80 }),
+    });
+    expect((await collectAlerts({ fresh: true })).map(a => a.code)).not.toContain('agent_prompt_cache_hit_rate_low');
+  });
+
+  it('getAlertRulesSnapshot 与 savePromptCacheAlertRule 读写一致', async () => {
+    const initial = await getAlertRulesSnapshot();
+    expect(initial.promptCache.thresholdPercent).toBe(60);
+    expect(initial.rules.length).toBeGreaterThanOrEqual(17);
+
+    const updated = await savePromptCacheAlertRule({ thresholdPercent: 55, agentMinRequests: 40 });
+    expect(updated.thresholdPercent).toBe(55);
+    expect(updated.agentMinRequests).toBe(40);
+    expect(setSystemConfig).toHaveBeenCalledWith(
+      'alert_rule_prompt_cache',
+      expect.stringContaining('"thresholdPercent":55'),
+      expect.any(String),
+    );
+  });
+
+  it('输入总量未达起始门槛时不报警', async () => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getCodingAgentRows.mockResolvedValue([
+      {
+        userAgent: 'claude-cli/1.0.51',
+        model: 'claude-3-7-sonnet',
+        requests: 25,
+        promptTokens: 300_000,
+        cachedTokens: 0,
+      },
+    ]);
+    getStats.mockResolvedValue({
+      totalRequests: 50,
+      promptTokens: 800_000,
+      cachedTokens: 0,
+    });
+
+    const alerts = await collectAlerts({ fresh: true });
+    expect(alerts.map(a => a.code)).not.toContain('agent_prompt_cache_hit_rate_low');
+    expect(alerts.map(a => a.code)).not.toContain('prompt_cache_hit_rate_low');
+  });
+
+  it('getStats 或 getCodingAgentRows 异常时不影响其它告警采集', async () => {
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getStats.mockRejectedValue(new Error('stats query failed'));
+    getCodingAgentRows.mockRejectedValue(new Error('agent query failed'));
+    getRunTotals.mockResolvedValue({ runs: 2, completed: 0, failed: 2, queued: 0 });
+
+    const alerts = await collectAlerts({ fresh: true });
+    expect(alerts.map(a => a.code)).toContain('worker_run_failed');
+    expect(alerts.map(a => a.code)).not.toContain('prompt_cache_hit_rate_low');
+    expect(alerts.map(a => a.code)).not.toContain('agent_prompt_cache_hit_rate_low');
   });
 });
 

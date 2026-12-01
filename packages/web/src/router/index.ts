@@ -174,6 +174,12 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'settings/alert-rules',
+          name: 'AlertRules',
+          component: () => import('@/views/AlertRulesView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'settings/user-access',
           name: 'UserAccess',
           component: () => import('@/views/UserAccessView.vue'),

@@ -50,17 +50,18 @@
  * 由 color-tokens.test.ts 逐条锁定；改色值必须先改 token 文件。
  */
 :root {
-  /* 品牌色阶（冷调墨绿） */
-  --color-brand-50: #f3f7f5;
-  --color-brand-100: #e3ece8;
-  --color-brand-200: #c8dad2;
-  --color-brand-300: #9bb8ab;
-  --color-brand-400: #5e8c77;
-  --color-brand-500: #146c43;
-  --color-brand-600: #0f5132;
-  --color-brand-700: #0a3622;
-  --color-brand-800: #082b1c;
-  --color-brand-900: #062116;
+  /* 品牌色阶（深翡翠、孔雀绿）与熔岩橘点缀 */
+  --color-brand-50: #f2f9f8;
+  --color-brand-100: #ddf0ed;
+  --color-brand-200: #bde0db;
+  --color-brand-300: #82bfb6;
+  --color-brand-400: #499d93;
+  --color-brand-500: #1e7e74;
+  --color-brand-600: #0f524c;
+  --color-brand-700: #083e39;
+  --color-brand-800: #082f2b;
+  --color-brand-900: #052320;
+  --color-accent-lava: #ff5a1f;
 
   /* 石板灰中性色（冷调，色相 ~250°） */
   --color-neutral-0: #ffffff;
@@ -80,7 +81,7 @@
   --color-primary: var(--color-brand-600);
   --color-primary-hover: var(--color-brand-500);
   --color-primary-pressed: var(--color-brand-700);
-  --color-primary-disabled: #b4c9bf;
+  --color-primary-disabled: #c9d7d4;
   --color-title: var(--color-neutral-900);
 
   /* 语义色四态（低饱和深色；对白底/白字对比 ≥ 4.5:1） */
@@ -88,14 +89,14 @@
   --color-success-hover: #065f46;
   --color-success-pressed: #064e3b;
   --color-success-disabled: #bacfc5;
-  --color-info: #14532d;
-  --color-info-hover: #104226;
-  --color-info-pressed: #0c3520;
-  --color-info-disabled: #c1cdc6;
-  --color-warning: #b45309;
-  --color-warning-hover: #92400e;
-  --color-warning-pressed: #78350f;
-  --color-warning-disabled: #e2d6c2;
+  --color-info: #245c59;
+  --color-info-hover: #1c4947;
+  --color-info-pressed: #153735;
+  --color-info-disabled: #ccd9d8;
+  --color-warning: #a13a16;
+  --color-warning-hover: #853216;
+  --color-warning-pressed: #6b2b17;
+  --color-warning-disabled: #d9c6bf;
   --color-error: #b91c1c;
   --color-error-hover: #991b1b;
   --color-error-pressed: #7f1d1d;
@@ -113,13 +114,15 @@
   --color-text-primary: var(--color-neutral-900);
   --color-text-secondary: var(--color-neutral-600);
   --color-text-muted: var(--color-neutral-400);
-  --color-info-bg: #f2f8f5;
-  --color-info-border: #d1e7dd;
+  --color-info-bg: var(--color-brand-50);
+  --color-info-border: var(--color-brand-200);
   --color-info-icon: var(--color-brand-600);
-  --color-success-bg: var(--color-brand-50);
-  --color-success-border: var(--color-brand-200);
-  --color-warning-bg: #fffbeb;
-  --color-warning-border: #fde68a;
+  --color-success-bg: #f3f7f5;
+  --color-success-border: #c8dad2;
+  --color-warning-bg: #fff4ee;
+  --color-warning-border: #ffcbb6;
+  /* 模型列表协议三色：Anthropic 冷蓝，与青绿、橙色区分 */
+  --color-protocol-anthropic: #24556e;
   --color-error-bg: #fef2f2;
   --color-error-border: #fecaca;
 

@@ -3,6 +3,7 @@
     <div class="quota-info-row">
       <span class="quota-info-title">{{ title }}</span>
       <Button
+        icon-only
         size="small"
         severity="secondary"
         variant="text"
@@ -13,7 +14,7 @@
         :aria-label="t('virtualKeys.quotas.infoAria')"
         @click="emit('update:open', !open)"
       >
-        <InfoOutlined />
+        <InfoOutlined :size="15" aria-hidden="true" />
       </Button>
     </div>
     <!-- v-show (not v-if) so aria-controls always resolves to a real node. -->

@@ -17,7 +17,7 @@
       :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('apiRequests.records') } }"
       :current-page-report-template="pageReportTemplate"
       paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink RowsPerPageDropdown CurrentPageReport"
-      :table-style="admin ? 'min-width: 1320px' : 'min-width: 960px'"
+      :table-style="admin ? 'min-width: 1320px' : 'min-width: 1040px'"
       class="requests-table"
       @page="event => emit('page-change', event)"
       @row-click="onRowClick"
@@ -92,12 +92,15 @@
           </span>
         </template>
       </Column>
-      <Column v-if="admin" :header="t('apiRequests.colSession')" style="min-width: 84px">
+      <Column :header="t('apiRequests.colCacheRate')" style="min-width: 88px" header-class="col-num" body-class="col-num">
         <template #body="{ data }">
-          <Tag v-if="data.session_id" :value="t('apiRequests.tagExplicit')" severity="success" :title="data.session_id" />
-          <!-- 无显式标识时只能靠“本轮无 assistant 回合”推断首条，口径仅供导航参考。 -->
-          <Tag v-else-if="isSessionStartBody(data.request_body)" :value="t('apiRequests.tagSessionStart')" severity="warn" />
-          <span v-else class="cell-muted">-</span>
+          <span
+            class="num"
+            :class="{ 'cell-muted': isMutedCacheRate(data) }"
+            :title="getCacheRateTitle(data)"
+          >
+            {{ formatCacheRate(getRequestCacheRate(data)) }}
+          </span>
         </template>
       </Column>
       <Column :header="t('apiRequests.tokens')" style="min-width: 170px">
@@ -132,7 +135,17 @@ import type { DataTableRowClickEvent } from 'primevue/datatable'
 import Tag from 'primevue/tag'
 import type { ApiRequest } from '@/api/api-request'
 import { formatTimestamp } from '@/utils/common'
-import { formatMs, formatTokens, getRequestParams, getRequestPreview, getRequestTokens } from '@/utils/api-request-display'
+import {
+  formatCacheRate,
+  formatMs,
+  formatTokens,
+  getRequestCacheRate,
+  getRequestCachedTokens,
+  getRequestParams,
+  getRequestPreview,
+  getRequestTokens,
+  getRequestTotalInputTokens
+} from '@/utils/api-request-display'
 import { isSessionStartBody } from '@/utils/session-start'
 
 const props = defineProps<{
@@ -192,6 +205,17 @@ const getModelDisplay = (row: ApiRequest): string => {
   return depth ? `${row.model} (${depth})` : row.model
 }
 
+const isMutedCacheRate = (row: ApiRequest): boolean => {
+  const rate = getRequestCacheRate(row)
+  return rate == null || rate <= 0
+}
+
+const getCacheRateTitle = (row: ApiRequest): string | undefined => {
+  if (row.cache_hit === 1) return t('apiRequests.filterCacheHit')
+  if (getRequestCacheRate(row) == null) return undefined
+  return `${formatTokens(getRequestCachedTokens(row))} / ${formatTokens(getRequestTotalInputTokens(row))}`
+}
+
 const rowClass = (row: ApiRequest) => (props.admin && isSessionStartBody(row.request_body) ? 'row--session-start' : '')
 
 function onRowClick(event: DataTableRowClickEvent) {
@@ -235,6 +259,10 @@ function onRowClick(event: DataTableRowClickEvent) {
 
 .requests-table :deep(.col-num) {
   text-align: right;
+}
+
+.requests-table :deep(.col-num .p-datatable-column-header-content) {
+  justify-content: flex-end;
 }
 
 .num,

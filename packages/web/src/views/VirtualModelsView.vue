@@ -72,16 +72,16 @@
     <Dialog
       :visible="showCreateModal"
       modal
-      class="virtual-model-modal"
-      :style="{ width: '1000px', maxWidth: 'calc(100% - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }"
+      class="virtual-model-modal routing-dialog"
+      :style="{ width: '1000px', maxWidth: 'calc(100% - 2rem)', maxHeight: 'calc(100dvh - 2rem)', overflow: 'hidden' }"
       :content-style="{ display: 'flex', minHeight: 0, padding: 0, overflow: 'hidden' }"
       :closable="!saving"
       :dismissable-mask="!saving"
       :close-on-escape="!saving"
-      @update:visible="(v: boolean) => { if (!saving) showCreateModal = v }"
+      @update:visible="(v: boolean) => { if (!v && !saving) handleCancel() }"
     >
       <template #header="{ headerId }">
-        <h2 :id="headerId" class="dialog-title">
+        <h2 :id="headerId" class="dialog-title" tabindex="-1" autofocus>
           {{ editingId ? t('virtualModels.editVirtualModel') : t('virtualModels.addVirtualModel') }}
         </h2>
       </template>
@@ -101,12 +101,12 @@
     <Dialog
       :visible="showPreviewModal"
       modal
-      class="preview-modal"
+      class="preview-modal routing-dialog"
       :style="{ width: '700px', maxWidth: '92vw' }"
       @update:visible="(v: boolean) => { showPreviewModal = v }"
     >
       <template #header="{ headerId }">
-        <h2 :id="headerId" class="dialog-title">{{ t('virtualModels.preview') }}</h2>
+        <h2 :id="headerId" class="dialog-title" tabindex="-1" autofocus>{{ t('virtualModels.preview') }}</h2>
       </template>
       <div class="modal-content-wrapper">
         <pre class="code-preview">{{ previewConfig }}</pre>
@@ -513,6 +513,17 @@ onUnmounted(() => {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
+}
+
+.dialog-title:focus {
+  outline: none;
+}
+
+:global(.routing-dialog .p-dialog-close-button.p-button) {
+  width: 1.625rem;
+  height: 1.625rem;
+  padding: 0;
+  border-radius: 6px;
 }
 
 .dialog-footer {
