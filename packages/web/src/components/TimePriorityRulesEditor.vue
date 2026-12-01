@@ -2,10 +2,10 @@
   <div class="time-rules-editor">
     <div class="rules-header">
       <span class="rules-title">{{ t('wizard.timeRules') }}</span>
-      <n-button size="small" type="primary" dashed @click="addRule">
-        <template #icon><n-icon :component="Add" /></template>
+      <Button size="small" outlined @click="addRule">
+        <Plus :size="14" />
         {{ t('wizard.addTimeRule') }}
-      </n-button>
+      </Button>
     </div>
     <div class="rules-hint">{{ t('wizard.timePrioritySoftHint') }}</div>
 
@@ -20,81 +20,79 @@
       <div class="rule-top">
         <span class="rule-index">{{ index + 1 }}</span>
         <div class="rule-days">
-          <n-button
+          <Button
             v-for="day in 7"
             :key="day - 1"
-            size="tiny"
-            :type="rule.days.includes(day - 1) ? 'primary' : 'default'"
-            :secondary="rule.days.includes(day - 1)"
+            size="small"
+            :severity="rule.days.includes(day - 1) ? 'primary' : 'secondary'"
+            :outlined="!rule.days.includes(day - 1)"
+            :aria-pressed="rule.days.includes(day - 1)"
             class="day-btn"
             @click="toggleDay(index, day - 1)"
           >
             {{ weekdayShortLabels[day - 1] }}
-          </n-button>
+          </Button>
         </div>
-        <n-tag
+        <Tag
           v-if="ruleCrossesMidnight(rule)"
-          size="tiny"
-          :bordered="false"
-          type="warning"
+          severity="warn"
           class="overnight-tag"
         >
           {{ t('wizard.crossMidnightTag') }}
-        </n-tag>
-        <n-tag v-if="index === activeRuleIndex" size="tiny" type="success" class="now-tag">
+        </Tag>
+        <Tag v-if="index === activeRuleIndex" severity="success" class="now-tag">
           {{ t('wizard.activeNowTag') }}
-        </n-tag>
-        <n-button text size="tiny" class="rule-remove" @click="removeRule(index)">
-          <n-icon :component="TrashOutline" />
-        </n-button>
+        </Tag>
+        <Button text size="small" class="rule-remove" @click="removeRule(index)">
+          <Trash2 :size="14" />
+        </Button>
       </div>
 
       <div class="rule-times">
         <div class="time-field">
           <span class="field-label">{{ t('wizard.timeRuleStartLabel') }}</span>
-          <n-time-picker
-            :value="hhmmToTimeValue(rule.start)"
-            format="HH:mm"
-            size="small"
+          <input
+            type="time"
+            :value="rule.start"
+            :aria-label="t('wizard.timeRuleStartLabel')"
             class="time-picker"
-            @update:value="(value: number | null) => updateRule(index, { start: timeValueToHHmm(value) })"
+            @change="updateTime(index, 'start', $event)"
           />
         </div>
         <span class="time-sep">–</span>
         <div class="time-field">
           <span class="field-label">{{ t('wizard.timeRuleEndLabel') }}</span>
           <div class="end-control">
-            <!-- 后端契约允许 end='24:00'（当天收尾）；naive-ui 时间选择器只到 23:59，
+            <!-- 后端契约允许 end='24:00'（当天收尾）；原生时间输入框只到 23:59，
                  因此用显式按钮切换，读取/保存均原样保留 '24:00'，不做静默改写 -->
-            <n-button
+            <Button
               v-if="isEndOfDay(rule.end)"
               size="small"
-              type="primary"
-              secondary
+              outlined
               class="time-picker end-of-day-btn"
               :title="t('wizard.timeRuleEndOfDayHint')"
               @click="updateRule(index, { end: END_OF_DAY_PICKER_FALLBACK })"
             >
               {{ END_OF_DAY_HHMM }}
-            </n-button>
-            <n-time-picker
+            </Button>
+            <input
               v-else
-              :value="hhmmToTimeValue(rule.end)"
-              format="HH:mm"
-              size="small"
+              type="time"
+              :value="rule.end"
+              :aria-label="t('wizard.timeRuleEndLabel')"
               class="time-picker"
-              @update:value="(value: number | null) => updateRule(index, { end: timeValueToHHmm(value) })"
+              @change="updateTime(index, 'end', $event)"
             />
-            <n-button
+            <Button
               v-if="!isEndOfDay(rule.end)"
-              size="tiny"
-              dashed
+              size="small"
+              outlined
               class="end-of-day-toggle"
               :title="t('wizard.timeRuleEndOfDayHint')"
               @click="updateRule(index, { end: END_OF_DAY_HHMM })"
             >
               {{ END_OF_DAY_HHMM }}
-            </n-button>
+            </Button>
           </div>
         </div>
       </div>
@@ -106,17 +104,17 @@
             <span class="order-rank">{{ position + 1 }}</span>
             <span class="order-name">{{ targetLabels[pos] ?? `#${pos + 1}` }}</span>
             <span class="order-actions">
-              <n-button text size="tiny" :disabled="position === 0" @click="moveOrder(index, position, -1)">
-                <n-icon :component="ArrowUp" />
-              </n-button>
-              <n-button
+              <Button text size="small" :disabled="position === 0" @click="moveOrder(index, position, -1)">
+                <ArrowUp :size="14" />
+              </Button>
+              <Button
                 text
-                size="tiny"
+                size="small"
                 :disabled="position === rule.target_order.length - 1"
                 @click="moveOrder(index, position, 1)"
               >
-                <n-icon :component="ArrowDown" />
-              </n-button>
+                <ArrowDown :size="14" />
+              </Button>
             </span>
           </div>
         </div>
@@ -128,20 +126,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { NButton, NIcon, NTag, NTimePicker } from 'naive-ui';
-import { Plus as Add, Trash2 as TrashOutline, ArrowUp, ArrowDown } from 'lucide-vue-next';
+import Button from 'primevue/button';
+import Tag from 'primevue/tag';
+import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-vue-next';
 import {
   defaultTargetOrder,
   END_OF_DAY_HHMM,
   findActiveRuleIndex,
   getZonedParts,
-  hhmmToTimeValue,
   isEndOfDayHHmm,
   isIanaTimezone,
   isValidTargetOrder,
   repairTargetOrder,
   ruleCrossesMidnight,
-  timeValueToHHmm,
   type TimePriorityTimeRule,
   type ZonedParts,
 } from '@/utils/time-priority';
@@ -237,6 +234,14 @@ function removeRule(index: number) {
 
 function updateRule(index: number, patch: Partial<TimePriorityTimeRule>) {
   commit(props.rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+}
+
+function updateTime(index: number, field: 'start' | 'end', event: Event) {
+  if (!(event.target instanceof HTMLInputElement)) return;
+  // Preserve the previous picker's fallback when the time is cleared.
+  const value = event.target.value || '00:00';
+  if (!event.target.value) event.target.value = value;
+  updateRule(index, { [field]: value });
 }
 
 function toggleDay(ruleIndex: number, day: number) {
@@ -387,6 +392,15 @@ function moveOrder(ruleIndex: number, position: number, direction: -1 | 1) {
   width: 110px;
 }
 
+input.time-picker {
+  background: var(--p-form-field-background, var(--color-neutral-0));
+  color: var(--p-form-field-color, var(--color-text));
+  border: 1px solid var(--p-form-field-border-color, var(--color-neutral-300));
+  border-radius: var(--p-form-field-border-radius, 6px);
+  padding: 4px 8px;
+  font: inherit;
+}
+
 .end-control {
   display: flex;
   align-items: center;
@@ -439,7 +453,7 @@ function moveOrder(ruleIndex: number, position: number, direction: -1 | 1) {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--n-color-primary, var(--color-success));
+  background: var(--p-primary-color, var(--color-success));
   color: var(--color-neutral-0);
   font-size: 10px;
   font-weight: 600;

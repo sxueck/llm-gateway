@@ -353,13 +353,13 @@ export function getZonedParts(date: Date, timeZone: string): ZonedParts | null {
   return { day, minutes: hour * 60 + minute };
 }
 
-/** "HH:mm" → naive-ui n-time-picker 的时间戳值（本地时区的固定日期）。 */
+/** "HH:mm" → 固定日期上的本地时间戳。 */
 export function hhmmToTimeValue(hhmm: string): number {
   const minutes = parseHHmm(hhmm) ?? 0;
   return new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60).getTime();
 }
 
-/** naive-ui n-time-picker 的时间戳值 → "HH:mm"。 */
+/** 本地时间戳 → "HH:mm"。 */
 export function timeValueToHHmm(value: number | null): string {
   if (typeof value !== 'number' || Number.isNaN(value)) return '00:00';
   const date = new Date(value);

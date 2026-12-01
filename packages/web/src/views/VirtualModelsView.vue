@@ -1,162 +1,146 @@
 <template>
   <div class="virtual-models-view">
-    <n-space vertical :size="24">
+    <div class="view-stack">
       <PageHeader
         eyebrow="MODEL MANAGEMENT"
         :title="t('virtualModels.title')"
         :subtitle="t('virtualModels.pageSubtitle')"
       >
         <template #actions>
-          <n-button type="primary" size="small" @click="handleCreateModalOpen">
-            <template #icon>
-              <n-icon><AddOutline /></n-icon>
-            </template>
+          <Button size="small" @click="handleCreateModalOpen">
+            <Plus :size="14" aria-hidden="true" />
             {{ t('virtualModels.addVirtualModel') }}
-          </n-button>
-          <n-button size="small" @click="handleRefresh">
-            <template #icon>
-              <n-icon><RefreshOutline /></n-icon>
-            </template>
+          </Button>
+          <Button size="small" severity="secondary" @click="handleRefresh">
+            <RefreshCw :size="14" aria-hidden="true" />
             {{ t('common.refresh') }}
-          </n-button>
+          </Button>
         </template>
       </PageHeader>
 
       <div v-if="loading" class="loading-state">
-        <n-spin size="large" />
+        <ProgressSpinner aria-hidden="true" />
       </div>
 
       <div v-else-if="configs.length === 0" class="empty-state">
         <Empty :description="t('virtualModels.empty')">
           <template #extra>
-            <n-button size="small" @click="handleCreateModalOpen">
-              {{ t('virtualModels.createFirst') }}
-            </n-button>
+            <Button size="small" @click="handleCreateModalOpen">{{ t('virtualModels.createFirst') }}</Button>
           </template>
         </Empty>
       </div>
 
       <template v-else>
-        <n-grid x-gap="16" y-gap="16" cols="1 640:2 960:3 1280:4" responsive="screen">
-          <n-grid-item v-for="config in paginatedConfigs" :key="config.id">
-            <RoutingConfigCard
-              :config="config"
-              :providers="providerStore.providers"
-              :models="modelStore.models"
-              :routing-status="getConfigStatus(config.id)"
-              @edit="handleEdit"
-              @preview="handlePreview"
-              @delete="handleDelete"
-            />
-          </n-grid-item>
-        </n-grid>
+        <div class="config-grid">
+          <RoutingConfigCard
+            v-for="config in paginatedConfigs"
+            :key="config.id"
+            :config="config"
+            :providers="providerStore.providers"
+            :models="modelStore.models"
+            :routing-status="getConfigStatus(config.id)"
+            @edit="handleEdit"
+            @preview="handlePreview"
+            @delete="handleDelete"
+          />
+        </div>
 
         <div class="pagination-bar">
           <span class="pagination-total">{{ t('common.totalCount', { count: configs.length }) }}</span>
-          <n-space align="center" :size="12" wrap>
-            <n-select
-              v-model:value="pageSize"
+          <div class="pagination-controls">
+            <Select
+              v-model="pageSize"
               :options="pageSizeOptions"
+              option-label="label"
+              option-value="value"
               size="small"
               class="page-size-select"
+              :aria-label="t('virtualModels.perPage', { count: pageSize })"
             />
-            <n-pagination
-              v-model:page="currentPage"
-              :page-size="pageSize"
-              :item-count="configs.length"
-              size="small"
-              :show-size-picker="false"
+            <Paginator
+              :first="(currentPage - 1) * pageSize"
+              :rows="pageSize"
+              :total-records="configs.length"
+              :template="'PrevPageLink PageLinks NextPageLink'"
+              @page="(e: any) => { currentPage = e.page + 1 }"
             />
-          </n-space>
+          </div>
         </div>
       </template>
-    </n-space>
+    </div>
 
-    <n-modal
-      v-model:show="showCreateModal"
-      preset="card"
-      :title="editingId ? t('virtualModels.editVirtualModel') : t('virtualModels.addVirtualModel')"
+    <Dialog
+      :visible="showCreateModal"
+      modal
       class="virtual-model-modal"
-      :style="{ width: '1000px', maxWidth: '92vw', maxHeight: '90vh' }"
-      :segmented="{
-        content: 'soft',
-        footer: 'soft'
-      }"
+      :style="{ width: '1000px', maxWidth: 'calc(100% - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }"
+      :content-style="{ display: 'flex', minHeight: 0, padding: 0, overflow: 'hidden' }"
+      :closable="!saving"
+      :dismissable-mask="!saving"
+      :close-on-escape="!saving"
+      @update:visible="(v: boolean) => { if (!saving) showCreateModal = v }"
     >
-        <div class="modal-content-wrapper-no-padding">
-          <RoutingConfigEditor
-            v-model:config-type="configType"
-            v-model:form-value="formValue"
-            :provider-options="providerOptions"
-            :get-model-options-by-provider="getModelOptionsByProvider"
-            :status-code-options="statusCodeOptions"
-            @save="handleSave"
-            @cancel="handleCancel"
-            :saving="saving"
-            :is-editing="!!editingId"
-          />
-        </div>
-      </n-modal>
+      <template #header="{ headerId }">
+        <h2 :id="headerId" class="dialog-title">
+          {{ editingId ? t('virtualModels.editVirtualModel') : t('virtualModels.addVirtualModel') }}
+        </h2>
+      </template>
+      <RoutingConfigEditor
+        v-model:config-type="configType"
+        v-model:form-value="formValue"
+        :provider-options="providerOptions"
+        :get-model-options-by-provider="getModelOptionsByProvider"
+        :status-code-options="statusCodeOptions"
+        @save="handleSave"
+        @cancel="handleCancel"
+        :saving="saving"
+        :is-editing="!!editingId"
+      />
+    </Dialog>
 
-    <n-modal
-      v-model:show="showPreviewModal"
-      preset="card"
-      :title="t('virtualModels.preview')"
+    <Dialog
+      :visible="showPreviewModal"
+      modal
       class="preview-modal"
-      :style="{ width: '700px', maxWidth: '92vw', maxHeight: '85vh' }"
-      :segmented="{
-        content: 'soft',
-        footer: 'soft'
-      }"
+      :style="{ width: '700px', maxWidth: '92vw' }"
+      @update:visible="(v: boolean) => { showPreviewModal = v }"
     >
+      <template #header="{ headerId }">
+        <h2 :id="headerId" class="dialog-title">{{ t('virtualModels.preview') }}</h2>
+      </template>
       <div class="modal-content-wrapper">
-        <div class="code-preview">
-          <n-code :code="previewConfig" />
-        </div>
+        <pre class="code-preview">{{ previewConfig }}</pre>
       </div>
       <template #footer>
-        <n-space justify="end">
-          <n-button @click="showPreviewModal = false">{{ t('common.close') }}</n-button>
-          <n-button type="primary" @click="handleCopyConfig">
-            <template #icon>
-              <n-icon><CopyOutline /></n-icon>
-            </template>
+        <div class="dialog-footer">
+          <Button severity="secondary" @click="showPreviewModal = false">{{ t('common.close') }}</Button>
+          <Button @click="handleCopyConfig">
+            <Copy :size="14" aria-hidden="true" />
             {{ t('virtualModels.copyConfig') }}
-          </n-button>
-        </n-space>
+          </Button>
+        </div>
       </template>
-    </n-modal>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  useMessage,
-  NSpace,
-  NButton,
-  NIcon,
-  NModal,
-  NCode,
-  NGrid,
-  NGridItem,
-  NSpin,
-  NPagination,
-  NSelect,
-} from 'naive-ui';
-import { Empty } from '@/components/ui/empty'
-import {
-  Plus as AddOutline,
-  RefreshCw as RefreshOutline,
-  Copy as CopyOutline,
-} from 'lucide-vue-next';
+import Button from 'primevue/button';
+import { Plus, RefreshCw, Copy } from 'lucide-vue-next';
+import Dialog from 'primevue/dialog';
+import Select from 'primevue/select';
+import Paginator from 'primevue/paginator';
+import ProgressSpinner from 'primevue/progressspinner';
+import { Empty } from '@/components/ui/empty';
 import { useProviderStore } from '@/stores/provider';
 import { useModelStore } from '@/stores/model';
 import { configApi, type RoutingStatusResponse } from '@/api/config';
 import RoutingConfigEditor from '@/components/RoutingConfigEditor.vue';
 import RoutingConfigCard from '@/components/RoutingConfigCard.vue';
 import PageHeader from '@/components/PageHeader.vue';
+import { useNotify } from '@/composables/useNotify';
 import { copyToClipboard } from '@/utils/common';
 import {
   normalizeTimeRules,
@@ -165,7 +149,7 @@ import {
 } from '@/utils/time-priority';
 import { createDefaultVirtualModelForm, type VirtualModelFormValue, type RoutingConfigType } from '@/types/virtual-model';
 
-const message = useMessage();
+const notify = useNotify();
 const { t } = useI18n();
 const providerStore = useProviderStore();
 const modelStore = useModelStore();
@@ -299,7 +283,7 @@ async function handleSave() {
         config: config,
         virtualModelName: formValue.value.virtualModelName,
       });
-      message.success(t('virtualModels.updated'));
+      notify.success(t('virtualModels.updated'));
     } else {
       const result = await configApi.createRoutingConfig({
         name: formValue.value.virtualModelName,
@@ -311,9 +295,9 @@ async function handleSave() {
       });
 
       if (result.virtualModel) {
-        message.success(t('virtualModels.createdNamed', { name: result.virtualModel.name }));
+        notify.success(t('virtualModels.createdNamed', { name: result.virtualModel.name }));
       } else {
-        message.success(t('virtualModels.created'));
+        notify.success(t('virtualModels.created'));
       }
     }
 
@@ -322,7 +306,7 @@ async function handleSave() {
     await loadConfigs();
     await modelStore.fetchModels();
   } catch (error: any) {
-    message.error(error.message);
+    notify.error(error.message);
   } finally {
     saving.value = false;
   }
@@ -368,15 +352,20 @@ function handlePreview(row: any) {
 async function handleDelete(id: string) {
   try {
     await configApi.deleteRoutingConfig(id);
-    message.success(t('virtualModels.deleted'));
+    notify.success(t('virtualModels.deleted'));
     await loadConfigs();
   } catch (error: any) {
-    message.error(error.message);
+    notify.error(error.message);
   }
 }
 
-function handleCopyConfig() {
-  copyToClipboard(previewConfig.value);
+async function handleCopyConfig() {
+  try {
+    await copyToClipboard(previewConfig.value);
+    notify.success(t('messages.copied'));
+  } catch {
+    notify.error(t('messages.copyFailed'));
+  }
 }
 
 function resetForm() {
@@ -396,7 +385,7 @@ async function loadConfigs() {
         targetCount: c.config.targets?.length || 0,
       }));
   } catch (error: any) {
-    message.error(error.message);
+    notify.error(error.message);
   } finally {
     loading.value = false;
   }
@@ -498,25 +487,60 @@ onUnmounted(() => {
   max-height: 420px;
   overflow: auto;
 }
-.virtual-model-modal :deep(.n-card__content),
-.preview-modal :deep(.n-card__content) {
-  padding: 0;
-  overflow: hidden;
+.config-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+@media (min-width: 640px) { .config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 960px) { .config-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .config-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+.view-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }
 
-.modal-content-wrapper-no-padding {
-  height: auto;
-  max-height: calc(90vh - 140px);
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.code-preview {
+  margin: 0;
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.preview-modal :deep(.p-dialog-content) {
+  padding: 0 20px;
+  flex-grow: 1;
   overflow: hidden;
 }
 
 .modal-content-wrapper {
   max-height: calc(85vh - 180px);
-  padding: 16px 20px;
+  padding: 16px 0;
 }
 
-.virtual-model-modal :deep(.n-card__footer),
-.preview-modal :deep(.n-card__footer) {
+.preview-modal :deep(.p-dialog-footer) {
   padding: 12px 20px;
   border-top: 1px solid var(--color-neutral-200);
   background: var(--color-neutral-0);

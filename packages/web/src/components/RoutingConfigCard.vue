@@ -1,53 +1,46 @@
 <template>
-  <n-card class="routing-card" :class="`type-${config.type}`" hoverable size="small">
-    <template #header>
+  <Card class="routing-card" :class="`type-${config.type}`" :pt="{ root: { class: 'routing-card-root' }, body: { class: 'routing-card-body' } }">
+    <template #title>
       <div class="card-header">
         <div class="header-main">
-          <n-text strong class="config-name">{{ config.name }}</n-text>
-          <n-tag :type="typeConfig.tagType" size="small" round :bordered="false">
-            {{ typeConfig.label }}
-          </n-tag>
+          <span class="config-name">{{ config.name }}</span>
+          <Tag :severity="typeConfig.tagSeverity" class="type-tag" rounded>{{ typeConfig.label }}</Tag>
         </div>
-        <n-text depth="3" class="config-desc" v-if="config.description">
-          {{ config.description }}
-        </n-text>
+        <span v-if="config.description" class="config-desc">{{ config.description }}</span>
       </div>
     </template>
-    
-    <template #header-extra>
-      <div class="card-actions">
-        <n-tooltip trigger="hover">
-          <template #trigger>
-            <n-button text size="small" @click="$emit('preview', config)">
-              <template #icon>
-                <n-icon><CodeOutline /></n-icon>
-              </template>
-            </n-button>
-          </template>
-          {{ t('virtualModels.viewConfig') }}
-        </n-tooltip>
-        <n-tooltip trigger="hover">
-          <template #trigger>
-            <n-button text size="small" @click="$emit('edit', config)">
-              <template #icon>
-                <n-icon><CreateOutline /></n-icon>
-              </template>
-            </n-button>
-          </template>
-          {{ t('common.edit') }}
-        </n-tooltip>
-        <n-popconfirm @positive-click="$emit('delete', config.id)">
-          <template #trigger>
-            <n-button text type="error" size="small">
-              <template #icon>
-                <n-icon><TrashOutline /></n-icon>
-              </template>
-            </n-button>
-          </template>
-          {{ t('virtualModels.deleteThis') }}
-        </n-popconfirm>
-      </div>
-    </template>
+
+    <template #content>
+    <div class="card-actions">
+      <Button
+        v-tooltip.top="t('virtualModels.viewConfig')"
+        text
+        rounded
+        size="small"
+        :aria-label="t('virtualModels.viewConfig')"
+        @click="$emit('preview', config)">
+        <Code :size="14" aria-hidden="true" />
+      </Button>
+      <Button
+        v-tooltip.top="t('common.edit')"
+        text
+        rounded
+        size="small"
+        :aria-label="t('common.edit')"
+        @click="$emit('edit', config)">
+        <Pencil :size="14" aria-hidden="true" />
+      </Button>
+      <Button
+        v-tooltip.top="t('virtualModels.deleteThis')"
+        text
+        rounded
+        severity="danger"
+        size="small"
+        :aria-label="t('virtualModels.deleteThis')"
+        @click="confirmDelete($event)">
+        <Trash2 :size="14" aria-hidden="true" />
+      </Button>
+    </div>
 
     <div class="card-body">
       <div v-if="config.type === 'fallback'" class="strategy-view fallback-view">
@@ -59,33 +52,29 @@
             class="target-item fallback-item"
           >
             <div class="target-icon">
-              <n-icon v-if="index === 0" :color="primaryColor.base"><CheckmarkCircle /></n-icon>
-              <n-icon v-else :color="warningColor.base"><AlertCircleOutline /></n-icon>
+              <CheckmarkCircle v-if="index === 0" class="target-icon-svg is-primary" aria-hidden="true" />
+              <AlertCircleOutline v-else class="target-icon-svg is-warning" aria-hidden="true" />
             </div>
             <div class="target-content">
               <div class="target-main target-main-split">
                 <div class="target-identity">
-                  <n-tag size="tiny" :bordered="false" class="provider-tag">
+                  <Tag class="provider-tag" rounded>
                     {{ target.providerName }}
-                  </n-tag>
+                  </Tag>
                   <span class="model-name">{{ target.modelName }}</span>
                 </div>
                 <div class="target-main-side" v-if="getTargetStatus(target)">
-                  <n-tag
-                    size="tiny"
-                    :type="getCircuitStateType(getTargetStatus(target)!.circuitState)"
-                    class="status-badge"
-                  >
+                  <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
                     {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
-                  </n-tag>
-                  <n-tag
+                  </Tag>
+                  <Tag
                     v-if="getTargetStatus(target)!.isAnonymousAffinitySelected"
-                    size="tiny"
-                    type="info"
+                    severity="info"
                     class="status-badge is-secondary"
+                    rounded
                   >
                     {{ t('virtualModels.selectedThisWindow') }}
-                  </n-tag>
+                  </Tag>
                 </div>
               </div>
               <div class="target-meta" v-if="index > 0 && target.onStatusCodes?.length">
@@ -110,40 +99,34 @@
           <div class="lb-info">
             <div class="target-main target-main-split">
               <div class="target-identity">
-                <n-tag size="tiny" :bordered="false" class="provider-tag">
+                <Tag class="provider-tag" rounded>
                   {{ target.providerName }}
-                </n-tag>
+                </Tag>
                 <span class="model-name">{{ target.modelName }}</span>
               </div>
               <div class="target-main-side">
                 <div class="target-status-inline" v-if="getTargetStatus(target)">
-                  <n-tag
-                    size="tiny"
-                    :type="getCircuitStateType(getTargetStatus(target)!.circuitState)"
-                    class="status-badge"
-                  >
+                  <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
                     {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
-                  </n-tag>
-                  <n-tag
+                  </Tag>
+                  <Tag
                     v-if="getTargetStatus(target)!.isAnonymousAffinitySelected"
-                    size="tiny"
-                    type="info"
+                    severity="info"
                     class="status-badge is-secondary"
+                    rounded
                   >
                     {{ t('virtualModels.selectedThisWindow') }}
-                  </n-tag>
+                  </Tag>
                 </div>
                 <span class="weight-label">{{ (target.weight * 100).toFixed(0) }}%</span>
               </div>
             </div>
           </div>
-          <n-progress
-            type="line"
-            :percentage="Math.round(target.weight * 100)"
-            :show-indicator="false"
-            :height="4"
-            :color="getWeightColor(target.weight)"
-            processing
+          <ProgressBar
+            :value="Math.round(target.weight * 100)"
+            :show-value="false"
+            class="weight-bar"
+            :pt="{ value: { style: { background: getWeightColor(target.weight) } } }"
           />
           <div class="target-subline" v-if="getBoundSessionCount(target) > 0">
             {{ t('virtualModels.boundSessions', { count: getBoundSessionCount(target) }) }}
@@ -160,27 +143,23 @@
           <div class="target-content">
             <div class="target-main target-main-split">
               <div class="target-identity">
-                <n-tag size="tiny" :bordered="false" class="provider-tag">
+                <Tag class="provider-tag" rounded>
                   {{ target.providerName }}
-                </n-tag>
+                </Tag>
                 <span class="model-name">{{ target.modelName }}</span>
               </div>
               <div class="target-main-side" v-if="getTargetStatus(target)">
-                <n-tag
-                  size="tiny"
-                  :type="getCircuitStateType(getTargetStatus(target)!.circuitState)"
-                  class="status-badge"
-                >
+                <Tag :severity="getCircuitStateSeverity(getTargetStatus(target)!.circuitState)" class="status-badge" rounded>
                   {{ getCircuitStateLabel(getTargetStatus(target)!.circuitState) }}
-                </n-tag>
-                <n-tag
-                  v-if="getTargetStatus(target)!.isAnonymousAffinitySelected"
-                  size="tiny"
-                  type="info"
-                  class="status-badge is-secondary"
-                >
+                </Tag>
+                <Tag
+                    v-if="getTargetStatus(target)!.isAnonymousAffinitySelected"
+                    severity="info"
+                    class="status-badge is-secondary"
+                    rounded
+                  >
                   {{ t('virtualModels.selectedThisWindow') }}
-                </n-tag>
+                </Tag>
               </div>
             </div>
             <div class="target-subline" v-if="getBoundSessionCount(target) > 0">
@@ -190,15 +169,15 @@
           <div class="priority-badge" v-if="config.type === 'time_priority'">P{{ index + 1 }}</div>
         </div>
         <div class="strategy-meta" v-if="config.type === 'affinity'">
-          <n-icon><TimeOutline /></n-icon>
+          <TimeOutline aria-hidden="true" />
           <span>{{ t('virtualModels.affinityTtl', { seconds: (config.config.strategy.affinityTTL > 0 ? config.config.strategy.affinityTTL : DEFAULT_AFFINITY_TTL_MS) / 1000 }) }}</span>
         </div>
         <div class="strategy-meta" v-if="config.type === 'hash'">
-          <n-icon><KeyOutline /></n-icon>
+          <KeyOutline aria-hidden="true" />
           <span>{{ t('virtualModels.hashSource', { source: config.config.strategy.hashSource }) }}</span>
         </div>
         <div class="strategy-meta" v-if="config.type === 'time_priority'">
-          <n-icon><TimeOutline /></n-icon>
+          <TimeOutline aria-hidden="true" />
           <span>
             {{ t('virtualModels.timePriorityTimezone', { tz: config.config.strategy?.timezone || 'UTC' }) }}
             · {{ t('virtualModels.timePriorityRulesCount', { count: timeRules.length }) }}
@@ -217,31 +196,32 @@
             </span>
           </div>
           <div class="rule-order">
-            <n-tag
+            <Tag
               v-for="(pos, position) in rule.target_order"
               :key="`${ruleIndex}-${pos}`"
-              size="tiny"
-              :bordered="false"
               class="order-chip"
+              rounded
             >
               {{ position + 1 }}. {{ ruleTargetLabel(pos) }}
-            </n-tag>
+            </Tag>
           </div>
         </div>
       </div>
     </div>
-  </n-card>
+    </template>
+  </Card>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { 
-  NCard, NTag, NText, NIcon, NButton, NTooltip, NPopconfirm, 
-  NProgress 
-} from 'naive-ui';
-import {
-  Code as CodeOutline, Pencil as CreateOutline, Trash2 as TrashOutline,
+import Card from 'primevue/card';
+import Tag from 'primevue/tag';
+import Button from 'primevue/button';
+import ProgressBar from 'primevue/progressbar';
+import vTooltip from 'primevue/tooltip';
+import { useConfirm } from 'primevue/useconfirm';
+import { Code, Pencil, Trash2,
   CircleCheck as CheckmarkCircle, CircleAlert as AlertCircleOutline,
   Clock as TimeOutline, Key as KeyOutline
 } from 'lucide-vue-next';
@@ -257,22 +237,37 @@ const props = defineProps<{
   routingStatus?: RoutingTargetStatus[];
 }>();
 
-defineEmits(['edit', 'preview', 'delete']);
+const emit = defineEmits(['edit', 'preview', 'delete']);
 
 const { t } = useI18n();
+const confirm = useConfirm();
+
+// 用户确认后才通知父组件删除。
+function confirmDelete(event: Event) {
+  confirm.require({
+    target: event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined,
+    header: t('common.delete'),
+    message: t('virtualModels.deleteThis'),
+    acceptLabel: t('common.delete'),
+    rejectLabel: t('common.cancel'),
+    acceptProps: { severity: 'danger' },
+    defaultFocus: 'reject',
+    accept: () => { emit('delete', props.config.id) }
+  });
+}
 
 // 后端未配置 affinityTTL 时的回退值：与 EXPLICIT_AFFINITY_IDLE_TTL_MS 默认值（60 分钟）保持一致。
 const DEFAULT_AFFINITY_TTL_MS = 3_600_000;
 
 const typeConfig = computed(() => {
   const map: Record<string, any> = {
-    'loadbalance': { label: t('virtualModels.typeLoadBalance'), tagType: 'info' },
-    'fallback': { label: t('virtualModels.typeFallback'), tagType: 'warning' },
-    'hash': { label: t('virtualModels.typeHash'), tagType: 'success' },
-    'affinity': { label: t('virtualModels.typeAffinity'), tagType: 'error' },
-    'time_priority': { label: t('virtualModels.typeTimePriority'), tagType: 'info' }
+    'loadbalance': { label: t('virtualModels.typeLoadBalance'), tagSeverity: 'info' },
+    'fallback': { label: t('virtualModels.typeFallback'), tagSeverity: 'warn' },
+    'hash': { label: t('virtualModels.typeHash'), tagSeverity: 'success' },
+    'affinity': { label: t('virtualModels.typeAffinity'), tagSeverity: 'danger' },
+    'time_priority': { label: t('virtualModels.typeTimePriority'), tagSeverity: 'info' }
   };
-  return map[props.config.type] || { label: props.config.type, tagType: 'default' };
+  return map[props.config.type] || { label: props.config.type, tagSeverity: 'secondary' };
 });
 
 function getTargetKey(target: any): string {
@@ -293,12 +288,12 @@ function getBoundSessionCount(target: any): number {
   return getTargetStatus(target)?.boundSessionCount ?? 0;
 }
 
-function getCircuitStateType(state: string): 'success' | 'error' | 'warning' {
+function getCircuitStateSeverity(state: string): 'success' | 'danger' | 'warn' {
   switch (state) {
     case 'OPEN':
-      return 'error';
+      return 'danger';
     case 'HALF_OPEN':
-      return 'warning';
+      return 'warn';
     case 'CLOSED':
     default:
       return 'success';
@@ -370,19 +365,26 @@ function getWeightColor(weight: number) {
 </script>
 
 <style scoped>
-.routing-card {
+.routing-card-root {
   height: 100%;
   display: flex;
   flex-direction: column;
-  transition: all 0.3s ease;
   border-radius: 12px;
   border: 1px solid rgba(239, 239, 245, 1);
+  box-shadow: none;
+  transition: all 0.3s ease;
+}
+
+.routing-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .routing-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  border-color: var(--n-color-target);
 }
 
 .type-fallback:hover { border-color: color-mix(in srgb, var(--color-warning) 30%, transparent); }
@@ -417,12 +419,34 @@ function getWeightColor(weight: number) {
 
 .card-actions {
   display: flex;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
 .card-body {
-  padding-top: 8px;
-  flex: 1;
+  padding-top: 4px;
+}
+
+.target-icon-svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.target-icon-svg.is-primary { color: var(--color-primary); }
+.target-icon-svg.is-warning { color: var(--color-warning); }
+
+.weight-bar {
+  height: 4px;
+}
+
+:deep(.type-tag) { font-size: 12px; }
+:deep(.status-badge),
+:deep(.order-chip) { font-size: 10px; }
+:deep(.provider-tag) {
+  background: var(--color-neutral-50);
+  color: var(--color-neutral-700);
+  font-size: 11px;
 }
 
 .fallback-view {
