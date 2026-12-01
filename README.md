@@ -6,7 +6,7 @@ LLM Gateway 是一个带 Web 控制台的自托管 LLM 网关，用于统一接�
 
 [快速开始](#快速开始) · [第一次调用](#第一次调用) · [文档](#文档)
 
-![LLM Gateway 仪表盘](https://github.com/user-attachments/assets/a69d7e89-5225-4c2e-bae3-d11faddc9b56)
+![LLM Gateway 运行总览](docs/assets/dashboard.png)
 
 ## 核心能力
 

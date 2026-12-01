@@ -6,7 +6,7 @@ LLM Gateway is a self-hosted LLM gateway with a web console for connecting model
 
 [Quick start](#quick-start) · [Make your first request](#make-your-first-request) · [Documentation](#documentation)
 
-![LLM Gateway dashboard](https://github.com/user-attachments/assets/a69d7e89-5225-4c2e-bae3-d11faddc9b56)
+![LLM Gateway dashboard](docs/assets/dashboard.png)
 
 ## Core features
 
