@@ -2,13 +2,12 @@ import { createRenderer, nextTick, ssrContextKey } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ login: vi.fn(), push: vi.fn(), success: vi.fn(), error: vi.fn() }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+vi.mock('vue-router', () => ({ RouterLink: {}, useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ login: mocks.login }) }))
 vi.mock('@/composables/useSystemConfig', () => ({ useSystemConfig: () => ({ allowRegistration: false }) }))
-vi.mock('naive-ui', () => ({
-  useMessage: () => ({ success: mocks.success, error: mocks.error }),
-  NForm: {}, NFormItem: {}, NInput: {}, NButton: {}, NSpace: {}, NIcon: {},
+vi.mock('@/composables/useNotify', () => ({
+  useNotify: () => ({ success: mocks.success, error: mocks.error }),
 }))
 
 import LoginView from './LoginView.vue'
@@ -34,7 +33,7 @@ describe('login success transition', () => {
     app.provide(ssrContextKey, { modules: new Set() })
     app.mount({ children: [] })
     const state = (app as any)._instance.setupState
-    state.formRef = { validate: vi.fn().mockResolvedValue(undefined) }
+    state.formValue = { username: 'user', password: 'password' }
     const pending = state.handleLogin()
     await vi.waitFor(() => expect(state.loginSucceeded).toBe(true))
     await state.handleLogin()

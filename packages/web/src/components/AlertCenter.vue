@@ -1,44 +1,61 @@
 <template>
-  <n-popover
-    trigger="click"
-    placement="bottom-end"
-    :width="380"
-    raw
-    :show="visible"
-    @update:show="visible = $event"
+  <!--
+    铃铛 + 角标走 PrimeVue OverlayBadge；面板走 Popover（点击铃铛 toggle、点外部 / Esc 关闭、
+    内容变化时自动重新对齐）。Popover 内部自己管理显隐，这里只同步 aria-expanded。
+  -->
+  <OverlayBadge
+    class="alert-bell"
+    :class="{ 'alert-bell--empty': alerts.length === 0 }"
+    :value="badgeValue"
+    :severity="hasError ? 'danger' : 'warn'"
+    size="small"
   >
-    <template #trigger>
-      <n-badge
-        :value="alerts.length"
-        :max="99"
-        :show="alerts.length > 0"
-        :type="hasError ? 'error' : 'warning'"
-        :offset="[-2, 4]"
-      >
-        <n-button circle quaternary class="alert-btn" :aria-label="t('alerts.title')">
-          <template #icon>
-            <n-icon size="20"><MailOutline /></n-icon>
-          </template>
-        </n-button>
-      </n-badge>
-    </template>
+    <Button
+      class="alert-btn"
+      variant="text"
+      severity="secondary"
+      rounded
+      aria-haspopup="dialog"
+      :aria-expanded="visible"
+      :aria-label="t('alerts.title')"
+      @click="toggle"
+    >
+      <Mail :size="16" :stroke-width="1.5" aria-hidden="true" />
+    </Button>
+  </OverlayBadge>
 
+  <Popover
+    ref="popover"
+    :dt="popoverTokens"
+    :aria-label="t('alerts.title')"
+    @show="visible = true"
+    @hide="visible = false"
+  >
     <div class="alert-panel">
       <div class="alert-panel__head">
         <span class="alert-panel__title">{{ t('alerts.title') }}</span>
         <span class="alert-panel__actions">
-          <n-button
-            text
-            size="tiny"
-            :disabled="alerts.length === 0"
-            :loading="marking"
+          <Button
+            size="small"
+            variant="text"
+            severity="secondary"
+            :disabled="alerts.length === 0 || marking"
             @click="markAllRead"
           >
-            {{ t('alerts.markAllRead') }}
-          </n-button>
-          <n-button text size="tiny" :loading="loading" @click="load">
-            {{ t('alerts.refresh') }}
-          </n-button>
+            <LoaderCircle v-if="marking" :size="12" class="spin" aria-hidden="true" />
+            <span>{{ t('alerts.markAllRead') }}</span>
+          </Button>
+          <Button
+            size="small"
+            variant="text"
+            severity="secondary"
+            :disabled="loading"
+            @click="load"
+          >
+            <LoaderCircle v-if="loading" :size="12" class="spin" aria-hidden="true" />
+            <RefreshCw v-else :size="12" aria-hidden="true" />
+            <span>{{ t('alerts.refresh') }}</span>
+          </Button>
         </span>
       </div>
 
@@ -66,33 +83,46 @@
         {{ t('alerts.checkedAt', { time: checkedAtText }) }}
       </div>
     </div>
-  </n-popover>
+  </Popover>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { NBadge, NButton, NIcon, NPopover, useMessage } from 'naive-ui';
-import { Mail as MailOutline } from 'lucide-vue-next';
 import { useI18n } from 'vue-i18n';
+import Button from 'primevue/button';
+import OverlayBadge from 'primevue/overlaybadge';
+import Popover from 'primevue/popover';
+import { LoaderCircle, Mail, RefreshCw } from 'lucide-vue-next';
 import { alertsApi, type SystemAlert } from '@/api/alerts';
+import { useNotify } from '@/composables/useNotify';
 
 const { t, te } = useI18n();
-const message = useMessage();
+const notify = useNotify();
 
 /** 与后端采集周期解耦：铃铛只是快照，60s 足够察觉环境漂移又不会盯着 Docker 打转。 */
 const POLL_INTERVAL_MS = 60_000;
 
-const alerts = ref<SystemAlert[]>([]);
+const popover = ref<InstanceType<typeof Popover> | null>(null);
 const visible = ref(false);
+const alerts = ref<SystemAlert[]>([]);
 const loading = ref(false);
 const marking = ref(false);
 const loadError = ref(false);
 const checkedAt = ref<number>(0);
 
 const hasError = computed(() => alerts.value.some(alert => alert.level === 'error'));
+// Badge 没有 max 开关：超过 99 与原来 n-badge 的 max=99 一样显示 99+
+const badgeValue = computed(() => (alerts.value.length > 99 ? '99+' : String(alerts.value.length)));
 const checkedAtText = computed(() =>
   checkedAt.value ? new Date(checkedAt.value).toLocaleTimeString() : '--:--:--',
 );
+
+// Popover 默认 0.75rem 内边距；面板的表头 / 列表 / 页脚自己排版并贴边，这里归零
+const popoverTokens = { content: { padding: '0' } };
+
+function toggle(event: Event) {
+  popover.value?.toggle(event);
+}
 
 async function load() {
   loading.value = true;
@@ -118,7 +148,7 @@ async function markAllRead() {
     await load();
   } catch (error) {
     console.warn('标记告警已读失败', error);
-    message.error(t('alerts.markReadFailed'));
+    notify.error(t('alerts.markReadFailed'));
   } finally {
     marking.value = false;
   }
@@ -157,14 +187,33 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* 与顶栏其它按钮（MainLayout .bare / .lang-btn）同为 28px */
 .alert-btn {
-  width: 40px;
-  height: 40px;
-  color: var(--color-neutral-700);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--color-neutral-600);
 }
 
-.alert-btn:hover {
-  background-color: rgba(0, 0, 0, 0.04);
+/* 默认 translate(50%, -50%) 会让 20px 角标探出 46px 顶栏 1px，收进一点 */
+.alert-bell :deep(.p-badge) {
+  transform: translate(25%, -20%);
+}
+
+/* Badge 语义色默认取 Aura 的 red / orange，对齐到项目语义色 */
+.alert-bell :deep(.p-badge-warn) {
+  background: var(--color-warning);
+  color: var(--color-neutral-0);
+}
+
+.alert-bell :deep(.p-badge-danger) {
+  background: var(--color-error);
+  color: var(--color-neutral-0);
+}
+
+/* Badge 没有 show 开关（空值也渲染外框），无告警时手动隐藏 */
+.alert-bell--empty :deep(.p-badge) {
+  display: none;
 }
 
 .alert-panel {
@@ -172,38 +221,34 @@ onUnmounted(() => {
   max-width: calc(100vw - 32px);
   display: flex;
   flex-direction: column;
-  background: var(--color-neutral-0);
-  border: 1px solid var(--color-neutral-300);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
-  overflow: hidden;
 }
 
 .alert-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--color-neutral-200);
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--color-line);
 }
 
 .alert-panel__title {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--color-title);
+  color: var(--color-ink);
 }
 
 .alert-panel__actions {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
 }
 
 .alert-panel__state {
   padding: 24px 14px;
   text-align: center;
   font-size: 13px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .alert-panel__list {
@@ -215,7 +260,7 @@ onUnmounted(() => {
   display: flex;
   gap: 10px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--color-neutral-50);
+  border-bottom: 1px solid var(--color-fog);
 }
 
 .alert-item:last-child {
@@ -257,13 +302,23 @@ onUnmounted(() => {
 .alert-item__meta {
   margin-top: 2px;
   font-size: 11px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .alert-panel__foot {
   padding: 8px 14px;
-  border-top: 1px solid var(--color-neutral-200);
+  border-top: 1px solid var(--color-line);
   font-size: 11px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

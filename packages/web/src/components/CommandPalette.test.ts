@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn(), go: vi.fn() }) }));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('naive-ui', () => ({ NInput: defineComponent({ render: () => h('input') }) }));
+vi.mock('primevue/inputtext', () => ({ default: defineComponent({ render: () => h('input') }) }));
 vi.mock('@/composables/useNavigation', () => ({
   useNavigation: () => ({
     pages: { value: [

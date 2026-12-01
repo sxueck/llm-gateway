@@ -14,13 +14,14 @@ for (const name of ['zh-CN', 'en-US']) {
 }
 
 const files = [
+  'src/App.vue',
   'src/views/PlaygroundView.vue',
   'src/components/AgentMetricsPanel.vue',
   'src/views/OperationsMonitoringView.vue',
   'src/components/PageHeader.vue',
   'src/layouts/MainLayout.vue',
   'src/components/CommandPalette.vue',
-  'src/components/SectionShell.vue',
+  'src/components/LanguageSwitcher.vue',
   'src/composables/useNavigation.ts',
   'src/components/AlertCenter.vue',
   'src/views/CostAnalysisView.vue',
@@ -41,6 +42,34 @@ const files = [
   'src/views/WorkerPluginsView.vue',
   'src/views/auth/LoginView.vue',
   'src/views/auth/RegisterView.vue',
+  'src/views/TrafficAnalysisView.vue',
+  'src/views/WorkerMonitoringView.vue',
+  'src/views/AgentRunDetailView.vue',
+  'src/views/ExpertRoutingView.vue',
+  'src/views/ExpertRoutingDetailView.vue',
+  'src/views/DatabaseMaintenanceView.vue',
+  'src/views/SettingsView.vue',
+  'src/views/SecuritySettingsView.vue',
+  'src/views/ModelsView.vue',
+  'src/components/BatchModelAdder.vue',
+  'src/components/ProviderOverview.vue',
+  'src/components/ModelPresetSelector.vue',
+  'src/components/ModelAttributesEditor.vue',
+  'src/components/ModelTester.vue',
+  'src/components/ModelSelector.vue',
+  'src/components/ExposureSettings.vue',
+  'src/components/ModelAvailabilityCell.vue',
+  'src/components/RoutingConfigCard.vue',
+  'src/components/RoutingConfigEditor.vue',
+  'src/components/RoutingLogTable.vue',
+  'src/components/RoutingSimulator.vue',
+  'src/components/TimePriorityRulesEditor.vue',
+  'src/components/SessionPolicyForm.vue',
+  'src/components/TierBoard.vue',
+  'src/components/TierModelCard.vue',
+  'src/components/ExpertRoutingStatistics.vue',
+  'src/components/VirtualKeyQuotaButton.vue',
+  'src/components/VirtualKeyQuotaInfo.vue',
 ];
 
 const used = new Map();
@@ -91,6 +120,8 @@ const candidates = {
   'alerts.level.': ['error', 'warning', 'info'],
   'alerts.category.': ['worker', 'cost', 'provider', 'storage'],
   'costAnalysis.prices.sources.': ['direct', 'official', 'mapping', 'approx', 'unknown'],
+  'expertRouting.band.': ['low', 'medium', 'high'],
+  'workerMonitoring.status.': ['queued', 'running', 'completed', 'failed', 'cancelled', 'timed_out', 'budget_exceeded', 'expired'],
 };
 
 function lookup(obj, dotted) {

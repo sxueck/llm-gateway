@@ -1,407 +1,563 @@
 <template>
-  <n-layout has-sider class="app-layout">
-    <aside class="app-sider" :class="{ 'app-sider-collapsed': collapsed }">
-      <div class="brand" :class="{ 'brand-collapsed': collapsed }">
-        <img src="/assets/logo.png" alt="LLM Gateway" class="logo-image" />
-        <span v-if="!collapsed" class="brand-text">LLM Gateway</span>
-      </div>
+  <div class="app" :class="{ 'app--menu-open': menuOpen }">
+    <aside id="app-rail" class="rail">
+      <router-link to="/dashboard" class="brand" @click="menuOpen = false">
+        <img src="/assets/logo.png" alt="" class="brand-logo" />
+        <span class="brand-name">{{ t('layout.appName') }}</span>
+      </router-link>
 
-      <nav class="nav-scroll" :class="{ 'nav-scroll-collapsed': collapsed }">
-        <template v-for="group in groups" :key="group.key">
-          <div v-if="group.label && !collapsed" class="nav-section">{{ group.label }}</div>
+      <nav ref="railNav" class="railnav" :aria-label="t('layout.openNav')">
+        <details
+          v-for="(group, index) in groups"
+          :key="group.key"
+          class="navgroup"
+          :open="isGroupOpen(group.key, index)"
+        >
+          <summary class="navgroup-summary" @click.prevent="toggled[group.key] = !isGroupOpen(group.key, index)">
+            <span class="navgroup-label">
+              {{ group.label }}
+            </span>
+          </summary>
           <router-link
             v-for="entry in group.entries"
             :key="entry.key"
             :to="entry.path"
-            class="nav-item"
-            active-class="nav-item-active"
-            :title="collapsed ? entry.label : undefined"
+            class="navlink"
+            active-class="navlink--active"
+            @click="menuOpen = false"
           >
-            <NavIcon class="nav-item-icon" :name="entry.iconName" :size="19" :stroke-width="1.8" />
-            <span v-if="!collapsed" class="nav-item-label">{{ entry.label }}</span>
+            <NavIcon :name="entry.iconName" :size="15" :stroke-width="1.5" class="navlink-icon" />
+            <span class="navlink-label">{{ entry.label }}</span>
           </router-link>
-        </template>
+        </details>
       </nav>
+
+      <div class="account">
+        <Menu ref="accountMenu" :model="accountItems" :popup="true" @show="accountOpen = true" @hide="accountOpen = false" />
+        <button
+          type="button"
+          class="account-btn"
+          :aria-label="authStore.user?.username ?? t('auth.role.user')"
+          aria-haspopup="menu"
+          :aria-expanded="accountOpen"
+          @click="toggleAccountMenu"
+        >
+          <span class="avatar" aria-hidden="true">{{ initial }}</span>
+          <span class="account-text">
+            <span class="account-name">{{ authStore.user?.username }}</span>
+            <span class="account-role">{{ t(authStore.isAdmin ? 'auth.role.admin' : 'auth.role.user') }}</span>
+          </span>
+        </button>
+      </div>
     </aside>
 
-    <n-layout class="app-main-layout" :native-scrollbar="false">
-      <n-layout-header class="app-header">
-        <div class="header-left">
-          <n-button circle quaternary @click="toggleSidebar">
-            <template #icon>
-              <NavIcon name="menu" :size="20" />
-            </template>
-          </n-button>
+    <div v-if="menuOpen" class="menuveil" @click="menuOpen = false" />
+
+    <div class="right">
+      <header class="bar">
+        <div class="crumb">
+          <button
+            type="button"
+            class="bare showmenu"
+            :aria-label="t('layout.openNav')"
+            aria-controls="app-rail"
+            @click="menuOpen = true"
+          >
+            <NavIcon name="menu" :size="16" />
+          </button>
+          <span v-if="crumbGroup">{{ crumbGroup }}</span>
+          <i v-if="crumbGroup">/</i>
+          <span>{{ crumbPage }}</span>
         </div>
-        <div class="header-right">
-          <button type="button" class="cmd-trigger" :aria-label="t('commandPalette.open')" @click="openPalette">
-            <NavIcon name="search" :size="16" />
-            <span class="cmd-trigger-label">{{ t('commandPalette.open') }}</span>
-            <kbd class="cmd-trigger-kbd">{{ shortcutLabel }}</kbd>
+        <div class="bar-right">
+          <button type="button" class="find" @click="openPalette">
+            <NavIcon name="search" :size="14" />
+            <span class="find-label">{{ t('commandPalette.open') }}</span>
+            <kbd>{{ shortcutLabel }}</kbd>
           </button>
           <LanguageSwitcher />
           <!-- 告警中心轮询 /admin/alerts，普通用户不可见也不发起请求 -->
           <AlertCenter v-if="authStore.isAdmin" />
-          <n-dropdown :options="userOptions" @select="handleUserAction">
-            <div class="user-avatar">
-              <n-avatar round size="medium" :style="{ backgroundColor: 'var(--color-brand-600)' }">
-                {{ authStore.user?.username?.charAt(0).toUpperCase() }}
-              </n-avatar>
-              <div class="user-info">
-                <div class="user-name">{{ authStore.user?.username }}</div>
-                <div class="user-role">{{ t(authStore.isAdmin ? 'auth.role.admin' : 'auth.role.user') }}</div>
-              </div>
-            </div>
-          </n-dropdown>
         </div>
-      </n-layout-header>
+      </header>
 
-      <n-layout-content content-style="padding: 8px 24px 24px; background-color: transparent;">
+      <main class="main">
         <router-view />
-      </n-layout-content>
-    </n-layout>
+      </main>
+    </div>
 
     <command-palette ref="paletteRef" />
-  </n-layout>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, reactive, watch, watchEffect, onMounted, onUnmounted } from 'vue';
+import { useResizeObserver } from '@vueuse/core';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import {
-  NLayout,
-  NLayoutHeader,
-  NLayoutContent,
-  NButton,
-  NDropdown,
-  NAvatar,
-} from 'naive-ui';
+import Menu from 'primevue/menu';
+import type { MenuItem } from 'primevue/menuitem';
+import { LogOut } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth';
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
 import AlertCenter from '@/components/AlertCenter.vue';
 import CommandPalette from '@/components/CommandPalette.vue';
 import NavIcon from '@/components/NavIcon.vue';
-import { useDebouncedWindowSize } from '@/composables/useDebouncedWindowSize';
 import { useNavigation } from '@/composables/useNavigation';
 
-const COLLAPSE_BREAKPOINT = 1024;
-
-const { groups } = useNavigation();
-
+/**
+ * 控制台外壳：左侧扁平导航（分组可折叠）+ 46px 顶栏（面包屑 / 搜索 / 告警）。
+ * 页面走文档级滚动，侧栏与顶栏 sticky。≤760px 时侧栏变成抽屉。
+ */
+const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 const authStore = useAuthStore();
+const { groups, pageByPath } = useNavigation();
 
-const collapsed = ref(false);
+// ---- 折叠分组：能放下就全部展开，否则展开第一组和当前页所在组；手动选择优先 ----
+const railNav = ref<HTMLElement | null>(null);
+const allGroupsFit = ref(false);
+const toggled = reactive<Record<string, boolean>>({});
+const currentPage = computed(() => pageByPath(route.path));
 
-useDebouncedWindowSize(200, (width) => {
-  collapsed.value = width < COLLAPSE_BREAKPOINT;
-});
-
-function toggleSidebar() {
-  collapsed.value = !collapsed.value;
+function isGroupOpen(key: string, index: number): boolean {
+  return toggled[key] ?? (allGroupsFit.value || index === 0 || currentPage.value?.groupKey === key);
 }
 
-const paletteRef = ref<{ open: () => void } | null>(null);
+function updateGroupFit() {
+  const nav = railNav.value;
+  if (!nav?.clientHeight) return;
 
+  // 同步测量全部展开的实际高度，再还原；只在点击分组标题时记录手动选择。
+  const closedGroups = nav.querySelectorAll<HTMLDetailsElement>('details:not([open])');
+  closedGroups.forEach(group => { group.open = true; });
+  const fits = nav.scrollHeight <= nav.clientHeight;
+  closedGroups.forEach(group => { group.open = false; });
+  allGroupsFit.value = fits;
+}
+
+useResizeObserver(railNav, updateGroupFit);
+watch(groups, updateGroupFit, { flush: 'post' });
+
+// ---- 面包屑与标题 ----
+const crumbGroup = computed(() => currentPage.value?.groupLabel ?? '');
+const crumbPage = computed(() => {
+  const titleKey = route.meta.title;
+  if (typeof titleKey === 'string' && titleKey) return t(titleKey);
+  return currentPage.value?.label ?? '';
+});
+
+watchEffect(() => {
+  document.title = crumbPage.value ? `${crumbPage.value} · ${t('layout.appName')}` : t('layout.appName');
+});
+
+// ---- 移动端抽屉 ----
+const menuOpen = ref(false);
+watch(() => route.path, () => { menuOpen.value = false; });
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') menuOpen.value = false;
+}
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onUnmounted(() => window.removeEventListener('keydown', onKeydown));
+
+// ---- 账号菜单 ----
+const accountMenu = ref<{ toggle: (event: Event) => void } | null>(null);
+const accountOpen = ref(false);
+const initial = computed(() => (authStore.user?.username ?? '?').charAt(0).toUpperCase());
+const accountItems = computed<MenuItem[]>(() => [
+  {
+    label: t('common.logout'),
+    icon: LogOut,
+    command: () => {
+      authStore.logout();
+      router.push('/login');
+    },
+  },
+]);
+
+function toggleAccountMenu(event: Event) {
+  accountMenu.value?.toggle(event);
+}
+
+// ---- 命令面板 ----
+const paletteRef = ref<{ open: () => void } | null>(null);
 // 快捷键提示跟随平台：非 macOS 显示 Ctrl K，否则用 ⌘K 会误导。
 const shortcutLabel = navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K';
 
 function openPalette() {
   paletteRef.value?.open();
 }
-
-const userOptions = computed(() => [
-  {
-    label: t('common.logout'),
-    key: 'logout',
-    icon: () => h(NavIcon, { name: 'logout', size: 18 }),
-  },
-]);
-
-function handleUserAction(key: string) {
-  if (key === 'logout') {
-    authStore.logout();
-    router.push('/login');
-  }
-}
-
 </script>
 
 <style scoped>
-.app-layout {
-  height: 100vh;
-  overflow: hidden; /* 布局容器本身不滚动，滚动统一交给内容区域 */
-  background-color: transparent;
+.app {
+  display: grid;
+  grid-template-columns: 202px minmax(0, 1fr);
+  min-height: 100dvh;
 }
 
-.app-sider {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  width: 240px;
-  height: calc(100vh - 32px);
-  margin: 16px;
-  padding: 16px 12px 12px;
+/* ---------- 左侧导航 ---------- */
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
-  /* 仓库只打包了 MiSans-Medium 一个字重，600 以上会被浏览器伪粗体合成，
-     在 11px 中文标题上糊成一团。侧栏内部禁止合成，层级只靠字号/颜色/字距。 */
-  font-synthesis: none;
-  background-color: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(25, 55, 43, 0.06);
-  box-shadow: 0 4px 18px rgba(25, 55, 43, 0.045), 0 1px 3px rgba(25, 55, 43, 0.03);
-  backdrop-filter: blur(10px) saturate(125%);
-  -webkit-backdrop-filter: blur(10px) saturate(125%);
-  overflow: hidden;
-  transition: width 0.25s ease, padding 0.25s ease;
-  z-index: 100;
-}
-
-.app-sider-collapsed {
-  width: 80px;
-  padding: 14px 8px 10px;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-line);
 }
 
 .brand {
-  flex: 0 0 auto;
-  height: 40px;
+  flex: none;
+  height: 62px;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 0 8px;
-  margin-bottom: 18px;
+  gap: 9px;
+  padding: 0 18px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--color-ink);
+  text-decoration: none;
   user-select: none;
-  -webkit-user-select: none;
 }
 
-.brand-collapsed {
-  justify-content: center;
-  padding: 0;
+.brand:hover {
+  text-decoration: none;
 }
 
-.logo-image {
-  width: 32px;
-  height: 32px;
+.brand-logo {
+  width: 24px;
+  height: 24px;
   object-fit: contain;
 }
 
-.brand-text {
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--color-title);
-  letter-spacing: -0.015em;
-  white-space: nowrap;
-}
-
-.nav-scroll {
+.railnav {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: auto;
+  padding: 0 10px 12px;
   scrollbar-width: thin;
+  scrollbar-color: var(--color-neutral-300) transparent;
 }
 
-.nav-scroll::-webkit-scrollbar {
-  width: 4px;
+.navgroup {
+  margin: 4px 0;
 }
 
-.nav-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.nav-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.1);
+.navgroup-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-neutral-600);
+  cursor: pointer;
+  user-select: none;
   border-radius: 4px;
 }
 
-.nav-scroll:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.2);
+.navgroup-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
 }
 
-.nav-section {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 16px 12px 7px;
-  font-size: 12px;
-  line-height: 1.25;
-  font-weight: 500;
-  color: var(--color-neutral-700);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  background-color: rgba(250, 252, 251, 0.96);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  user-select: none;
-  -webkit-user-select: none;
+.navgroup-summary::-webkit-details-marker {
+  display: none;
 }
 
-.nav-item {
+.navgroup-summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  opacity: 0.7;
+  transition: transform 0.11s ease;
+}
+
+.navgroup[open] > .navgroup-summary::after {
+  transform: rotate(45deg);
+}
+
+.navlink {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 36px;
-  margin-block: 2px;
-  padding: 0 12px;
-  border-radius: 9px;
+  gap: 9px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 4px;
   color: var(--color-neutral-700);
-  font-size: 14px;
-  line-height: 1.4;
-  font-weight: 500;
-  letter-spacing: 0;
+  font-size: 13px;
+  font-weight: 400;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color 0.18s ease, color 0.18s ease;
-  user-select: none;
-  -webkit-user-select: none;
+  transition: background-color 0.11s ease, color 0.11s ease;
 }
 
-.nav-scroll-collapsed .nav-item {
-  justify-content: center;
-  padding: 0;
+.navlink:hover {
+  background: var(--color-neutral-100);
+  color: var(--color-ink);
+  text-decoration: none;
 }
 
-.nav-item:hover {
-  background-color: rgba(15, 107, 74, 0.06);
-  color: var(--color-primary);
-}
-
-.nav-item:focus-visible {
-  outline: 2px solid var(--color-primary);
+.navlink:focus-visible {
+  outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
 
-.nav-item-active {
-  background-color: rgba(15, 107, 74, 0.1);
+.navlink--active,
+.navlink--active:hover {
+  background: var(--color-bg-subtle);
   color: var(--color-primary);
+  font-weight: 700;
 }
 
-.nav-item-icon {
+.navlink--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--color-primary);
+}
+
+.navlink-icon {
   flex: 0 0 auto;
-  color: var(--color-neutral-600);
-  transition: color 0.18s ease;
+  color: var(--color-neutral-500);
+  transition: color 0.11s ease;
 }
 
-.nav-item-active .nav-item-icon,
-.nav-item:hover .nav-item-icon {
+.navlink--active .navlink-icon,
+.navlink:hover .navlink-icon {
   color: var(--color-primary);
 }
 
-.nav-item-label {
+.navlink-label {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.app-main-layout {
-  background-color: transparent;
-  height: 100vh;
-  min-width: 0;
+.account {
+  flex: none;
+  border-top: 1px solid var(--color-line);
+  padding: 10px 12px;
 }
 
-.app-header {
-  height: 72px;
-  padding: 0 32px;
+.account-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.account-btn:hover {
+  background: var(--color-neutral-100);
+}
+
+.avatar {
+  flex: none;
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--color-brand-900);
+  color: var(--color-surface);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.account-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.account-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-role {
+  font-size: 10.5px;
+  color: var(--color-muted);
+}
+
+/* ---------- 右侧：顶栏 + 内容 ---------- */
+.right {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: none;
-  background-color: transparent;
+  gap: 12px;
+  padding: 0 clamp(16px, 2.4vw, 42px);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
 }
 
-.cmd-trigger {
+.crumb {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 8px 0 10px;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.6);
-  color: var(--color-neutral-700);
-  font-size: 13px;
-  cursor: pointer;
-  transition: border-color 0.18s ease, color 0.18s ease, background-color 0.18s ease;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--color-neutral-600);
 }
 
-.cmd-trigger:hover {
-  border-color: rgba(15, 107, 74, 0.3);
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--color-primary);
+.crumb i {
+  font-style: normal;
+  opacity: 0.55;
 }
 
-.cmd-trigger-kbd {
-  padding: 2px 5px;
+.bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.bare {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px;
+  border: 0;
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.05);
-  font-family: inherit;
-  font-size: 11px;
-  color: var(--color-neutral-700);
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.user-avatar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  background: transparent;
+  color: var(--color-neutral-600);
   cursor: pointer;
-  padding: 4px 12px 4px 4px;
-  border-radius: 24px;
-  transition: background-color 0.2s;
 }
 
-.user-avatar:hover {
-  background-color: rgba(0, 0, 0, 0.04);
+.bare:hover {
+  background: var(--color-neutral-100);
+  color: var(--color-ink);
 }
 
-.user-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.user-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--color-text);
-  line-height: 1.2;
-}
-
-.user-role {
-  font-size: 11px;
+.find {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--color-neutral-700);
-  line-height: 1.2;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.11s ease;
 }
 
-@media (max-width: 800px) {
-  .app-header {
-    padding: 0 16px;
+.find:hover {
+  background: var(--color-neutral-100);
+  color: var(--color-ink);
+}
+
+.find kbd {
+  font: 500 10px var(--font-mono);
+  background: var(--color-neutral-100);
+  padding: 2px 5px;
+  border-radius: 3px;
+  color: var(--color-neutral-700);
+}
+
+.showmenu {
+  display: none;
+}
+
+.menuveil {
+  display: none;
+}
+
+.main {
+  flex: 1;
+  width: 100%;
+  max-width: 1640px;
+  margin: 0 auto;
+  padding: 20px clamp(16px, 2.4vw, 42px) 34px;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1100px) {
+  .app {
+    grid-template-columns: 170px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .header-right {
-    gap: 4px;
-  }
-
-  .user-info {
+  .rail {
     display: none;
   }
 
-  .user-avatar {
-    padding: 4px;
+  .app--menu-open .rail {
+    display: flex;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 202px;
+    z-index: 40;
   }
-}
 
-@media (max-width: 520px) {
-  .cmd-trigger-label,
-  .cmd-trigger-kbd {
+  .app--menu-open .menuveil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(23, 32, 43, 0.25);
+    z-index: 30;
+  }
+
+  .showmenu {
+    display: inline-flex;
+  }
+
+  .bar {
+    padding: 0 10px;
+  }
+
+  .find-label,
+  .find kbd {
     display: none;
+  }
+
+  .main {
+    padding: 15px 12px;
   }
 }
 </style>

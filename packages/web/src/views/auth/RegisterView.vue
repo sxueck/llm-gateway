@@ -1,180 +1,129 @@
 <template>
-  <div class="auth-page">
+  <main class="auth-page">
     <div class="auth-container">
       <div class="auth-brand">
-        <h1 class="brand-name">LLM Gateway</h1>
+        <p class="brand-name">{{ t('layout.appName') }}</p>
         <p class="brand-tagline">{{ t('auth.tagline') }}</p>
       </div>
 
-      <n-card class="auth-card" :bordered="false">
-        <div class="auth-header">
-          <h2 class="auth-title">{{ t('auth.createAccount') }}</h2>
-          <p class="auth-subtitle">{{ t('auth.registerSubtitle') }}</p>
-        </div>
-
-        <n-alert v-if="!allowRegistration" type="warning" class="registration-warning">
+      <Panel class="auth-card">
+        <PageHeader :title="t('auth.createAccount')" :subtitle="t('auth.registerSubtitle')" />
+        <Message v-if="!allowRegistration" severity="warn" class="registration-warning">
           {{ t('auth.registrationClosed') }}
-        </n-alert>
+        </Message>
 
-        <n-form
-          ref="formRef"
-          :model="formValue"
-          :rules="rules"
-          size="large"
-          class="auth-form"
-        >
-          <n-form-item path="username" :label="t('auth.username')">
-            <n-input
-              v-model:value="formValue.username"
-              :placeholder="t('auth.usernamePlaceholder')"
-              :disabled="!allowRegistration"
-            >
-              <template #prefix>
-                <n-icon class="input-icon"><PersonOutline /></n-icon>
-              </template>
-            </n-input>
-          </n-form-item>
+        <form class="auth-form" novalidate :aria-busy="loading" @submit.prevent="handleRegister">
+          <div v-for="field in fields" :key="field.id" class="auth-field">
+            <label :for="`register-${field.id}`">{{ field.label }}</label>
+            <div :class="{ 'auth-password': field.secret }">
+              <InputText
+                :id="`register-${field.id}`"
+                v-model="formValue[field.id]"
+                :name="field.id"
+                :autocomplete="field.secret ? 'new-password' : 'username'"
+                :type="field.secret && !passwordVisible[field.id] ? 'password' : 'text'"
+                :placeholder="field.placeholder"
+                :disabled="!allowRegistration || loading"
+                :invalid="Boolean(touched[field.id] && errors[field.id])"
+                :aria-describedby="touched[field.id] && errors[field.id] ? `register-${field.id}-error` : undefined"
+                required
+                fluid
+                @input="dirty[field.id] = true"
+                @blur="dirty[field.id] && (touched[field.id] = true)"
+              />
+              <Button
+                v-if="field.secret"
+                type="button"
+                severity="secondary"
+                variant="text"
+                :aria-label="t('auth.showPassword', 'Show password')"
+                :aria-pressed="passwordVisible[field.id]"
+                :aria-controls="`register-${field.id}`"
+                :disabled="!allowRegistration || loading"
+                @click="passwordVisible[field.id] = !passwordVisible[field.id]"
+              >
+                <EyeOff v-if="passwordVisible[field.id]" :size="16" aria-hidden="true" />
+                <Eye v-else :size="16" aria-hidden="true" />
+              </Button>
+            </div>
+            <small v-if="touched[field.id] && errors[field.id]" :id="`register-${field.id}-error`" class="auth-error">
+              {{ errors[field.id] }}
+            </small>
+          </div>
 
-          <n-form-item path="password" :label="t('auth.password')">
-            <n-input
-              v-model:value="formValue.password"
-              type="password"
-              show-password-on="click"
-              :placeholder="t('auth.passwordPlaceholder')"
-              :disabled="!allowRegistration"
-              class="password-input"
-            >
-              <template #prefix>
-                <n-icon class="input-icon"><LockClosedOutline /></n-icon>
-              </template>
-            </n-input>
-          </n-form-item>
-
-          <n-form-item path="confirmPassword" :label="t('auth.confirmPassword')">
-            <n-input
-              v-model:value="formValue.confirmPassword"
-              type="password"
-              show-password-on="click"
-              :placeholder="t('auth.confirmPasswordPlaceholder')"
-              @keydown.enter="handleRegister"
-              :disabled="!allowRegistration"
-              class="password-input"
-            >
-              <template #prefix>
-                <n-icon class="input-icon"><ShieldCheckmarkOutline /></n-icon>
-              </template>
-            </n-input>
-          </n-form-item>
-
-          <n-space vertical :size="16" class="auth-actions">
-            <n-button
-              type="primary"
-              block
-              size="large"
-              :loading="loading"
-              :disabled="!allowRegistration"
-              class="login-button"
-              @click="handleRegister"
-            >
-              <template #icon>
-                <n-icon><PersonAddOutline /></n-icon>
-              </template>
+          <div class="auth-actions">
+            <Button type="submit" class="auth-submit" :disabled="!allowRegistration || loading">
+              <LoaderCircle v-if="loading" class="spin" :size="16" aria-hidden="true" />
+              <UserPlus v-else :size="16" aria-hidden="true" />
               {{ t('auth.register') }}
-            </n-button>
+            </Button>
 
-            <n-button
-              text
-              block
-              class="register-link"
-              @click="$router.push('/login')"
-            >
-              {{ t('auth.hasAccount') }}<span class="link-text">{{ t('auth.loginNow') }}</span>
-            </n-button>
-          </n-space>
-        </n-form>
-      </n-card>
+            <p class="auth-alternate">
+              {{ t('auth.hasAccount') }} <RouterLink to="/login">{{ t('auth.loginNow') }}</RouterLink>
+            </p>
+          </div>
+        </form>
+      </Panel>
 
-      <p class="auth-footer">
-        {{ t('auth.footer') }}
-      </p>
+      <p class="auth-footer">{{ t('auth.footer') }}</p>
     </div>
-  </div>
+  </main>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import {
-  useMessage,
-  NCard,
-  NForm,
-  NFormItem,
-  NInput,
-  NButton,
-  NSpace,
-  NAlert,
-  NIcon
-} from 'naive-ui'
-import {
-  User as PersonOutline,
-  Lock as LockClosedOutline,
-  ShieldCheck as ShieldCheckmarkOutline,
-  UserPlus as PersonAddOutline,
-} from 'lucide-vue-next'
+import { RouterLink, useRouter } from 'vue-router'
+import Button from 'primevue/button'
+import InputText from 'primevue/inputtext'
+import Message from 'primevue/message'
+import { Eye, EyeOff, LoaderCircle, UserPlus } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemConfig } from '@/composables/useSystemConfig'
+import { useNotify } from '@/composables/useNotify'
+import PageHeader from '@/components/PageHeader.vue'
+import Panel from '@/components/ui/Panel.vue'
 
 const router = useRouter()
-const message = useMessage()
+const notify = useNotify()
 const authStore = useAuthStore()
 const { t } = useI18n()
-
 const { allowRegistration } = useSystemConfig()
 
-const formRef = ref()
 const loading = ref(false)
-const formValue = ref({
-  username: '',
-  password: '',
-  confirmPassword: ''
+const formValue = reactive({ username: '', password: '', confirmPassword: '' })
+const dirty = reactive({ username: false, password: false, confirmPassword: false })
+const touched = reactive({ username: false, password: false, confirmPassword: false })
+const passwordVisible = reactive({ password: false, confirmPassword: false })
+
+const fields = computed(() => [
+  { id: 'username', label: t('auth.username'), placeholder: t('auth.usernamePlaceholder'), secret: false },
+  { id: 'password', label: t('auth.password'), placeholder: t('auth.passwordPlaceholder'), secret: true },
+  { id: 'confirmPassword', label: t('auth.confirmPassword'), placeholder: t('auth.confirmPasswordPlaceholder'), secret: true },
+] as const)
+
+const errors = computed(() => {
+  const { username, password, confirmPassword } = formValue
+  const usernameLength = Array.from(username).length
+  return {
+    username: !username ? t('auth.usernamePlaceholder') : usernameLength < 3 || usernameLength > 32 ? t('auth.usernameLength') : '',
+    password: !password ? t('auth.passwordPlaceholder') : Array.from(password).length < 6 ? t('auth.passwordLength') : '',
+    confirmPassword: !confirmPassword ? t('auth.confirmPasswordPlaceholder') : confirmPassword !== password ? t('auth.passwordMismatch') : '',
+  }
 })
 
-const rules = computed(() => ({
-  username: [
-    { required: true, message: t('auth.usernamePlaceholder'), trigger: 'blur' },
-    { min: 3, max: 32, message: t('auth.usernameLength'), trigger: 'blur' }
-  ],
-  password: [
-    { required: true, message: t('auth.passwordPlaceholder'), trigger: 'blur' },
-    { min: 6, message: t('auth.passwordLength'), trigger: 'blur' }
-  ],
-  confirmPassword: [
-    { required: true, message: t('auth.confirmPasswordPlaceholder'), trigger: 'blur' },
-    {
-      validator: (_rule: any, value: string) => {
-        return value === formValue.value.password
-      },
-      message: t('auth.passwordMismatch'),
-      trigger: 'blur'
-    }
-  ]
-}))
-
 async function handleRegister() {
+  if (!allowRegistration.value || loading.value) return
+  touched.username = touched.password = touched.confirmPassword = true
+  if (Object.values(errors.value).some(Boolean)) return
+
+  loading.value = true
   try {
-    await formRef.value?.validate()
-    loading.value = true
-    await authStore.register({
-      username: formValue.value.username,
-      password: formValue.value.password
-    })
-    message.success(t('auth.registerSuccess'))
-    router.push('/dashboard')
-  } catch (error: any) {
-    if (error.message) {
-      message.error(error.message)
-    }
+    await authStore.register({ username: formValue.username, password: formValue.password })
+    notify.success(t('auth.registerSuccess'))
+    await router.push('/dashboard')
+  } catch (error) {
+    if (error instanceof Error && error.message) notify.error(error.message)
   } finally {
     loading.value = false
   }
