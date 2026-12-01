@@ -6,21 +6,16 @@
  *   声明必须与 `cssColorVars` 一致（改色值必须先改这里）。
  * - `packages/web/src/styles/shadcn.css` 的 `:root`：只允许通过 `var(--color-*)`
  *   引用上面的镜像，不得再写裸 hex。
- * - `App.vue` 的 naive-ui themeOverrides：通过 `buildNaiveCommonOverrides()` 消费。
- *   naive-ui 2.43 不会从 seed 自动派生 hover/pressed/suppl，各状态必须显式传入。
+ * - `packages/web/src/styles/primevue-theme.ts`：PrimeVue 预设的 primary 色阶与
+ *   surface 中性灰直接取自 `brandScale` / `neutralScale`，不另写色值。
  * - Canvas/ECharts 等拿不到 CSS 变量的场景直接 import 本模块的 JS 色值
  *   （见 `CHART_LINE_COLORS` / `chartPalette`）。
  *
  * 本文件全部为纯常量与纯函数，不访问 DOM，SSR 与单测环境安全。
  *
- * 色阶方法：品牌 50–900 与中性灰在 OKLCH 空间生成——L 单调递减、彩度克制、
- * 色相锚定绿色系；600/700/900 三步钉死为既有品牌 hex（#0f6b4a / #006241 / #1e3932），
- * 不参与插值。交互状态色规则：hover 比 base 深（L − 0.05）、pressed 更深（L − 0.10），
- * 每降一步彩度同步下调 0.005（OKLCH 降彩度递进）；disabled 提亮至 L ≈ 0.82–0.86
- * 且彩度压至 base 的 ~30%（naive-ui 自身走 opacityDisabled 半透明）。
+ * 主色为冷调墨绿，浅冷灰画布承托白色表面。
+ * 测试检查色阶的明度、彩度和色相，以及品牌色和语义文字色对白底的对比度。
  */
-
-import type { GlobalThemeOverrides } from 'naive-ui'
 
 // ---------------------------------------------------------------------------
 // OKLCH ↔ sRGB 转换（Björn Ottosson 的 OKLab 公式；通道超出 sRGB 色域时钳制）
@@ -69,7 +64,7 @@ const linearToSrgb = (c: number): number =>
 
 export function hexToOklch(hex: string): Oklch {
   const [r, g, b] = hexToRgb(hex).map(srgbToLinear)
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325453 * g + 0.0514459929 * b)
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
   const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
@@ -86,8 +81,8 @@ export function oklchToHex(L: number, C: number, H: number): string {
   const a = C * Math.cos(rad)
   const b = Math.sin(rad) * C
   const lRoot = L + 0.3963377774 * a + 0.2158037573 * b
-  const mRoot = L - 0.1055613458 * a - 0.0638541728 * b
-  const sRoot = L - 0.0894841775 * a - 1.291485548 * b
+  const mRoot = L - 0.1055613459 * a - 0.0638541728 * b
+  const sRoot = L - 0.0894841775 * a - 1.2914855485 * b
   const l = lRoot * lRoot * lRoot
   const m = mRoot * mRoot * mRoot
   const s = sRoot * sRoot * sRoot
@@ -98,12 +93,12 @@ export function oklchToHex(L: number, C: number, H: number): string {
     clamp(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, 0, 1)
   )
   const b2 = linearToSrgb(
-    clamp(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s, 0, 1)
+    clamp(-0.0041960863 * l - 0.7034186148 * m + 1.707614692 * s, 0, 1)
   )
   return rgbToHex(r, g, b2)
 }
 
-/** Canvas/naive 主题用的 rgba 字符串（与 DashboardView 既有格式一致：逗号后带空格）。 */
+/** Canvas/PrimeVue 主题用的 rgba 字符串（逗号后带空格）。 */
 export function withAlpha(hex: string, alpha: number): string {
   const [r, g, b] = hexToRgb(hex)
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
@@ -124,84 +119,74 @@ export function contrastRatio(a: string, b: string): number {
 }
 
 // ---------------------------------------------------------------------------
-// 品牌色阶 50–900（OKLCH 生成，克制渐变）
+// 字体：拉丁文 Geist（400/500/700 三个静态字重），等宽 GeistMono，
+// 中文回退仓库自带的 MiSans 子集（只有 Medium 一个字重，粗体由浏览器合成）。
 // ---------------------------------------------------------------------------
 
-/** 既有品牌锚点：主色（600）、深绿（700）、墨绿标题色（900）。 */
+export const FONT_UI =
+  'Geist, "MiSans", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif'
+export const FONT_MONO =
+  'GeistMono, ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace'
+
+// ---------------------------------------------------------------------------
+// 品牌色阶 50–900（冷调墨绿；500/600/700 对应 hover/base/pressed）
+// ---------------------------------------------------------------------------
+
+/** 品牌锚点：主色（600）、深绿（700）、墨绿（900）。 */
 export const BRAND_ANCHORS = {
-  primary: '#0f6b4a',
-  deep: '#006241',
-  ink: '#1e3932'
+  primary: '#0f5132',
+  deep: '#0a3622',
+  ink: '#062116'
 } as const
 
 export const BRAND_SCALE_STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900] as const
 export type BrandStep = (typeof BRAND_SCALE_STEPS)[number]
 
-/**
- * 各步 OKLCH 生成参数（测试会验证 `oklchToHex(spec) === 字面量` 的生成保真）。
- * 锚点步 600/700/900 不在表内；800 在 700（H 161.7）与 900（H 175.4）之间线性过渡。
- */
-export const BRAND_OKLCH_SPEC: Readonly<
-  Record<Exclude<BrandStep, 600 | 700 | 900>, Oklch>
-> = {
-  50: { L: 0.975, C: 0.012, H: 162.0 },
-  100: { L: 0.945, C: 0.018, H: 162.0 },
-  200: { L: 0.9, C: 0.026, H: 162.0 },
-  300: { L: 0.845, C: 0.034, H: 162.0 },
-  400: { L: 0.75, C: 0.05, H: 162.2 },
-  500: { L: 0.62, C: 0.07, H: 162.4 },
-  800: { L: 0.38, C: 0.07, H: 168.6 }
-}
-
 export const brandScale: Readonly<Record<BrandStep, string>> = {
-  50: '#f0f9f4',
-  100: '#e3f1e9',
-  200: '#d0e4d9',
-  300: '#b9d3c5',
-  400: '#92b8a4',
-  500: '#5e947a',
+  50: '#f3f7f5',
+  100: '#e3ece8',
+  200: '#c8dad2',
+  300: '#9bb8ab',
+  400: '#5e8c77',
+  500: '#146c43',
   600: BRAND_ANCHORS.primary,
   700: BRAND_ANCHORS.deep,
-  800: '#0e4e3c',
+  800: '#082b1c',
   900: BRAND_ANCHORS.ink
 }
 
+/** PrimeVue 预设需要 50–950 色阶；950 比 900 再深一档，只给主题用。 */
+export const brandScale950 = '#04180f'
+
 // ---------------------------------------------------------------------------
-// 绿调中性灰 0–950（OKLCH 生成，色相 ~160°，彩度 ≤ 0.018 的克制绿味）
+// 石板灰中性色 0–950
 // ---------------------------------------------------------------------------
 
 export const NEUTRAL_SCALE_STEPS = [0, 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
 export type NeutralStep = (typeof NEUTRAL_SCALE_STEPS)[number]
 
-/** 0 步为纯白（卡片表面基色），不参与 OKLCH 生成。 */
-export const NEUTRAL_OKLCH_SPEC: Readonly<Record<Exclude<NeutralStep, 0>, Oklch>> = {
-  50: { L: 0.983, C: 0.004, H: 160 },
-  100: { L: 0.96, C: 0.006, H: 160 },
-  200: { L: 0.925, C: 0.008, H: 160 },
-  300: { L: 0.885, C: 0.009, H: 160 },
-  400: { L: 0.8, C: 0.01, H: 160 },
-  500: { L: 0.64, C: 0.01, H: 160 },
-  600: { L: 0.55, C: 0.011, H: 160 },
-  700: { L: 0.46, C: 0.012, H: 160 },
-  800: { L: 0.33, C: 0.014, H: 160 },
-  900: { L: 0.24, C: 0.016, H: 160 },
-  950: { L: 0.18, C: 0.018, H: 160 }
-}
-
+/**
+ * 0 步为纯白（卡片表面基色）。
+ * 400 用于弱化信息，600 用于正文与次级文字，900 用于标题和指标。
+ */
 export const neutralScale: Readonly<Record<NeutralStep, string>> = {
   0: '#ffffff',
-  50: '#f7faf8',
-  100: '#eef3f0',
-  200: '#e2e8e4',
-  300: '#d4dbd7',
-  400: '#b8c0bb',
-  500: '#878e8a',
-  600: '#6c746f',
-  700: '#535a56',
-  800: '#2f3833',
-  900: '#19221d',
-  950: '#0a140f'
+  50: '#f8fafc',
+  100: '#f1f5f9',
+  200: '#e2e8f0',
+  300: '#cbd5e1',
+  400: '#94a3b8',
+  500: '#64748b',
+  600: '#475569',
+  700: '#334155',
+  800: '#1e293b',
+  900: '#0f172a',
+  950: '#020617'
 }
+
+export const CANVAS_COLOR = neutralScale[50]
+export const ROW_HOVER_COLOR = neutralScale[100]
+export const FOCUS_RING_COLOR = brandScale[600]
 
 // ---------------------------------------------------------------------------
 // 语义交互色：base / hover / pressed / disabled / suppl
@@ -210,64 +195,58 @@ export const neutralScale: Readonly<Record<NeutralStep, string>> = {
 export interface StatefulColor {
   /** 常态 */
   base: string
-  /** 悬停：比 base 深（OKLCH L − 0.03 左右） */
+  /** 悬停：品牌色提亮，其余语义色加深 */
   hover: string
-  /** 按下：比 hover 更深（OKLCH L − 0.06 左右） */
+  /** 按下：比 hover 更深 */
   pressed: string
-  /** 禁用：提亮并降彩度至 base 的 ~30%（naive-ui 自身走 opacityDisabled 半透明） */
+  /** 禁用：提亮并降彩度至 base 的 ~40% 以下 */
   disabled: string
-  /** naive-ui Suppl 补充色：沿用 naive 默认约定 = hover */
-  suppl: string
 }
 
-/** 主交互色。hover/pressed 保留上线既有值（视觉零回归），disabled 由 OKLCH 派生。 */
 export const primaryColor: StatefulColor = {
   base: brandScale[600],
-  hover: '#0d5a3e',
-  pressed: '#0a4830',
-  disabled: '#7a8f84',
-  suppl: '#0d5a3e'
+  hover: brandScale[500],
+  pressed: brandScale[700],
+  disabled: '#b4c9bf'
 }
 
-/**
- * 语义四色（低饱和、非荧光，OKLCH 降彩度递进派生）。
- * 对白底对比度（WCAG 2.x，测试逐条锁定 ≥ 4.5；白字压在这些色上同样达标）：
- * - success  #337344 5.71:1 / hover #276438 7.08 / pressed #1b552c 8.81
- * - info     #3e6596 5.99:1 / hover #335784 7.40 / pressed #284972 9.19
- * - warning  #804d0c 7.04:1 / hover #704000 8.67 / pressed #5f3300 10.71
- * - error    #92413d 6.89:1 / hover #803531 8.50 / pressed #6e2826 10.53
- */
 export const successColor: StatefulColor = {
-  base: '#337344',
-  hover: '#276438',
-  pressed: '#1b552c',
-  disabled: '#b7caba',
-  suppl: '#276438'
+  base: '#047857',
+  hover: '#065f46',
+  pressed: '#064e3b',
+  disabled: '#bacfc5'
 }
 
 export const infoColor: StatefulColor = {
-  base: '#3e6596',
-  hover: '#335784',
-  pressed: '#284972',
-  disabled: '#c0ccdb',
-  suppl: '#335784'
+  base: '#14532d',
+  hover: '#104226',
+  pressed: '#0c3520',
+  disabled: '#c1cdc6'
 }
 
 export const warningColor: StatefulColor = {
-  base: '#804d0c',
-  hover: '#704000',
-  pressed: '#5f3300',
-  disabled: '#dfcdbd',
-  suppl: '#704000'
+  base: '#b45309',
+  hover: '#92400e',
+  pressed: '#78350f',
+  disabled: '#e2d6c2'
 }
 
 export const errorColor: StatefulColor = {
-  base: '#92413d',
-  hover: '#803531',
-  pressed: '#6e2826',
-  disabled: '#dec4c1',
-  suppl: '#803531'
+  base: '#b91c1c',
+  hover: '#991b1b',
+  pressed: '#7f1d1d',
+  disabled: '#ddbdba'
 }
+
+export const primaryButtonColor = primaryColor
+
+/** 浅底标签、提示横幅共用前景、背景和边框。 */
+export const statusPalette = {
+  info: { background: '#f2f8f5', borderColor: '#d1e7dd', color: infoColor.base, iconColor: primaryColor.base },
+  success: { background: brandScale[50], borderColor: brandScale[200], color: successColor.base, iconColor: successColor.base },
+  warn: { background: '#fffbeb', borderColor: '#fde68a', color: warningColor.base, iconColor: warningColor.base },
+  danger: { background: '#fef2f2', borderColor: '#fecaca', color: errorColor.base, iconColor: errorColor.base }
+} as const
 
 export const statefulColors = {
   primary: primaryColor,
@@ -278,9 +257,6 @@ export const statefulColors = {
 } as const
 
 export type StatefulColorName = keyof typeof statefulColors
-
-/** naive-ui 禁用态由透明度实现（commonLight.opacityDisabled 默认 0.5），显式钉住。 */
-export const DISABLED_OPACITY = '0.5'
 
 // ---------------------------------------------------------------------------
 // CSS custom property 镜像（style.css :root 的唯一权威清单）
@@ -309,8 +285,8 @@ function statefulVars(name: StatefulColorName, color: StatefulColor): Record<str
 /**
  * `style.css :root` 必须逐条声明的 `--color-*` 清单（值必须一致；允许
  * `var(--color-brand-600)` 这类指向清单内其它键的别名引用，由测试解析比对）。
- * `--color-text` / `--color-border` 是既有业务代码里带 fallback 的引用，
- * 在此补齐定义后从 fallback 切换到统一 token。
+ * 后半部分是设计稿词汇的别名（ink/muted/line/edge/fog/surface/link/canvas），
+ * 让页面 CSS 可以直接用设计稿的名字写颜色。
  */
 export const cssColorVars: Readonly<Record<string, string>> = {
   ...scaleVars('brand', brandScale),
@@ -320,67 +296,61 @@ export const cssColorVars: Readonly<Record<string, string>> = {
   ...statefulVars('info', infoColor),
   ...statefulVars('warning', warningColor),
   ...statefulVars('error', errorColor),
-  '--color-title': brandScale[900],
-  '--color-text': neutralScale[800],
-  '--color-border': neutralScale[300]
-}
-
-// ---------------------------------------------------------------------------
-// naive-ui themeOverrides（App.vue 消费）
-// ---------------------------------------------------------------------------
-
-function semanticOverrides(
-  naivePrefix: 'success' | 'info' | 'warning' | 'error',
-  color: StatefulColor
-): Record<string, string> {
-  return {
-    [`${naivePrefix}Color`]: color.base,
-    [`${naivePrefix}ColorHover`]: color.hover,
-    [`${naivePrefix}ColorPressed`]: color.pressed,
-    [`${naivePrefix}ColorSuppl`]: color.suppl
-  }
-}
-
-/**
- * naive-ui common 主题的颜色覆盖。naive-ui 2.43 的 use-theme 只做浅合并，
- * 不从 seed 派生任何状态色，因此 5 组语义色 × base/hover/pressed/suppl
- * 全部显式给出；非颜色项（圆角、字体等）留在 App.vue。
- */
-export function buildNaiveCommonOverrides(): NonNullable<GlobalThemeOverrides['common']> {
-  return {
-    primaryColor: primaryColor.base,
-    primaryColorHover: primaryColor.hover,
-    primaryColorPressed: primaryColor.pressed,
-    primaryColorSuppl: primaryColor.suppl,
-    ...semanticOverrides('success', successColor),
-    ...semanticOverrides('info', infoColor),
-    ...semanticOverrides('warning', warningColor),
-    ...semanticOverrides('error', errorColor),
-    borderColor: neutralScale[300],
-    dividerColor: neutralScale[200],
-    opacityDisabled: DISABLED_OPACITY
-  }
+  '--color-primary-active': brandScale[700],
+  '--color-primary-foreground': neutralScale[0],
+  '--color-primary-subtle': brandScale[50],
+  '--color-primary-subtle-border': brandScale[200],
+  '--color-bg-canvas': neutralScale[50],
+  '--color-bg-surface': neutralScale[0],
+  '--color-bg-subtle': neutralScale[100],
+  '--color-border-default': neutralScale[200],
+  '--color-border-strong': neutralScale[300],
+  '--color-text-primary': neutralScale[900],
+  '--color-text-secondary': neutralScale[600],
+  '--color-text-muted': neutralScale[400],
+  '--color-info-bg': statusPalette.info.background,
+  '--color-info-border': statusPalette.info.borderColor,
+  '--color-info-icon': statusPalette.info.iconColor,
+  '--color-success-bg': statusPalette.success.background,
+  '--color-success-border': statusPalette.success.borderColor,
+  '--color-warning-bg': statusPalette.warn.background,
+  '--color-warning-border': statusPalette.warn.borderColor,
+  '--color-error-bg': statusPalette.danger.background,
+  '--color-error-border': statusPalette.danger.borderColor,
+  '--color-title': neutralScale[900],
+  '--color-text': neutralScale[600],
+  '--color-border': neutralScale[200],
+  '--color-ink': neutralScale[900],
+  '--color-muted': neutralScale[600],
+  '--color-line': neutralScale[200],
+  '--color-edge': neutralScale[200],
+  '--color-fog': neutralScale[50],
+  '--color-surface': neutralScale[0],
+  '--color-link': brandScale[600],
+  '--color-focus': FOCUS_RING_COLOR,
+  '--color-canvas': CANVAS_COLOR,
+  '--color-row-hover': ROW_HOVER_COLOR
 }
 
 // ---------------------------------------------------------------------------
 // Canvas / ECharts 真实 JS 色值（CSS 变量在 Canvas 中不可用）
 // ---------------------------------------------------------------------------
 
-/** Dashboard 折线图 8 色盘，保持既有视觉（台账 .pi/color-audit.md 记录的例外）。 */
+/** 首色用品牌绿，其余系列保留不同色相，便于区分。 */
 export const CHART_LINE_COLORS = [
-  '#006241',
-  '#C4996C',
-  '#1E3932',
-  '#2D8A6D',
-  '#A89F91',
-  '#6CA68D',
-  '#4A4A4A',
-  '#D4E9E2'
+  BRAND_ANCHORS.primary,
+  '#2a7b6f',
+  '#0284c7',
+  '#d97706',
+  errorColor.base,
+  '#7053a0',
+  neutralScale[700],
+  '#85a7c8'
 ] as const
 
 export type ChartLineColor = (typeof CHART_LINE_COLORS)[number]
 
-/** 与 DashboardView.COLOR_PALETTE 既有渐变字面量逐字节一致。 */
+/** 面积渐变：线色 40% → 5%。 */
 export function chartGradient(line: string): readonly [string, string] {
   return [withAlpha(line, 0.4), withAlpha(line, 0.05)]
 }

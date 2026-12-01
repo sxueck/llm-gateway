@@ -5,9 +5,6 @@ import { describe, expect, it } from 'vitest';
 import Divider from './Divider.vue';
 import { Divider as DividerFromIndex } from './index';
 
-// 覆盖迁移前 NDivider 在本仓库的全部用法形态：
-// 裸用法、内联 style 覆盖间距、class 透传（form-section / my-4）、
-// 默认插槽标题（居中默认 + title-placement left/right + 富内容插槽）。
 function renderDivider(props: Record<string, unknown> = {}, slot?: () => unknown) {
   const app = createSSRApp({
     render: () => h(Divider, props, slot === undefined ? undefined : { default: slot }),
@@ -26,12 +23,11 @@ function classOf(html: string, marker: string) {
   return html.slice(start + 7, html.indexOf('"', start + 7));
 }
 
-describe('ui Divider (NDivider replacement)', () => {
-  it('renders a bare horizontal separator with the NDivider default 24px spacing', async () => {
+describe('ui Divider', () => {
+  it('renders a bare horizontal separator with 24px vertical margins', async () => {
     const html = await renderDivider();
     expect(html).toContain('role="separator"');
     expect(html).toContain('data-slot="divider"');
-    // 默认上下 24px，与 NDivider 一致（WorkerPluginsView/BackupView 的裸用法依赖）
     expect(html).toContain('margin-top:24px');
     expect(html).toContain('margin-bottom:24px');
     expect(count(html, 'data-slot="divider-line"')).toBe(1);
@@ -47,7 +43,6 @@ describe('ui Divider (NDivider replacement)', () => {
   });
 
   it('passes custom classes through while keeping the default margins', async () => {
-    // 与迁移前一致：form-section / my-4 这类 class 不改动默认 24px 间距
     for (const klass of ['form-section', 'my-4']) {
       const html = await renderDivider({ class: klass });
       expect(classOf(html, 'data-slot="divider"')).toContain(klass);
@@ -96,7 +91,7 @@ describe('ui Divider (NDivider replacement)', () => {
     expect(html).toContain('Attributes');
   });
 
-  it('supports the dashed and vertical NDivider props for drop-in parity', async () => {
+  it('supports dashed and vertical separators', async () => {
     const dashed = await renderDivider({ dashed: true }, () => 'Dashed');
     expect(dashed).toContain('border-dashed');
     expect(dashed).toContain('border-border');
@@ -106,7 +101,6 @@ describe('ui Divider (NDivider replacement)', () => {
     expect(vertical).toContain('inline-block');
     expect(vertical).toContain('w-px');
     expect(vertical).toContain('mx-2');
-    // 竖向忽略标题与横向线，与 NDivider 行为一致
     expect(vertical).not.toContain('data-slot="divider-line"');
     expect(vertical).not.toContain('ignored');
   });

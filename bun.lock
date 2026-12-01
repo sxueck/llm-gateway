@@ -91,6 +91,7 @@
       "version": "0.2.4",
       "dependencies": {
         "@llm-gateway/shared": "workspace:*",
+        "@primeuix/themes": "^2",
         "@vueuse/core": "^15.0.0",
         "axios": "^1.7.9",
         "class-variance-authority": "^0.7.1",
@@ -102,7 +103,9 @@
         "naive-ui": "^2.40.1",
         "numeral": "^2.0.6",
         "pinia": "^2.3.0",
+        "primevue": "^5",
         "reka-ui": "^2.11.0",
+        "tailwindcss-primeui": "^0.6.1",
         "vue": "^3.5.13",
         "vue-echarts": "^8.0.1",
         "vue-i18n": "^9.14.5",
@@ -452,6 +455,26 @@
     "@pinojs/redact": ["@pinojs/redact@0.4.0", "https://registry.npmmirror.com/@pinojs/redact/-/redact-0.4.0.tgz", {}, "sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg=="],
 
     "@pkgjs/parseargs": ["@pkgjs/parseargs@0.11.0", "https://registry.npmmirror.com/@pkgjs/parseargs/-/parseargs-0.11.0.tgz", {}, "sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg=="],
+
+    "@primeicons/core": ["@primeicons/core@8.1.0", "https://registry.npmmirror.com/@primeicons/core/-/core-8.1.0.tgz", { "dependencies": { "@primeuix/utils": "^0.8.0" } }, "sha512-1R+ZHF8gBiF6MR2Bro/RQd+fv7BhUywot74t7wZ77YaNk9K8UbgqlqRerur9oWRHTlnmMq8guJ3iQBGxy4Q4zA=="],
+
+    "@primeicons/vue": ["@primeicons/vue@8.1.0", "https://registry.npmmirror.com/@primeicons/vue/-/vue-8.1.0.tgz", { "dependencies": { "@primeicons/core": "8.1.0", "@primeuix/utils": "^0.8.0" }, "peerDependencies": { "vue": "^3" } }, "sha512-lkV4AncOmYsAhRGqa4uSmxrWuaejWHT5z0ZjZdd9bZKgPTevGR96WjJDj4g/pdhkKwUt7IRA9UxXYI3zZ8/X6A=="],
+
+    "@primeui/license-manager": ["@primeui/license-manager@1.1.0", "https://registry.npmmirror.com/@primeui/license-manager/-/license-manager-1.1.0.tgz", {}, "sha512-irjhOGs6Xjwh1JhMyXtdUsYCsve6kBySZzDUhS/mWxsjwQm/wSN7oulyP/f5huJKdhZSzaN6rVApwpp4nDWE1g=="],
+
+    "@primeuix/motion": ["@primeuix/motion@1.0.0", "https://registry.npmmirror.com/@primeuix/motion/-/motion-1.0.0.tgz", { "dependencies": { "@primeuix/utils": "^0.8.0" } }, "sha512-rqpFRKmUVp9BI3YQKdok0rLUwzYShXzuuxy72Kq74xYRV14eR+4+XrIXOdyVs7j7CYV0ajYowiRpJCrVgdrq6A=="],
+
+    "@primeuix/styled": ["@primeuix/styled@0.7.4", "https://registry.npmmirror.com/@primeuix/styled/-/styled-0.7.4.tgz", { "dependencies": { "@primeuix/utils": "^0.6.1" } }, "sha512-QSO/NpOQg8e9BONWRBx9y8VGMCMYz0J/uKfNJEya/RGEu7ARx0oYW0ugI1N3/KB1AAvyGxzKBzGImbwg0KUiOQ=="],
+
+    "@primeuix/styles": ["@primeuix/styles@3.1.1", "https://registry.npmmirror.com/@primeuix/styles/-/styles-3.1.1.tgz", { "dependencies": { "@primeuix/styled": "^1.2.0" } }, "sha512-7ujpnhU5cU/ZCE/RoQJoKBFJEV6OWZSILWipEk8yfXnaNnED3jmBsG/qATv8DhLEJeJPiCGE2t64iWyfwSDBjg=="],
+
+    "@primeuix/themes": ["@primeuix/themes@2.0.3", "https://registry.npmmirror.com/@primeuix/themes/-/themes-2.0.3.tgz", { "dependencies": { "@primeuix/styled": "^0.7.4" } }, "sha512-3fS1883mtCWhgUgNf/feiaaDSOND4EBIOu9tZnzJlJ8QtYyL6eFLcA6V3ymCWqLVXQ1+lTVEZv1gl47FIdXReg=="],
+
+    "@primeuix/utils": ["@primeuix/utils@0.8.3", "https://registry.npmmirror.com/@primeuix/utils/-/utils-0.8.3.tgz", {}, "sha512-UyFtnzxHfG7UqbOqUsjMXpe96h36eDre9Iw+zkZuJHsplHdoXNWgovDkoGZNxw4V5ZUHP1Y3pIu0kJw0OhmT0g=="],
+
+    "@primevue/core": ["@primevue/core@5.0.6", "https://registry.npmmirror.com/@primevue/core/-/core-5.0.6.tgz", { "dependencies": { "@primeui/license-manager": "^1.0.0", "@primeuix/styled": "^1.2.0", "@primeuix/utils": "^0.8.3" }, "peerDependencies": { "vue": "^3.5.0" } }, "sha512-Q1OAyANlbd3/CVufEsrAySUa6DrD5xELkc/eqdQP0i+HmSngmW7Tx0qjtbQ23dGJLRf3VVbso3Dm5/P60b8koQ=="],
+
+    "@primevue/icons": ["@primevue/icons@5.0.6", "https://registry.npmmirror.com/@primevue/icons/-/icons-5.0.6.tgz", { "dependencies": { "@primeuix/utils": "^0.8.3", "@primevue/core": "5.0.6" }, "peerDependencies": { "vue": "^3.5.0" } }, "sha512-wZ+dDLGcwdVQtEQrRUaAnXzbgl8tcIhR4afGrHU6VipZSNbTtZ91PySnWEzgDsyaet5mY2oUoq1djh0k4Afr/w=="],
 
     "@protobufjs/aspromise": ["@protobufjs/aspromise@1.1.2", "", {}, "sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ=="],
 
@@ -1291,6 +1314,8 @@
 
     "prepin": ["prepin@1.0.3", "https://registry.npmmirror.com/prepin/-/prepin-1.0.3.tgz", { "bin": { "prepin": "./bin/prepin.js" } }, "sha512-0XL2hreherEEvUy0fiaGEfN/ioXFV+JpImqIzQjxk6iBg4jQ2ARKqvC4+BmRD8w/pnpD+lbxvh0Ub+z7yBEjvA=="],
 
+    "primevue": ["primevue@5.0.6", "https://registry.npmmirror.com/primevue/-/primevue-5.0.6.tgz", { "dependencies": { "@primeicons/vue": "^8.0.0", "@primeui/license-manager": "^1.0.0", "@primeuix/motion": "^1.0.0", "@primeuix/styled": "^1.2.0", "@primeuix/styles": "^3.1.1", "@primeuix/utils": "^0.8.3", "@primevue/core": "5.0.6", "@primevue/icons": "5.0.6" }, "peerDependencies": { "vue": "^3.5.0" } }, "sha512-mgbHF2Ca/N5pDyX53W4HUqbLv2EpCBWu9/cMhIdujiCpROHaFwWHx5yojqxtXRGQXbyii6HBXwhCXKlW/QRWnA=="],
+
     "process-warning": ["process-warning@5.0.0", "https://registry.npmmirror.com/process-warning/-/process-warning-5.0.0.tgz", {}, "sha512-a39t9ApHNx2L4+HBnQKqxxHNs1r7KF+Intd8Q/g1bUh6q0WIp9voPXJ/x0j+ZL45KF1pJd9+q2jLIRMfvEshkA=="],
 
     "promise": ["promise@7.3.1", "https://registry.npmmirror.com/promise/-/promise-7.3.1.tgz", { "dependencies": { "asap": "~2.0.3" } }, "sha512-nolQXZ/4L+bP/UGlkfaIujX9BKxGwmQ9OT4mOt5yvy8iK1h3wqTEJCijzGANTCCl9nWjY41juyAn2K3Q1hLLTg=="],
@@ -1439,6 +1464,8 @@
 
     "tailwindcss": ["tailwindcss@4.3.5", "https://registry.npmmirror.com/tailwindcss/-/tailwindcss-4.3.5.tgz", {}, "sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ=="],
 
+    "tailwindcss-primeui": ["tailwindcss-primeui@0.6.1", "https://registry.npmmirror.com/tailwindcss-primeui/-/tailwindcss-primeui-0.6.1.tgz", { "peerDependencies": { "tailwindcss": ">=3.1.0" } }, "sha512-T69Rylcrmnt8zy9ik+qZvsLuRIrS9/k6rYJSIgZ1trnbEzGDDQSCIdmfyZknevqiHwpSJHSmQ9XT2C+S/hJY4A=="],
+
     "tapable": ["tapable@2.3.3", "https://registry.npmmirror.com/tapable/-/tapable-2.3.3.tgz", {}, "sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A=="],
 
     "tar": ["tar@7.5.2", "https://registry.npmmirror.com/tar/-/tar-7.5.2.tgz", { "dependencies": { "@isaacs/fs-minipass": "^4.0.0", "chownr": "^3.0.0", "minipass": "^7.1.2", "minizlib": "^3.1.0", "yallist": "^5.0.0" } }, "sha512-7NyxrTE4Anh8km8iEy7o0QYPs+0JKBTj5ZaqHg6B39erLg0qYXN3BijtShwbsNSvQ+LN75+KV+C4QR/f6Gwnpg=="],
@@ -1569,6 +1596,12 @@
 
     "@isaacs/fs-minipass/minipass": ["minipass@7.1.2", "https://registry.npmmirror.com/minipass/-/minipass-7.1.2.tgz", {}, "sha512-qOOzS1cBTWYF4BH8fVePDBOO9iptMnGUEZwNc/cMWnTV2nVLZ7VoNWEPHkYczZA0pdoA7dl6e7FL659nX9S2aw=="],
 
+    "@primeuix/styled/@primeuix/utils": ["@primeuix/utils@0.6.4", "https://registry.npmmirror.com/@primeuix/utils/-/utils-0.6.4.tgz", {}, "sha512-pZ5f+vj7wSzRhC7KoEQRU5fvYAe+RP9+m39CTscZ3UywCD1Y2o6Fe1rRgklMPSkzUcty2jzkA0zMYkiJBD1hgg=="],
+
+    "@primeuix/styles/@primeuix/styled": ["@primeuix/styled@1.2.0", "https://registry.npmmirror.com/@primeuix/styled/-/styled-1.2.0.tgz", { "dependencies": { "@primeuix/utils": "^0.8.3" } }, "sha512-PaZ2CMkMGcW03XO3CawHbCCxB9rj0IFKj/7lOmNLYw9s4UqgeleJVii2BJ7P0Un3OxIG7oU9wnjsamrp1QFchQ=="],
+
+    "@primevue/core/@primeuix/styled": ["@primeuix/styled@1.2.0", "https://registry.npmmirror.com/@primeuix/styled/-/styled-1.2.0.tgz", { "dependencies": { "@primeuix/utils": "^0.8.3" } }, "sha512-PaZ2CMkMGcW03XO3CawHbCCxB9rj0IFKj/7lOmNLYw9s4UqgeleJVii2BJ7P0Un3OxIG7oU9wnjsamrp1QFchQ=="],
+
     "@tailwindcss/node/magic-string": ["magic-string@1.4.5", "https://registry.npmmirror.com/magic-string/-/magic-string-1.4.5.tgz", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w=="],
 
     "@tailwindcss/oxide-wasm32-wasi/@emnapi/core": ["@emnapi/core@1.11.3", "https://registry.npmmirror.com/@emnapi/core/-/core-1.11.3.tgz", { "dependencies": { "@emnapi/wasi-threads": "1.2.3", "tslib": "^2.4.0" }, "bundled": true }, "sha512-zLpS5asjEb7lq8jYLq37N6XKaE41DIexlY1rF/z4/tIl3wo13Sqm28fRyfIsKZD+NZ8mM5RoKkpW/rBcuoSZSg=="],
@@ -1622,6 +1655,8 @@
     "pino-pretty/pino-abstract-transport": ["pino-abstract-transport@3.0.0", "https://registry.npmmirror.com/pino-abstract-transport/-/pino-abstract-transport-3.0.0.tgz", { "dependencies": { "split2": "^4.0.0" } }, "sha512-wlfUczU+n7Hy/Ha5j9a/gZNy7We5+cXp8YL+X+PG8S0KXxw7n/JXA3c46Y0zQznIJ83URJiwy7Lh56WLokNuxg=="],
 
     "postcss/nanoid": ["nanoid@3.3.11", "https://registry.npmmirror.com/nanoid/-/nanoid-3.3.11.tgz", { "bin": { "nanoid": "bin/nanoid.cjs" } }, "sha512-N8SpfPUnUp1bK+PMYW8qSWdl9U+wwNWI4QKxOYDy9JAro3WMX7p2OeVRF9v+347pnakNevPmiHhNmZ2HbFA76w=="],
+
+    "primevue/@primeuix/styled": ["@primeuix/styled@1.2.0", "https://registry.npmmirror.com/@primeuix/styled/-/styled-1.2.0.tgz", { "dependencies": { "@primeuix/utils": "^0.8.3" } }, "sha512-PaZ2CMkMGcW03XO3CawHbCCxB9rj0IFKj/7lOmNLYw9s4UqgeleJVii2BJ7P0Un3OxIG7oU9wnjsamrp1QFchQ=="],
 
     "reka-ui/@vueuse/core": ["@vueuse/core@14.4.0", "https://registry.npmmirror.com/@vueuse/core/-/core-14.4.0.tgz", { "dependencies": { "@types/web-bluetooth": "^0.0.21", "@vueuse/metadata": "14.4.0", "@vueuse/shared": "14.4.0" }, "peerDependencies": { "vue": "^3.5.0" } }, "sha512-X4WHz1HlCzCBoYXesUkifzzWBAcZgXG8Fi5iNPQg/epdzOB3gu8Fawj3hvuwYR1nGcXGnvxwYYcUC/71++svtQ=="],
 
