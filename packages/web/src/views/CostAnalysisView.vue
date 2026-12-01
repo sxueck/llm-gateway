@@ -1,277 +1,303 @@
 <template>
   <div class="cost-analysis-container">
     <PageHeader
-      class="cost-analysis-page-header"
       eyebrow="ANALYTICS"
       :title="t('costAnalysis.title')"
       :subtitle="t('costAnalysis.subtitle')"
     >
-      <template #actions v-if="activeTab === 'mappings'">
-        <n-button type="primary" @click="showAddModal">
-          <template #icon>
-            <n-icon><AddOutline /></n-icon>
-          </template>
+      <template v-if="activeTab === 'mappings'" #actions>
+        <Button @click="openMappingDialog()">
+          <Plus :size="14" aria-hidden="true" />
           {{ t('costAnalysis.addMapping') }}
-        </n-button>
+        </Button>
       </template>
     </PageHeader>
 
-    <div class="main-content">
-      <n-tabs type="line" v-model:value="activeTab">
-        <n-tab-pane name="mappings" :tab="t('costAnalysis.tabs.mappings')">
-          <n-card class="content-section">
-            <div class="section-heading">
-              <div>
-                <h3>{{ t('costAnalysis.tabs.mappings') }}</h3>
-                <p>{{ t('costAnalysis.mappingDescription') }}</p>
-              </div>
-              <span class="section-count">{{ t('costAnalysis.resultCount', { count: filteredMappings.length }) }}</span>
-            </div>
-            <div class="search-bar">
-              <n-input
-                v-model:value="searchQuery"
-                :placeholder="t('costAnalysis.searchPlaceholder')"
-                clearable
-              >
-                <template #prefix>
-                  <n-icon><SearchOutline /></n-icon>
-                </template>
-              </n-input>
+    <Tabs v-model:value="activeTab" lazy>
+      <TabList>
+        <Tab value="mappings">{{ t('costAnalysis.tabs.mappings') }}</Tab>
+        <Tab value="prices">{{ t('costAnalysis.tabs.prices') }}</Tab>
+      </TabList>
+      <TabPanels class="cost-tab-panels">
+        <TabPanel value="mappings">
+          <Panel :title="t('costAnalysis.tabs.mappings')" class="cost-table-panel" flush>
+            <template #actions>{{ t('costAnalysis.resultCount', { count: filteredMappings.length }) }}</template>
+            <div class="table-intro">
+              <p class="section-description">{{ t('costAnalysis.mappingDescription') }}</p>
+              <IconField class="search-field">
+                <InputIcon><Search :size="14" aria-hidden="true" /></InputIcon>
+                <InputText v-model="searchQuery" fluid :aria-label="t('common.search')" :placeholder="t('costAnalysis.searchPlaceholder')" />
+                <Button v-if="searchQuery" class="search-clear" icon-only variant="text" severity="secondary" :aria-label="t('common.clear')" @click="searchQuery = ''">
+                  <template #icon><X :size="14" aria-hidden="true" /></template>
+                </Button>
+              </IconField>
             </div>
 
-            <n-data-table
-              :columns="columns"
-              :data="filteredMappings"
+            <DataTable
+              v-model:first="mappingsFirst"
+              :value="filteredMappings"
               :loading="loading"
-              :pagination="pagination"
-              :scroll-x="800"
-              :bordered="false"
+              paginator
+              :always-show-paginator="false"
+              :rows="10"
+              removable-sort
+              data-key="id"
+              size="small"
+              table-style="min-width: 44rem"
+              :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('costAnalysis.tabs.mappings') } }"
             >
               <template #empty>{{ searchQuery ? t('costAnalysis.noSearchResults') : t('costAnalysis.noMappings') }}</template>
-            </n-data-table>
-          </n-card>
-
-          <n-card :title="t('costAnalysis.testMapping')" class="content-section test-section">
-            <p class="section-description">{{ t('costAnalysis.testDescription') }}</p>
-            <n-space vertical>
-              <n-input-group>
-                <n-input
-                  v-model:value="testModelName"
-                  :placeholder="t('costAnalysis.testModelPlaceholder')"
-                />
-                <n-button type="primary" @click="testMapping" :loading="testing">
-                  {{ t('common.test') }}
-                </n-button>
-              </n-input-group>
-
-              <div v-if="testResult" class="test-result">
-                <n-alert
-                  :type="
-                    testResult.source === 'approx' ? 'warning' : 'success'
-                  "
-                >
-                  <template #header>
-                    {{ t('costAnalysis.matchSuccess') }}
-                  </template>
-                  <div class="result-details">
-                    <div v-if="testResult.source === 'direct'">
-                      {{ t('costAnalysis.directMatch') }}
-                    </div>
-                    <div v-else-if="testResult.source === 'mapping'">
-                      {{ t('costAnalysis.mappingMatch', { pattern: testResult.mapping_pattern }) }}
-                    </div>
-                    <div v-else-if="testResult.source === 'official'">
-                      {{
-                        t('costAnalysis.officialMatch', {
-                          model: testResult.pricing_model,
-                          provider: testResult.pricing_provider
-                        })
-                      }}
-                    </div>
-                    <div v-else-if="testResult.source === 'approx'">
-                      {{
-                        t('costAnalysis.approxMatch', {
-                          model: testResult.pricing_model,
-                          provider: testResult.pricing_provider
-                        })
-                      }}
-                    </div>
-
-                    <div class="cost-info">
-                      <strong>
-                        {{
-                          t('costAnalysis.targetInfo', {
-                            model: testResult.model || testResult.target_model
-                          })
-                        }}
-                      </strong>
-                      <br />
-                      {{
-                        t('costAnalysis.costInfo', {
-                          input: testResult.info.input_cost_per_token * 1000000,
-                          output: testResult.info.output_cost_per_token * 1000000
-                        })
-                      }}
-                    </div>
-                  </div>
-                </n-alert>
-              </div>
-              <div v-else-if="testResultError">
-                <n-alert type="error">
-                  {{ t('costAnalysis.matchFail') }}
-                </n-alert>
-              </div>
-            </n-space>
-          </n-card>
-        </n-tab-pane>
-
-        <n-tab-pane name="prices" :tab="t('costAnalysis.tabs.prices')">
-          <n-card class="content-section">
-            <div class="section-heading">
-              <div>
-                <h3>{{ t('costAnalysis.tabs.prices') }}</h3>
-                <p>{{ t('costAnalysis.pricesDescription') }}</p>
-              </div>
-              <span class="section-count">{{ t('costAnalysis.resultCount', { count: filteredPrices.length }) }}</span>
-            </div>
-            <div class="search-bar">
-              <n-input
-                v-model:value="pricesSearchQuery"
-                :placeholder="t('modelPresets.searchPlaceholder')"
-                clearable
-              >
-                <template #prefix>
-                  <n-icon><SearchOutline /></n-icon>
+              <Column field="pattern" :header="t('costAnalysis.pattern')">
+                <template #body="{ data }"><code>{{ data.pattern }}</code></template>
+              </Column>
+              <Column field="target_model" :header="t('costAnalysis.targetModel')" />
+              <Column field="priority" :header="t('costAnalysis.priority')" sortable />
+              <Column field="enabled" :header="t('costAnalysis.enabled')">
+                <template #body="{ data }">
+                  <Tag :severity="data.enabled ? 'success' : 'danger'" :value="data.enabled ? t('common.enabled') : t('common.disabled')" />
                 </template>
-              </n-input>
+              </Column>
+              <Column :header="t('common.actions')">
+                <template #body="{ data }">
+                  <div class="row-actions">
+                    <Button icon-only size="small" variant="outlined" severity="secondary" :aria-label="t('common.edit')" :title="t('common.edit')" @click="openMappingDialog(data)">
+                      <template #icon><Pencil :size="14" aria-hidden="true" /></template>
+                    </Button>
+                    <Button icon-only size="small" variant="text" severity="danger" :aria-label="t('common.delete')" :title="t('common.delete')" @click="confirmDelete($event, data)">
+                      <template #icon><Trash2 :size="14" aria-hidden="true" /></template>
+                    </Button>
+                  </div>
+                </template>
+              </Column>
+            </DataTable>
+          </Panel>
+
+          <Panel :title="t('costAnalysis.testMapping')">
+            <p class="section-description">{{ t('costAnalysis.testDescription') }}</p>
+            <form class="test-form" @submit.prevent="testMapping">
+              <InputGroup>
+                <InputText v-model="testModelName" :aria-label="t('costAnalysis.testModelName')" :placeholder="t('costAnalysis.testModelPlaceholder')" />
+                <Button type="submit" :disabled="testing">
+                  <span v-if="testing" class="ui-button-spinner" aria-hidden="true" />
+                  {{ t('common.test') }}
+                </Button>
+              </InputGroup>
+            </form>
+
+            <Message v-if="testResult" class="test-result" :severity="testResult.source === 'approx' ? 'warn' : 'success'">
+              <strong>{{ t('costAnalysis.matchSuccess') }}</strong>
+              <div v-if="testResult.source === 'direct'">{{ t('costAnalysis.directMatch') }}</div>
+              <div v-else-if="testResult.source === 'mapping'">
+                {{ t('costAnalysis.mappingMatch', { pattern: testResult.mapping_pattern }) }}
+              </div>
+              <div v-else-if="testResult.source === 'official'">
+                {{ t('costAnalysis.officialMatch', { model: testResult.pricing_model, provider: testResult.pricing_provider }) }}
+              </div>
+              <div v-else-if="testResult.source === 'approx'">
+                {{ t('costAnalysis.approxMatch', { model: testResult.pricing_model, provider: testResult.pricing_provider }) }}
+              </div>
+              <div class="cost-info">
+                <strong>{{ t('costAnalysis.targetInfo', { model: testResult.model || testResult.target_model }) }}</strong>
+                <div>
+                  {{ t('costAnalysis.costInfo', {
+                    input: testResult.info.input_cost_per_token * 1000000,
+                    output: testResult.info.output_cost_per_token * 1000000
+                  }) }}
+                </div>
+              </div>
+            </Message>
+            <Message v-else-if="testResultError" class="test-result" severity="error">
+              {{ t('costAnalysis.matchFail') }}
+            </Message>
+          </Panel>
+        </TabPanel>
+
+        <TabPanel value="prices">
+          <Panel :title="t('costAnalysis.tabs.prices')" class="cost-table-panel" flush>
+            <template #actions>{{ t('costAnalysis.resultCount', { count: filteredPrices.length }) }}</template>
+            <div class="table-intro">
+              <p class="section-description">{{ t('costAnalysis.pricesDescription') }}</p>
+              <IconField class="search-field">
+                <InputIcon><Search :size="14" aria-hidden="true" /></InputIcon>
+                <InputText v-model="pricesSearchQuery" fluid :aria-label="t('common.search')" :placeholder="t('modelPresets.searchPlaceholder')" />
+                <Button v-if="pricesSearchQuery" class="search-clear" icon-only variant="text" severity="secondary" :aria-label="t('common.clear')" @click="pricesSearchQuery = ''">
+                  <template #icon><X :size="14" aria-hidden="true" /></template>
+                </Button>
+              </IconField>
             </div>
 
-            <n-data-table
-              :columns="priceColumns"
-              :data="filteredPrices"
+            <DataTable
+              v-model:first="pricesFirst"
+              :value="filteredPrices"
               :loading="pricesLoading"
-              :pagination="pagination"
-              :scroll-x="1000"
-              :bordered="false"
+              paginator
+              :always-show-paginator="false"
+              :rows="10"
+              removable-sort
+              size="small"
+              table-style="min-width: 60rem"
+              :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('costAnalysis.tabs.prices') } }"
             >
               <template #empty>{{ pricesSearchQuery ? t('costAnalysis.noSearchResults') : t('common.noData') }}</template>
-            </n-data-table>
-          </n-card>
-        </n-tab-pane>
-      </n-tabs>
-    </div>
+              <Column field="model" :header="t('costAnalysis.prices.model')" sortable />
+              <Column field="provider" :header="t('costAnalysis.prices.provider')" sortable />
+              <Column field="source" :header="t('costAnalysis.prices.pricingSource')" style="width: 180px">
+                <template #body="{ data }">
+                  <Tag :severity="getPricingSeverity(data.source)" :value="t(`costAnalysis.prices.sources.${data.source || 'unknown'}`)" />
+                  <div v-if="data.pricing_model && data.pricing_model !== data.model" class="pricing-source-detail">
+                    {{ data.pricing_provider ? `${data.pricing_provider} / ` : '' }}{{ data.pricing_model }}
+                  </div>
+                </template>
+              </Column>
+              <Column field="input_cost_per_token" :header="t('costAnalysis.prices.inputCost')" sortable>
+                <template #body="{ data }">{{ formatCost(data.input_cost_per_token) }}</template>
+              </Column>
+              <Column field="output_cost_per_token" :header="t('costAnalysis.prices.outputCost')" sortable>
+                <template #body="{ data }">{{ formatCost(data.output_cost_per_token) }}</template>
+              </Column>
+              <Column field="max_tokens" sort-field="contextSortValue" :header="t('costAnalysis.prices.contextWindow')" sortable>
+                <template #body="{ data }">{{ data.max_tokens?.toLocaleString() || '-' }}</template>
+              </Column>
+            </DataTable>
+          </Panel>
+        </TabPanel>
+      </TabPanels>
+    </Tabs>
 
-    <n-modal
-      v-model:show="showModal"
-      preset="card"
-      :title="editingId ? t('costAnalysis.editMapping') : t('costAnalysis.addMapping')"
-      style="width: 600px; max-width: 92vw"
+    <Dialog
+      v-model:visible="showModal"
+      modal
+      :draggable="false"
+      :header="editingId ? t('costAnalysis.editMapping') : t('costAnalysis.addMapping')"
+      :close-button-props="{ 'aria-label': t('common.close') }"
+      class="mapping-dialog"
+      style="width: min(600px, 92vw)"
     >
-      <n-form ref="formRef" :model="formModel" :rules="rules">
-        <n-form-item :label="t('costAnalysis.pattern')" path="pattern">
-          <n-input
-            v-model:value="formModel.pattern"
+      <form :id="formId" class="mapping-form" @submit.prevent="handleSave">
+        <div class="form-field">
+          <label :for="`${formId}-pattern`">{{ t('costAnalysis.pattern') }}</label>
+          <InputText
+            :id="`${formId}-pattern`"
+            v-model="formModel.pattern"
+            fluid
+            autofocus
             :placeholder="t('costAnalysis.patternPlaceholder')"
+            aria-required="true"
+            :aria-describedby="`${formId}-pattern-description`"
+            :invalid="patternInvalid"
+            @blur="patternTouched = true"
           />
-          <template #feedback>
-            {{ t('costAnalysis.patternHint') }}
-          </template>
-        </n-form-item>
+          <small :id="`${formId}-pattern-description`" :class="{ 'field-error': patternInvalid }" aria-live="polite">
+            {{ patternInvalid ? t('validation.required') : t('costAnalysis.patternHint') }}
+          </small>
+        </div>
 
-        <n-form-item :label="t('costAnalysis.targetModel')" path="target_model">
-          <model-preset-selector @select="handleModelSelect" />
-          <template #feedback v-if="formModel.target_model">
-            {{ t('costAnalysis.selected', { model: formModel.target_model }) }}
-          </template>
-        </n-form-item>
+        <div class="form-field" role="group" :aria-labelledby="`${formId}-target`" :aria-describedby="`${formId}-target-description`">
+          <span :id="`${formId}-target`" class="field-label">{{ t('costAnalysis.targetModel') }}</span>
+          <ModelPresetSelector @select="handleModelSelect" />
+          <small :id="`${formId}-target-description`" :class="{ 'field-error': targetInvalid }" aria-live="polite">
+            <template v-if="targetInvalid">{{ t('validation.required') }}</template>
+            <template v-else-if="formModel.target_model">{{ t('costAnalysis.selected', { model: formModel.target_model }) }}</template>
+          </small>
+        </div>
 
-        <n-form-item :label="t('costAnalysis.priority')" path="priority">
-          <n-input-number v-model:value="formModel.priority" />
-          <template #feedback>
-            {{ t('costAnalysis.priorityHint') }}
-          </template>
-        </n-form-item>
+        <div class="form-field">
+          <label :for="`${formId}-priority`">{{ t('costAnalysis.priority') }}</label>
+          <InputNumber
+            v-model="formModel.priority"
+            :input-id="`${formId}-priority`"
+            show-buttons
+            :use-grouping="false"
+            :max-fraction-digits="20"
+            :invalid="priorityInvalid"
+            :pt="{ pcInputText: { root: { 'aria-required': 'true', 'aria-describedby': `${formId}-priority-description` } } }"
+          />
+          <small :id="`${formId}-priority-description`" :class="{ 'field-error': priorityInvalid }" aria-live="polite">
+            {{ priorityInvalid ? t('validation.required') : t('costAnalysis.priorityHint') }}
+          </small>
+        </div>
 
-        <n-form-item :label="t('costAnalysis.enabled')" path="enabled">
-          <n-switch v-model:value="formModel.enabled" />
-        </n-form-item>
-      </n-form>
+        <div class="form-field form-switch">
+          <label :for="`${formId}-enabled`">{{ t('costAnalysis.enabled') }}</label>
+          <ToggleSwitch v-model="formModel.enabled" :input-id="`${formId}-enabled`" />
+        </div>
+      </form>
       <template #footer>
-        <n-space justify="end">
-          <n-button @click="showModal = false">{{ t('common.cancel') }}</n-button>
-          <n-button type="primary" @click="handleSave" :loading="saving">
-            {{ t('common.save') }}
-          </n-button>
-        </n-space>
+        <Button severity="secondary" variant="outlined" @click="showModal = false">{{ t('common.cancel') }}</Button>
+        <Button type="submit" :form="formId" :disabled="saving">
+          <span v-if="saving" class="ui-button-spinner" aria-hidden="true" />
+          {{ t('common.save') }}
+        </Button>
       </template>
-    </n-modal>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, h, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useMessage } from 'naive-ui'
-import { Plus as AddOutline, Search as SearchOutline, Pencil as CreateOutline, Trash2 as TrashOutline } from 'lucide-vue-next'
-import {
-  NButton,
-  NIcon,
-  NTag,
-  NSpace,
-  NPopconfirm,
-  NForm,
-  NFormItem,
-  NInput,
-  NInputGroup,
-  NInputNumber,
-  NSwitch,
-  NModal,
-  NDataTable,
-  NCard,
-  NAlert,
-  NTabs,
-  NTabPane
-} from 'naive-ui'
-import { costMappingApi, CostMapping, CostResolution, ModelPrice } from '@/api/cost-mapping'
+import { Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import Button from 'primevue/button'
+import Column from 'primevue/column'
+import DataTable from 'primevue/datatable'
+import Dialog from 'primevue/dialog'
+import IconField from 'primevue/iconfield'
+import InputGroup from 'primevue/inputgroup'
+import InputIcon from 'primevue/inputicon'
+import InputNumber from 'primevue/inputnumber'
+import InputText from 'primevue/inputtext'
+import Message from 'primevue/message'
+import Tab from 'primevue/tab'
+import TabList from 'primevue/tablist'
+import TabPanel from 'primevue/tabpanel'
+import TabPanels from 'primevue/tabpanels'
+import Tabs from 'primevue/tabs'
+import Tag from 'primevue/tag'
+import ToggleSwitch from 'primevue/toggleswitch'
+import { useConfirm } from 'primevue/useconfirm'
+import { costMappingApi, type CostMapping, type CostResolution, type ModelPrice, type PricingSource } from '@/api/cost-mapping'
+import type { ModelPresetSearchResult } from '@/api/model-presets'
 import ModelPresetSelector from '@/components/ModelPresetSelector.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import Panel from '@/components/ui/Panel.vue'
+import { useNotify } from '@/composables/useNotify'
 
 const { t } = useI18n()
-const message = useMessage()
+const notify = useNotify()
+const confirm = useConfirm()
 
 const activeTab = ref('mappings')
 const mappings = ref<CostMapping[]>([])
 const loading = ref(false)
 const searchQuery = ref('')
+const mappingsFirst = ref(0)
 const showModal = ref(false)
 const saving = ref(false)
 const editingId = ref<string | null>(null)
-const formRef = ref<any>(null)
+const formId = useId()
+const patternTouched = ref(false)
+const submitted = ref(false)
 
-const prices = ref<ModelPrice[]>([])
+const prices = ref<(ModelPrice & { contextSortValue: number })[]>([])
 const pricesLoading = ref(false)
 const pricesSearchQuery = ref('')
+const pricesFirst = ref(0)
 
 const formModel = ref({
   pattern: '',
   target_model: '',
-  priority: 0,
+  priority: 0 as number | null,
   enabled: true
 })
+
+const patternInvalid = computed(() => (patternTouched.value || submitted.value) && !formModel.value.pattern)
+const targetInvalid = computed(() => submitted.value && !formModel.value.target_model)
+const priorityInvalid = computed(() => submitted.value && formModel.value.priority === null)
 
 const testModelName = ref('')
 const testing = ref(false)
 const testResult = ref<CostResolution | null>(null)
 const testResultError = ref(false)
-
-const rules = {
-  pattern: { required: true, message: t('validation.required'), trigger: 'blur' },
-  target_model: { required: true, message: t('validation.required'), trigger: 'blur' }
-}
-
-const pagination = {
-  pageSize: 10
-}
 
 const filteredMappings = computed(() => {
   if (!searchQuery.value) return mappings.value
@@ -285,267 +311,142 @@ const filteredPrices = computed(() => {
   if (!pricesSearchQuery.value) return prices.value
   const query = pricesSearchQuery.value.toLowerCase()
   return prices.value.filter(
-    p =>
-      p.model.toLowerCase().includes(query) ||
-      (p.provider && p.provider.toLowerCase().includes(query))
+    p => p.model.toLowerCase().includes(query) || p.provider?.toLowerCase().includes(query)
   )
 })
 
-const columns = [
-  {
-    title: t('costAnalysis.pattern'),
-    key: 'pattern',
-    render(row: CostMapping) {
-      return h('code', null, row.pattern)
-    }
-  },
-  {
-    title: t('costAnalysis.targetModel'),
-    key: 'target_model'
-  },
-  {
-    title: t('costAnalysis.priority'),
-    key: 'priority',
-    sorter: (a: CostMapping, b: CostMapping) => a.priority - b.priority
-  },
-  {
-    title: t('costAnalysis.enabled'),
-    key: 'enabled',
-    render(row: CostMapping) {
-      return h(
-        NTag,
-        {
-          type: row.enabled ? 'success' : 'error',
-          bordered: false
-        },
-        {
-          default: () => (row.enabled ? t('common.enabled') : t('common.disabled'))
-        }
-      )
-    }
-  },
-  {
-    title: t('common.actions'),
-    key: 'actions',
-    render(row: CostMapping) {
-      return h(NSpace, null, {
-        default: () => [
-          h(
-            NButton,
-            {
-              size: 'small',
-              onClick: () => handleEdit(row)
-            },
-            {
-              icon: () => h(NIcon, null, { default: () => h(CreateOutline) })
-            }
-          ),
-          h(
-            NPopconfirm,
-            {
-              onPositiveClick: () => handleDelete(row)
-            },
-            {
-              trigger: () =>
-                h(
-                  NButton,
-                  {
-                    size: 'small',
-                    type: 'error',
-                    quaternary: true
-                  },
-                  {
-                    icon: () => h(NIcon, null, { default: () => h(TrashOutline) })
-                  }
-                ),
-              default: () => t('costAnalysis.deleteConfirm')
-            }
-          )
-        ]
-      })
-    }
-  }
-]
+const pricingSeverity = {
+  direct: 'secondary',
+  mapping: 'success',
+  official: 'success',
+  approx: 'warn',
+  unknown: 'danger'
+} as const satisfies Record<PricingSource, string>
 
-const priceColumns = [
-  {
-    title: t('costAnalysis.prices.model'),
-    key: 'model',
-    sorter: (a: ModelPrice, b: ModelPrice) => a.model.localeCompare(b.model)
-  },
-  {
-    title: t('costAnalysis.prices.provider'),
-    key: 'provider',
-    sorter: (a: ModelPrice, b: ModelPrice) => (a.provider || '').localeCompare(b.provider || '')
-  },
-  {
-    // 取价来源：名字被归一到哪个官方预设键，直接决定这个价能不能信
-    title: t('costAnalysis.prices.pricingSource'),
-    key: 'source',
-    width: 180,
-    render(row: ModelPrice) {
-      const source = row.source || 'unknown'
-      const type =
-        source === 'unknown'
-          ? 'error'
-          : source === 'approx'
-            ? 'warning'
-            : source === 'direct'
-              ? 'default'
-              : 'success'
-      const children = [
-        h(NTag, { size: 'small', type, bordered: false }, {
-          default: () => t(`costAnalysis.prices.sources.${source}`)
-        })
-      ]
-      if (row.pricing_model && row.pricing_model !== row.model) {
-        children.push(
-          h(
-            'div',
-            { class: 'pricing-source-detail' },
-            `${row.pricing_provider || ''}${row.pricing_provider ? ' / ' : ''}${row.pricing_model}`
-          )
-        )
-      }
-      return h('div', null, children)
-    }
-  },
-  {
-    title: t('costAnalysis.prices.inputCost'),
-    key: 'input_cost_per_token',
-    render(row: ModelPrice) {
-      const val = row.input_cost_per_token
-      return val ? `$${(val * 1000000).toFixed(4)}` : '-'
-    },
-    sorter: (a: ModelPrice, b: ModelPrice) =>
-      (a.input_cost_per_token || 0) - (b.input_cost_per_token || 0)
-  },
-  {
-    title: t('costAnalysis.prices.outputCost'),
-    key: 'output_cost_per_token',
-    render(row: ModelPrice) {
-      const val = row.output_cost_per_token
-      return val ? `$${(val * 1000000).toFixed(4)}` : '-'
-    },
-    sorter: (a: ModelPrice, b: ModelPrice) =>
-      (a.output_cost_per_token || 0) - (b.output_cost_per_token || 0)
-  },
-  {
-    title: t('costAnalysis.prices.contextWindow'),
-    key: 'max_tokens',
-    render(row: ModelPrice) {
-      return row.max_tokens?.toLocaleString() || '-'
-    },
-    sorter: (a: ModelPrice, b: ModelPrice) => (a.max_tokens || 0) - (b.max_tokens || 0)
-  }
-]
+function getPricingSeverity(source: PricingSource = 'unknown') {
+  return pricingSeverity[source || 'unknown']
+}
+
+function formatCost(value?: number) {
+  return value ? `$${(value * 1000000).toFixed(4)}` : '-'
+}
 
 async function fetchPrices() {
-  if (prices.value.length > 0) return
+  if (prices.value.length || pricesLoading.value) return
   pricesLoading.value = true
   try {
-    prices.value = await costMappingApi.getPrices()
-  } catch (error) {
-    message.error(t('messages.loadFailed'))
+    // Preserve the previous sort keys for unpriced rows.
+    prices.value = (await costMappingApi.getPrices()).map(price => ({
+      ...price,
+      provider: price.provider || '',
+      input_cost_per_token: price.input_cost_per_token || 0,
+      output_cost_per_token: price.output_cost_per_token || 0,
+      contextSortValue: price.max_tokens || 0
+    }))
+  } catch {
+    notify.error(t('messages.loadFailed'))
   } finally {
     pricesLoading.value = false
   }
 }
 
-watch(activeTab, val => {
-  if (val === 'prices') {
-    fetchPrices()
-  }
+watch(activeTab, tab => {
+  if (tab === 'prices') fetchPrices()
 })
+watch(searchQuery, () => { mappingsFirst.value = 0 })
+watch(pricesSearchQuery, () => { pricesFirst.value = 0 })
 
 async function fetchMappings() {
   loading.value = true
   try {
     mappings.value = await costMappingApi.getAll()
-  } catch (error) {
-    message.error(t('messages.loadFailed'))
+  } catch {
+    notify.error(t('messages.loadFailed'))
   } finally {
     loading.value = false
   }
 }
 
-function showAddModal() {
-  editingId.value = null
+function openMappingDialog(row?: CostMapping) {
+  editingId.value = row?.id ?? null
   formModel.value = {
-    pattern: '',
-    target_model: '',
-    priority: 0,
-    enabled: true
+    pattern: row?.pattern ?? '',
+    target_model: row?.target_model ?? '',
+    priority: row?.priority ?? 0,
+    enabled: row ? !!row.enabled : true
   }
+  patternTouched.value = false
+  submitted.value = false
   showModal.value = true
 }
 
-function handleEdit(row: CostMapping) {
-  editingId.value = row.id
-  formModel.value = {
-    pattern: row.pattern,
-    target_model: row.target_model,
-    priority: row.priority,
-    enabled: !!row.enabled
-  }
-  showModal.value = true
-}
-
-function handleModelSelect(result: any) {
+function handleModelSelect(result: ModelPresetSearchResult) {
   formModel.value.target_model = result.modelName
 }
 
 async function handleSave() {
+  if (saving.value) return
+  submitted.value = true
+  const { pattern, target_model, priority, enabled } = formModel.value
+  if (!pattern || !target_model || priority === null) return
+  const payload = { pattern, target_model, priority, enabled }
+
+  saving.value = true
   try {
-    await formRef.value?.validate()
-    saving.value = true
-    try {
-      if (editingId.value) {
-        await costMappingApi.update(editingId.value, formModel.value)
-        message.success(t('costAnalysis.updateSuccess'))
-      } else {
-        await costMappingApi.create(formModel.value)
-        message.success(t('costAnalysis.createSuccess'))
-      }
-      showModal.value = false
-      fetchMappings()
-    } catch (error) {
-      message.error(t('messages.operationFailed'))
-    } finally {
-      saving.value = false
+    if (editingId.value) {
+      await costMappingApi.update(editingId.value, payload)
+      notify.success(t('costAnalysis.updateSuccess'))
+    } else {
+      await costMappingApi.create(payload)
+      notify.success(t('costAnalysis.createSuccess'))
     }
-  } catch (validationError) {
-    // 验证失败，不执行保存操作
+    showModal.value = false
+    fetchMappings()
+  } catch {
+    notify.error(t('messages.operationFailed'))
+  } finally {
+    saving.value = false
   }
+}
+
+function confirmDelete(event: MouseEvent, row: CostMapping) {
+  confirm.require({
+    target: event.currentTarget as HTMLElement,
+    header: t('common.delete'),
+    message: t('costAnalysis.deleteConfirm'),
+    acceptLabel: t('common.delete'),
+    rejectLabel: t('common.cancel'),
+    acceptProps: { severity: 'danger' },
+    defaultFocus: 'reject',
+    accept: () => void handleDelete(row)
+  })
 }
 
 async function handleDelete(row: CostMapping) {
   try {
     await costMappingApi.delete(row.id)
-    message.success(t('costAnalysis.deleteSuccess'))
+    notify.success(t('costAnalysis.deleteSuccess'))
     fetchMappings()
-  } catch (error) {
-    message.error(t('messages.operationFailed'))
+  } catch {
+    notify.error(t('messages.operationFailed'))
   }
 }
 
 async function testMapping() {
-  if (!testModelName.value) return
+  if (!testModelName.value || testing.value) return
   testing.value = true
   testResult.value = null
   testResultError.value = false
   try {
     testResult.value = await costMappingApi.resolve(testModelName.value)
-  } catch (error) {
+  } catch {
     testResultError.value = true
   } finally {
     testing.value = false
   }
 }
 
-onMounted(() => {
-  fetchMappings()
-})
+onMounted(fetchMappings)
 </script>
 
 <style scoped>
@@ -556,91 +457,89 @@ onMounted(() => {
   min-width: 0;
 }
 
-.cost-analysis-page-header {
-  margin-bottom: 24px;
-  flex-shrink: 0;
+.cost-tab-panels {
+  padding: 14px 0 0;
+  background: transparent;
 }
 
-.main-content {
-  min-width: 0;
+.cost-table-panel { overflow: clip; }
+
+.cost-table-panel :deep(.p-datatable-table-container:focus-visible) { outline-offset: -2px; }
+
+/* Without a paginator, the panel border already closes off the last row. */
+.cost-table-panel :deep(.p-datatable:not(:has(> .p-datatable-paginator-bottom)) .p-datatable-tbody > tr:last-child > td) {
+  border-bottom: 0;
 }
 
-.main-content :deep(.n-tab-pane) {
-  padding-top: 20px;
+.table-intro {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 12px;
 }
 
-.content-section {
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 16px;
-}
-
-.section-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-.section-heading h3 {
+.section-description {
   margin: 0;
-  color: var(--color-neutral-900);
-  font-size: 16px;
-  font-weight: 600;
+  color: var(--color-muted);
 }
 
-.section-heading p,
-.section-description {
-  margin: 6px 0 0;
-  color: var(--color-neutral-700);
-  font-size: 13px;
+.search-field {
+  width: 100%;
+  max-width: 400px;
 }
 
-.section-count {
-  flex-shrink: 0;
-  color: var(--color-neutral-700);
-  font-size: 13px;
+.search-field:has(.search-clear) :deep(input) { padding-inline-end: 36px; }
+
+.search-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  margin-block: auto;
 }
 
-.section-description {
-  margin: 0 0 16px;
+.row-actions {
+  display: flex;
+  gap: 4px;
 }
+
+.test-form, .test-result { margin-top: 12px; }
+.cost-info { margin-top: 8px; }
 
 .pricing-source-detail {
   margin-top: 2px;
+  color: var(--color-muted);
   font-size: 11px;
-  color: var(--color-neutral-700);
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
 }
 
-.search-bar {
-  margin-bottom: 16px;
-  max-width: 400px;
-  flex-shrink: 0;
+:global(.mapping-dialog .p-dialog-close-button.p-button) {
+  width: 1.5rem;
+  height: 1.5rem;
 }
 
-.test-section {
-  margin-top: 24px;
-  flex-shrink: 0;
+.mapping-form {
+  display: grid;
+  gap: 14px;
+  font-size: var(--font-size-ui);
 }
 
-.test-result {
-  margin-top: 16px;
+.form-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
 }
 
-.cost-info {
-  margin-top: 8px;
-  color: var(--color-neutral-700);
+.form-field label, .field-label { font-weight: 500; }
+.form-field small {
+  color: var(--color-muted);
+  font-size: var(--font-size-caption);
 }
+.form-field .field-error { color: var(--color-error); }
+.form-field :deep(.p-inputnumber) { width: min(100%, 12rem); }
+.form-field :deep(.p-inputnumber-input) { width: 100%; min-width: 0; }
 
-@media (max-width: 639px) {
-  .section-heading {
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .search-bar {
-    max-width: none;
-  }
+.form-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 </style>

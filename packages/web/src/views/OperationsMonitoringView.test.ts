@@ -1,13 +1,15 @@
 import { createRenderer, defineComponent, h, nextTick, ref, ssrContextKey } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { api, push } = vi.hoisted(() => ({
+const { api, push, notify, copy } = vi.hoisted(() => ({
   api: {
     getOverview: vi.fn(),
     getTrend: vi.fn(),
     getDimensionList: vi.fn(),
   },
   push: vi.fn(),
+  notify: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn() },
+  copy: vi.fn(),
 }));
 
 vi.mock("@/api/ops-metrics", () => ({ opsMetricsApi: api }));
@@ -19,30 +21,14 @@ vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 vi.mock("vue-i18n", () => ({
   useI18n: () => ({ t: (key: string) => key, locale: ref("zh-CN") }),
 }));
-vi.mock("@/utils/common", () => ({ copyToClipboard: vi.fn() }));
+vi.mock("@/utils/common", () => ({ copyToClipboard: copy }));
 vi.mock("@/utils/format", () => ({
   formatTokenNumber: (value: number) => String(value),
 }));
 vi.mock("vue-echarts", () => ({
   default: defineComponent({ render: () => h("chart") }),
 }));
-vi.mock("naive-ui", () => {
-  const stub = defineComponent({
-    inheritAttrs: false,
-    setup(_, { attrs, slots }) {
-      return () => h("stub", attrs, slots.default?.());
-    },
-  });
-  return {
-    useMessage: () => ({
-      error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn(),
-    }),
-    NAlert: stub, NButton: stub, NCard: stub, NDataTable: stub,
-    NGi: stub, NGrid: stub, NIcon: stub, NInput: stub, NRadioButton: stub,
-    NRadioGroup: stub, NSelect: stub, NSkeleton: stub, NSpace: stub,
-    NTabPane: stub, NTabs: stub, NTag: stub, NText: stub, NTooltip: stub,
-  };
-});
+vi.mock("@/composables/useNotify", () => ({ useNotify: () => notify }));
 
 import OperationsMonitoringView from "./OperationsMonitoringView.vue";
 
@@ -134,8 +120,7 @@ describe("operations monitoring interactions", () => {
   ])("drills into the clicked %s row and its failed requests", async (dimension, filter, id) => {
     const view = mount();
     await flush();
-    const buttons = view.state.renderRowActions({ id, name: id }, dimension)
-      .children.default();
+    const buttons = view.state.renderRowActions({ id, name: id }, dimension).children;
     buttons[buttons.length - 1].props.onClick({ stopPropagation() {} });
     expect(push).toHaveBeenCalledWith(expect.objectContaining({
       query: expect.objectContaining({ [filter]: id, status: "error" }),
@@ -171,6 +156,76 @@ describe("operations monitoring interactions", () => {
       sortBy: "failureCount",
     }));
     view.unmount();
+  });
+
+  it("preserves the pinned window and filter when changing table pages and sort", async () => {
+    const view = mount();
+    try {
+      await flush();
+      view.state.activeTab = "model";
+      view.state.filterProviderId = "provider-1";
+      await flush();
+      const windowQuery = api.getOverview.mock.lastCall?.[0];
+      expect(windowQuery).toEqual(expect.objectContaining({
+        period: "24h", providerId: "provider-1", endTime: expect.any(Number),
+      }));
+
+      view.state.handleDimensionPage("model", { page: 2, rows: 20 });
+      await flush();
+      expect(api.getDimensionList).toHaveBeenLastCalledWith("model", expect.objectContaining({
+        ...windowQuery, page: 3, pageSize: 20,
+      }));
+
+      view.state.handleDimensionPage("model", { page: 2, rows: 10 });
+      await flush();
+      expect(api.getDimensionList).toHaveBeenLastCalledWith("model", expect.objectContaining({
+        ...windowQuery, page: 1, pageSize: 10,
+      }));
+
+      view.state.handleDimensionSorter("model", { sortField: "failureCount", sortOrder: -1 });
+      await flush();
+      expect(api.getDimensionList).toHaveBeenLastCalledWith("model", expect.objectContaining({
+        ...windowQuery, page: 1, pageSize: 10, sortBy: "failureCount", sortOrder: "desc",
+      }));
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("offers a free-form model filter without applying it until selected", async () => {
+    const view = mount();
+    try {
+      await flush();
+      view.state.filterDrafts.model = "custom-model";
+      await flush();
+      expect(api.getOverview).toHaveBeenCalledTimes(1);
+      const modelControl = view.state.filterControls.find(({ dim }: { dim: string }) => dim === "model");
+      expect(modelControl.suggestions).toContainEqual({ label: "custom-model", value: "custom-model" });
+
+      view.state.selectFilter("model", modelControl.suggestions[0]);
+      await flush();
+      expect(api.getOverview).toHaveBeenLastCalledWith(expect.objectContaining({ model: "custom-model" }));
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("notifies success or failure only after the clipboard promise settles", async () => {
+    copy.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("clipboard unavailable"));
+    const view = mount();
+    try {
+      await flush();
+      const copyButton = view.state.renderInternalIdCell({ id: "key-internal" }).children[1];
+      await copyButton.props.onClick({ stopPropagation() {} });
+      expect(copy).toHaveBeenCalledWith("key-internal");
+      expect(notify.success).toHaveBeenCalledWith("operationsMonitoring.table.copied");
+
+      await copyButton.props.onClick({ stopPropagation() {} });
+      expect(notify.error).toHaveBeenCalledWith("messages.copyFailed");
+      expect(notify.success).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
   });
 
   it("searches for a key beyond the first 100 options and makes it selectable", async () => {

@@ -1,157 +1,96 @@
 <template>
   <div class="traffic-analysis-view">
-    <n-space vertical :size="24">
-      <PageHeader eyebrow="MONITORING" :title="t('trafficAnalysis.title')" :subtitle="t('trafficAnalysis.subtitle')" />
-      <n-card>
-        <template #header>
-          <n-space align="center" justify="space-between">
-            <n-space align="center">
-              <n-tag v-if="data?.region" size="small" type="info">
-                {{ t('trafficAnalysis.regionLabel') }}: {{ data.region }}
-              </n-tag>
-              <n-tag v-else size="small">
-                {{ t('trafficAnalysis.noRegion') }}
-              </n-tag>
-            </n-space>
-            <n-space align="center">
-              <n-checkbox v-model:checked="overlayMode">{{ t('trafficAnalysis.overlayMode') }}</n-checkbox>
-              <n-select
-                v-if="overlayMode"
-                v-model:value="overlayDayOffset"
-                :options="overlayDayOptions"
-                size="small"
-                style="width: 100px;"
-                :loading="overlayLoading"
-              />
-              <n-button size="small" :loading="loading" @click="refresh">
-                <template #icon>
-                  <n-icon><RefreshOutline /></n-icon>
-                </template>
-                {{ t('common.refresh') }}
-              </n-button>
-            </n-space>
-          </n-space>
-        </template>
-
-        <n-alert
-          v-if="data?.dataQuality === 'insufficient'"
-          type="warning"
-          style="margin-bottom: 16px;"
-        >
-          {{ t('trafficAnalysis.dataInsufficient') }}
-        </n-alert>
-        <n-alert
-          v-else-if="data?.dataQuality === 'low'"
-          type="info"
-          style="margin-bottom: 16px;"
-        >
-          {{ t('trafficAnalysis.dataLow') }}
-        </n-alert>
-
-        <n-grid
-          v-if="data && !loading"
-          :cols="windowWidth < 640 ? 2 : 4"
-          :x-gap="12"
-          :y-gap="12"
-          style="margin-bottom: 16px;"
-        >
-          <n-gi>
-            <n-statistic :value="data.availableDays">
-              <template #label>
-                <n-tooltip trigger="hover">
-                  <template #trigger>
-                    <span class="stat-label-hint">{{ t('trafficAnalysis.availableDays') }}</span>
-                  </template>
-                  {{ t('trafficAnalysis.availableDaysTip') }}
-                </n-tooltip>
-              </template>
-              <template #suffix>{{ t('trafficAnalysis.daysSuffix') }}</template>
-            </n-statistic>
-          </n-gi>
-          <n-gi>
-            <n-statistic :value="data.modelInfo.trainingSamples">
-              <template #label>
-                <n-tooltip trigger="hover">
-                  <template #trigger>
-                    <span class="stat-label-hint">{{ t('trafficAnalysis.trainingSamples') }}</span>
-                  </template>
-                  {{ t('trafficAnalysis.trainingSamplesTip') }}
-                </n-tooltip>
-              </template>
-            </n-statistic>
-          </n-gi>
-          <n-gi>
-            <n-statistic>
-              <template #label>
-                <n-tooltip trigger="hover">
-                  <template #trigger>
-                    <span class="stat-label-hint">{{ t('trafficAnalysis.predictionAccuracy') }}</span>
-                  </template>
-                  {{ t('trafficAnalysis.predictionAccuracyTip') }}
-                </n-tooltip>
-              </template>
-              <template #default>
-                <span :style="accuracyColor">
-                  {{ accuracyText }}
-                </span>
-              </template>
-            </n-statistic>
-          </n-gi>
-          <n-gi>
-            <n-statistic :value="wapeText">
-              <template #label>
-                <n-tooltip trigger="hover">
-                  <template #trigger>
-                    <span class="stat-label-hint">{{ t('trafficAnalysis.wape') }}</span>
-                  </template>
-                  {{ t('trafficAnalysis.wapeTip') }}
-                </n-tooltip>
-              </template>
-            </n-statistic>
-          </n-gi>
-        </n-grid>
-
-        <n-skeleton v-if="loading" :height="chartHeight" />
-        <n-result
-          v-else-if="error"
-          status="error"
-          :title="t('common.error')"
-          :description="error"
+    <PageHeader eyebrow="MONITORING" :title="t('trafficAnalysis.title')" :subtitle="t('trafficAnalysis.subtitle')" />
+    <Panel class="traffic-panel" :aria-busy="loading">
+      <template #title>
+        <Tag
+          v-if="data?.region"
+          severity="info"
+          :value="`${t('trafficAnalysis.regionLabel')}: ${data.region}`"
         />
-        <v-chart
-          v-else-if="chartOption"
-          :option="chartOption"
-          :style="{ height: chartHeight + 'px' }"
-          autoresize
+        <Tag v-else severity="secondary" :value="t('trafficAnalysis.noRegion')" />
+      </template>
+      <template #actions>
+        <div class="overlay-toggle">
+          <Checkbox v-model="overlayMode" input-id="traffic-overlay" binary />
+          <label for="traffic-overlay">{{ t('trafficAnalysis.overlayMode') }}</label>
+        </div>
+        <Select
+          v-if="overlayMode"
+          v-model="overlayDayOffset"
+          :options="overlayDayOptions"
+          option-label="label"
+          option-value="value"
+          :aria-label="t('trafficAnalysis.overlayMode')"
+          size="small"
+          class="overlay-day-select"
+          :loading="overlayLoading"
         />
-      </n-card>
+        <Button size="small" severity="secondary" variant="outlined" class="traffic-refresh" :disabled="loading" @click="refresh">
+          <span v-if="loading" class="traffic-spinner" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          <span>{{ t('common.refresh') }}</span>
+        </Button>
+      </template>
 
-      <n-card class="trend-card">
-        <template #header>
-          <n-space justify="space-between" align="center" class="trend-header">
-            <div>
-              <span class="chart-header-title">{{ t('trafficAnalysis.latencyDistribution') }}</span>
-              <span class="chart-header-note">({{ t('trafficAnalysis.latencyNote') }})</span>
-            </div>
-            <n-select
-              v-model:value="selectedLatencyModel"
-              :options="latencyModelOptions"
-              clearable
-              size="small"
-              class="latency-model-select"
-              :placeholder="t('trafficAnalysis.selectModel')"
-            />
-          </n-space>
-        </template>
-        <div v-if="latencyLoading" class="trend-loading">
-          <n-spin size="large" />
+      <Message v-if="data?.dataQuality === 'insufficient'" severity="warn">
+        {{ t('trafficAnalysis.dataInsufficient') }}
+      </Message>
+      <Message v-else-if="data?.dataQuality === 'low'" severity="info">
+        {{ t('trafficAnalysis.dataLow') }}
+      </Message>
+
+      <StatsStrip v-if="data && !loading" class="traffic-stats">
+        <div v-for="stat in summaryStats" :key="stat.label" class="traffic-stat">
+          <dt><span v-tooltip="stat.tip" class="stat-label-hint">{{ stat.label }}</span></dt>
+          <dd :style="stat.style">
+            {{ stat.value }} <small v-if="stat.suffix">{{ stat.suffix }}</small>
+          </dd>
         </div>
-        <div v-else-if="filteredLatencyData.length > 0" class="trend-chart-container">
-          <v-chart :option="latencyDistributionOption" :autoresize="true" class="trend-chart" />
-        </div>
-        <Empty v-else :description="t('trafficAnalysis.noLatencyData')" :show-icon="false" />
-      </n-card>
-    </n-space>
+      </StatsStrip>
+
+      <div v-if="loading" role="status" :aria-label="t('common.loading')">
+        <Skeleton :height="`${chartHeight}px`" />
+      </div>
+      <Message v-else-if="error" severity="error">
+        <strong>{{ t('common.error') }}</strong>
+        <div>{{ error }}</div>
+      </Message>
+      <VChart
+        v-else-if="chartOption"
+        :option="chartOption"
+        class="traffic-chart"
+        :style="{ height: chartHeight + 'px' }"
+        autoresize
+      />
+    </Panel>
+
+    <Panel class="traffic-panel" :aria-busy="latencyLoading">
+      <template #title>
+        <span>{{ t('trafficAnalysis.latencyDistribution') }}</span>
+        <span class="chart-header-note">({{ t('trafficAnalysis.latencyNote') }})</span>
+      </template>
+      <template #actions>
+        <Select
+          v-model="selectedLatencyModel"
+          :options="latencyModelOptions"
+          option-label="label"
+          option-value="value"
+          show-clear
+          size="small"
+          class="latency-model-select"
+          :placeholder="t('trafficAnalysis.selectModel')"
+          :aria-label="t('trafficAnalysis.selectModel')"
+        />
+      </template>
+      <div v-if="latencyLoading" class="trend-loading" role="status" :aria-label="t('common.loading')">
+        <ProgressSpinner class="trend-spinner" aria-hidden="true" />
+      </div>
+      <div v-else-if="filteredLatencyData.length > 0" class="trend-chart-container">
+        <VChart :option="latencyDistributionOption" :autoresize="true" class="trend-chart" />
+      </div>
+      <Empty v-else :description="t('trafficAnalysis.noLatencyData')" :show-icon="false" />
+    </Panel>
   </div>
 </template>
 
@@ -159,18 +98,26 @@
 import { ref, computed, watch, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import PageHeader from '@/components/PageHeader.vue';
-import {
-  NSpace, NCard, NButton, NIcon, NTag, NAlert, NSkeleton, NResult, NGrid, NGi, NStatistic, NSelect, NSpin, NTooltip, NCheckbox,
-} from 'naive-ui';
-import { Empty } from '@/components/ui/empty'
-import { RefreshCw as RefreshOutline } from 'lucide-vue-next';
-import VChart from 'vue-echarts';
+import Panel from '@/components/ui/Panel.vue';
+import StatsStrip from '@/components/ui/StatsStrip.vue';
+import { Empty } from '@/components/ui/empty';
+import Button from 'primevue/button';
+import Checkbox from 'primevue/checkbox';
+import Message from 'primevue/message';
+import ProgressSpinner from 'primevue/progressspinner';
+import Select from 'primevue/select';
+import Skeleton from 'primevue/skeleton';
+import Tag from 'primevue/tag';
+import Tooltip from 'primevue/tooltip';
+import { RefreshCw } from 'lucide-vue-next';
+import VChart from '@/components/ui/chart-component';
 import { configApi, type TrafficAnalysisResponse, type TrafficAnalysisHistoryDayResponse, type ModelResponseTimeStat } from '@/api/config';
 import { formatResponseTime } from '@/utils/format';
 import { useDebouncedWindowSize } from '@/composables/useDebouncedWindowSize';
-import { CHART_LINE_COLORS, brandScale, neutralScale, infoColor } from '@/styles/color-tokens';
+import { CHART_LINE_COLORS, neutralScale, warningColor, withAlpha } from '@/styles/color-tokens';
 
 const { t, locale } = useI18n();
+const vTooltip = Tooltip;
 
 const loading = ref(false);
 const error = ref<string | null>(null);
@@ -204,10 +151,7 @@ const filteredLatencyData = computed(() => {
   return latencyData.value.filter(item => item.model === selectedLatencyModel.value);
 });
 
-const LATENCY_COLORS: string[] = [
-  ...CHART_LINE_COLORS,
-  brandScale[800], infoColor.pressed,
-];
+const [ACTUAL_LINE, PREDICTED_LINE, OVERLAY_ACTUAL_LINE, OVERLAY_PREDICTED_LINE] = CHART_LINE_COLORS;
 
 // 图表坐标轴跟随网关时区（后端随响应返回）；未加载时回退默认值。
 function displayTimeZone(): string {
@@ -250,6 +194,16 @@ const accuracyColor = computed(() => {
   return { color: 'var(--color-error)' };
 });
 
+const summaryStats = computed(() => {
+  if (!data.value) return [];
+  return [
+    { label: t('trafficAnalysis.availableDays'), tip: t('trafficAnalysis.availableDaysTip'), value: data.value.availableDays, suffix: t('trafficAnalysis.daysSuffix') },
+    { label: t('trafficAnalysis.trainingSamples'), tip: t('trafficAnalysis.trainingSamplesTip'), value: data.value.modelInfo.trainingSamples },
+    { label: t('trafficAnalysis.predictionAccuracy'), tip: t('trafficAnalysis.predictionAccuracyTip'), value: accuracyText.value, style: accuracyColor.value },
+    { label: t('trafficAnalysis.wape'), tip: t('trafficAnalysis.wapeTip'), value: wapeText.value },
+  ];
+});
+
 const overlayDayOptions = computed(() => {
   const opts: { label: string; value: number }[] = [];
   const maxDays = Math.min(6, data.value?.availableDays ?? 0);
@@ -286,7 +240,7 @@ const chartOption = computed(() => {
   const predData = prediction.map(p => [p.timestamp, p.predictedCount]);
 
   const markAreas = peaks.map(peak => [
-    { xAxis: peak.startTimestamp, itemStyle: { color: 'rgba(196, 153, 108, 0.15)' } },
+    { xAxis: peak.startTimestamp, itemStyle: { color: withAlpha(warningColor.base, 0.15) } },
     { xAxis: peak.endTimestamp + 3600000 },
   ]);
 
@@ -300,8 +254,8 @@ const chartOption = computed(() => {
       data: actualData,
       smooth: true,
       symbol: 'none',
-      lineStyle: { color: brandScale[700], width: 2, type: 'solid' },
-      itemStyle: { color: brandScale[700] },
+      lineStyle: { color: ACTUAL_LINE, width: 2, type: 'solid' },
+      itemStyle: { color: ACTUAL_LINE },
       markLine: {
         silent: true,
         symbol: 'none',
@@ -316,8 +270,8 @@ const chartOption = computed(() => {
       data: predData,
       smooth: true,
       symbol: 'none',
-      lineStyle: { color: CHART_LINE_COLORS[1], width: 2, type: 'dashed' },
-      itemStyle: { color: CHART_LINE_COLORS[1] },
+      lineStyle: { color: PREDICTED_LINE, width: 2, type: 'dashed' },
+      itemStyle: { color: PREDICTED_LINE },
       markArea: markAreas.length > 0 ? {
         silent: true,
         data: markAreas,
@@ -338,8 +292,8 @@ const chartOption = computed(() => {
         data: histActual,
         smooth: true,
         symbol: 'none',
-        lineStyle: { color: infoColor.base, width: 2, type: 'solid' },
-        itemStyle: { color: infoColor.base },
+        lineStyle: { color: OVERLAY_ACTUAL_LINE, width: 2, type: 'solid' },
+        itemStyle: { color: OVERLAY_ACTUAL_LINE },
       },
       {
         name: histPredName,
@@ -347,8 +301,8 @@ const chartOption = computed(() => {
         data: histPred,
         smooth: true,
         symbol: 'none',
-        lineStyle: { color: infoColor.pressed, width: 2, type: 'dashed' },
-        itemStyle: { color: infoColor.pressed },
+        lineStyle: { color: OVERLAY_PREDICTED_LINE, width: 2, type: 'dashed' },
+        itemStyle: { color: OVERLAY_PREDICTED_LINE },
       },
     );
   }
@@ -406,12 +360,12 @@ const latencyDistributionOption = computed(() => {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'item',
-      backgroundColor: 'rgba(255, 255, 255, 0.95)',
-      borderColor: 'var(--color-neutral-200)',
+      backgroundColor: withAlpha(neutralScale[0], 0.95),
+      borderColor: neutralScale[200],
       borderWidth: 1,
       extraCssText: 'backdrop-filter: blur(8px);',
       textStyle: {
-        color: 'var(--color-neutral-800)',
+        color: neutralScale[800],
         fontSize: isMobile ? 11 : 13,
       },
       formatter: (params: any) => {
@@ -420,8 +374,8 @@ const latencyDistributionOption = computed(() => {
         const timeStr = `${date.getHours()}:${date.getMinutes().toString().padStart(2, '0')}:${date.getSeconds().toString().padStart(2, '0')}`;
         return `<div style="font-weight: 600; color: var(--color-neutral-900);">${model}</div>
                 <div style="margin-top: 4px; color: var(--color-neutral-700);">
-                  Time: ${timeStr}<br/>
-                  Latency: ${duration >= 1000 ? (duration / 1000).toFixed(2) + 's' : formatResponseTime(duration) + 'ms'}
+                  ${t('common.time')}: ${timeStr}<br/>
+                  ${t('trafficAnalysis.latency')}: ${duration >= 1000 ? (duration / 1000).toFixed(2) + 's' : formatResponseTime(duration) + 'ms'}
                 </div>`;
       },
     },
@@ -480,7 +434,7 @@ const latencyDistributionOption = computed(() => {
     },
     series: [
       {
-        name: 'Response Time',
+        name: t('common.responseTime'),
         type: 'scatter',
         symbolSize: isMobile ? 5 : 8,
         itemStyle: {
@@ -490,8 +444,7 @@ const latencyDistributionOption = computed(() => {
             for (let i = 0; i < modelName.length; i++) {
               hash = modelName.charCodeAt(i) + ((hash << 5) - hash);
             }
-            const index = Math.abs(hash) % LATENCY_COLORS.length;
-            return LATENCY_COLORS[index];
+            return CHART_LINE_COLORS[Math.abs(hash) % CHART_LINE_COLORS.length];
           },
           opacity: 0.6,
           borderColor: neutralScale[0],
@@ -537,53 +490,117 @@ onMounted(() => {
 <style scoped>
 .traffic-analysis-view {
   min-width: 0;
-  padding-bottom: 32px;
+  padding-bottom: var(--space-2xl);
 }
 
-.traffic-analysis-view :deep(.n-card) {
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 12px;
-  box-shadow: none;
+.traffic-panel :deep(.panel__head) {
+  flex-wrap: wrap;
+  padding-block: var(--space-sm);
+}
+
+.traffic-panel :deep(.panel__title) {
+  flex-wrap: wrap;
+}
+
+.traffic-panel > .p-message:not(:last-child),
+.traffic-panel > .traffic-stats {
+  margin-bottom: var(--space-lg);
+}
+
+.overlay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.overlay-toggle label {
+  cursor: pointer;
+}
+
+.overlay-day-select {
+  width: 110px;
+}
+
+.traffic-stat {
+  padding: var(--space-md);
+}
+
+.traffic-stat dt {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.traffic-stat dd {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-ink);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.traffic-stat small {
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .stat-label-hint {
   border-bottom: 1px dashed currentColor;
   cursor: help;
 }
-.trend-header {
-  width: 100%;
-}
-.chart-header-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--color-neutral-800);
-}
+
 .chart-header-note {
+  color: var(--color-muted);
   font-size: 12px;
-  color: var(--color-neutral-700);
-  margin-left: 8px;
+  font-weight: 400;
 }
+
 .latency-model-select {
   width: 220px;
 }
+
 .trend-loading {
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  display: grid;
+  place-items: center;
   height: 300px;
 }
+
+.trend-spinner {
+  width: 40px;
+  height: 40px;
+}
+
+.traffic-refresh { flex: none; white-space: nowrap; }
+
+.traffic-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: traffic-spin 0.8s linear infinite;
+}
+
+@keyframes traffic-spin { to { transform: rotate(360deg); } }
+
+.traffic-chart,
 .trend-chart-container {
   width: 100%;
-  height: 340px;
+  min-width: 0;
+  overflow: hidden;
 }
+
+.trend-chart-container { height: 340px; }
+
 .trend-chart {
   width: 100%;
   height: 100%;
 }
+
 @media (max-width: 640px) {
   .latency-model-select {
     width: 160px;
   }
+
   .trend-chart-container {
     height: 260px;
   }
