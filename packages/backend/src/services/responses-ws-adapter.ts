@@ -4,6 +4,7 @@ import type { StreamTokenUsage } from '../routes/proxy/http-client.js';
 import { stripFieldRecursively } from '../utils/request-logger.js';
 import { BoundedChunkRecorder } from '../utils/bounded-chunk-recorder.js';
 import { StreamTruncatedError, waitForDrain } from '../utils/stream-guards.js';
+import { classifyResponsesFailureStatus } from '../utils/responses-failure-status.js';
 import { isNormalTerminalEventType, isTerminalEvent, serverEventToSseFrame } from './responses-transport/helpers.js';
 import type { ResponsesServerEvent, ResponsesStreamResult } from './responses-transport/types.js';
 import { streamUpstreamWebSocket } from './responses-transport/upstream-ws-adapter.js';
@@ -13,23 +14,10 @@ const SSE_DRAIN_TIMEOUT_MS = 30_000;
 function classifyTerminalFailure(event: ResponsesServerEvent): StreamTokenUsage['streamFailure'] {
   if (isNormalTerminalEventType(event.type)) return undefined;
   const error = event.error ?? event.response?.error;
-  const explicitStatus = [event.status, error?.status, error?.statusCode].find(
-    (status) => Number.isInteger(status) && status >= 400 && status <= 599,
-  );
   const code = error?.code ?? event.code;
-  const type = error?.type;
-  // An unknown terminal failure is not evidence of a target outage. Status is
-  // used only by the breaker; the client's event is passed through unchanged.
-  const statusCode = explicitStatus ?? (
-    type === 'rate_limit_error' || code === 'rate_limit_exceeded' ? 429
-    : type === 'authentication_error' || code === 'invalid_api_key' ? 401
-    : type === 'permission_error' || code === 'insufficient_permissions' ? 403
-    : type === 'server_error' || code === 'server_error' || code === 'internal_server_error' ? 500
-    : 400
-  );
   const message = error?.message ?? event.message;
   return {
-    statusCode,
+    statusCode: classifyResponsesFailureStatus(event, error),
     code: typeof code === 'string' ? code : undefined,
     message: typeof message === 'string' && message ? message : `Upstream returned ${event.type}`,
   };
