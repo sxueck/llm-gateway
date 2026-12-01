@@ -1,205 +1,178 @@
 <template>
-  <div>
-    <n-space vertical :size="24">
-      <PageHeader eyebrow="SETTINGS" :title="t('settings.developerDebugTitle')" />
-      <n-card>
-        <n-space vertical :size="16">
-          <n-space align="center" justify="space-between">
-            <div>
-              <div>{{ t('settings.developerDebug') }}</div>
-              <n-text depth="3" style="font-size: 12px;">
-                {{ t('settings.developerDebugDesc') }}
-              </n-text>
-              <n-text depth="3" style="font-size: 12px; display: block; margin-top: 4px;">
-                {{ t('settings.developerDebugHint') }}
-              </n-text>
-            </div>
-            <n-switch :value="developerDebugEnabled" @update:value="onToggleDeveloperDebug" />
-          </n-space>
+  <div class="ui-body">
+    <PageHeader eyebrow="SETTINGS" :title="t('settings.developerDebugTitle')" />
 
-          <n-alert :type="developerDebugEnabled ? 'success' : 'default'">
-            <template #header>
-              <span v-if="developerDebugEnabled">{{ t('settings.developerDebugStatusActive') }}</span>
-              <span v-else>{{ t('settings.developerDebugStatusInactive') }}</span>
-            </template>
-            <n-text v-if="developerDebugEnabled && countdownText" style="font-size: 13px;">
-              {{ countdownText }}
-            </n-text>
-            <n-text v-else style="font-size: 13px;">
-              {{ t('settings.developerDebugInactiveTip') }}
-            </n-text>
-          </n-alert>
-        </n-space>
-      </n-card>
-
-      <n-card :title="t('settings.developerDebugViewerTitle')">
-        <template #header-extra>
-          <n-space align="center" :size="8">
-            <n-badge :type="connectionBadgeType" dot>
-              <span class="connection-status-text">{{ connectionStatusText }}</span>
-            </n-badge>
-            <n-button size="small" @click="reconnect" :disabled="!canConnect">
-              {{ t('settings.developerDebugReconnect') }}
-            </n-button>
-            <n-button size="small" @click="disconnect" :disabled="!isConnected">
-              {{ t('settings.developerDebugDisconnect') }}
-            </n-button>
-            <n-button size="small" @click="clearEvents" :disabled="events.length === 0">
-              {{ t('common.clear') }}
-            </n-button>
-          </n-space>
-        </template>
-
-        <n-alert type="info" v-if="!developerDebugEnabled" style="margin-bottom: 12px;">
-          {{ t('settings.developerDebugViewerHint') }}
-        </n-alert>
-
-        <div class="events-container">
-          <n-scrollbar style="max-height: 540px;">
-            <div v-if="events.length === 0" class="empty-state">
-              <Empty :description="t('settings.developerDebugEmpty')" :show-icon="false" />
-            </div>
-            <div v-else>
-              <div
-                v-for="event in events"
-                :key="event.id + '-' + event.timestamp"
-                class="event-card"
-              >
-                <div
-                  class="event-header"
-                  role="button"
-                  tabindex="0"
-                  @click="toggleEventDetails(event)"
-                  @keydown.enter.prevent="toggleEventDetails(event)"
-                  @keydown.space.prevent="toggleEventDetails(event)"
-                >
-                  <div class="event-main-line">
-                    <span class="event-timestamp">{{ formatTimestamp(event.timestamp) }}</span>
-                    <n-tag size="small" type="info" class="event-method">
-                      {{ event.method }}
-                    </n-tag>
-                    <span class="event-path">{{ event.path }}</span>
-                    <n-tag
-                      size="small"
-                      :type="event.success ? 'success' : 'error'"
-                      class="event-status"
-                    >
-                      {{ event.statusCode || '-' }}
-                    </n-tag>
-                    <span class="event-duration">{{ event.durationMs }} ms</span>
-                    <span v-if="event.stream" class="event-flag">stream</span>
-                    <span v-if="event.fromCache" class="event-flag">cache</span>
-                  </div>
-                  <div class="event-meta-line">
-                    <span v-if="event.virtualKeyName" class="event-meta">
-                      VK: {{ event.virtualKeyName }}
-                    </span>
-                    <span v-else-if="event.virtualKeyId" class="event-meta">
-                      VK: {{ event.virtualKeyId }}
-                    </span>
-                    <span v-if="event.model" class="event-meta">
-                      Model: {{ event.model }}
-                    </span>
-                    <span v-if="event.providerId" class="event-meta">
-                      Provider: {{ event.providerId }}
-                    </span>
-                  </div>
-                  <div class="event-toggle">
-                    <span class="event-toggle-icon">
-                      {{ isEventExpanded(event) ? '▼' : '▶' }}
-                    </span>
-                    <span class="event-toggle-text">
-                      {{ isEventExpanded(event) ? t('common.collapse') : t('common.expand') }}
-                    </span>
-                  </div>
-                </div>
-
-                <transition name="event-expand">
-                  <div v-if="isEventExpanded(event)" class="event-body">
-                    <div class="event-actions">
-                      <n-button size="tiny" tertiary @click.stop="downloadEvent(event)">
-                        {{ t('settings.developerDebugDownload') }}
-                      </n-button>
-                    </div>
-                    <div
-                      v-if="event.requestHeaders"
-                      class="event-column event-column-full"
-                    >
-                      <div class="event-column-title">
-                        {{ t('settings.developerDebugRequestHeaders') }}
-                      </div>
-                      <n-code
-                        :code="formatJson(event.requestHeaders)"
-                        language="json"
-                        word-wrap
-                        class="event-code-block"
-                      />
-                    </div>
-                    <div class="event-column">
-                      <div class="event-column-title">{{ t('apiGuide.requestBody') }}</div>
-                      <n-code
-                        :code="formatJson(event.requestBody)"
-                        language="json"
-                        word-wrap
-                        class="event-code-block"
-                      />
-                    </div>
-                    <div class="event-column">
-                      <div class="event-column-title">{{ t('common.responseBody') }}</div>
-                      <n-code
-                        :code="event.responseBody !== undefined ? formatJson(event.responseBody) : ''"
-                        language="json"
-                        word-wrap
-                        class="event-code-block"
-                      />
-                    </div>
-                  </div>
-                </transition>
-
-                <transition name="event-expand">
-                  <n-alert
-                    v-if="isEventExpanded(event) && event.error"
-                    type="error"
-                    size="small"
-                    style="margin-top: 8px;"
-                  >
-                    {{ event.error }}
-                  </n-alert>
-                </transition>
-              </div>
-            </div>
-          </n-scrollbar>
+    <Panel class="debug-settings">
+      <div class="setting-row">
+        <div>
+          <label for="developer-debug-enabled" class="setting-label">{{ t('settings.developerDebug') }}</label>
+          <div id="developer-debug-description" class="setting-description">
+            <p>{{ t('settings.developerDebugDesc') }}</p>
+            <p>{{ t('settings.developerDebugHint') }}</p>
+          </div>
         </div>
-      </n-card>
-    </n-space>
+        <ToggleSwitch
+          input-id="developer-debug-enabled"
+          :pt="{ input: { 'aria-describedby': 'developer-debug-description' } }"
+          :defaultValue="developerDebugEnabled"
+          @change="requestDeveloperDebugToggle"
+        />
+      </div>
+      <Message :severity="developerDebugEnabled ? 'success' : 'secondary'">
+        <strong class="notice-title">
+          {{ developerDebugEnabled ? t('settings.developerDebugStatusActive') : t('settings.developerDebugStatusInactive') }}
+        </strong>
+        <span v-if="developerDebugEnabled && countdownText" class="countdown">{{ countdownText }}</span>
+        <span v-else>{{ t('settings.developerDebugInactiveTip') }}</span>
+      </Message>
+    </Panel>
+
+    <Panel :title="t('settings.developerDebugViewerTitle')" class="debug-viewer">
+      <template #actions>
+        <Tag :severity="connectionBadgeSeverity" role="status">{{ connectionStatusText }}</Tag>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="!canConnect" @click="reconnect">
+          {{ t('settings.developerDebugReconnect') }}
+        </Button>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="!isConnected" @click="disconnect">
+          {{ t('settings.developerDebugDisconnect') }}
+        </Button>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="events.length === 0" @click="clearEvents">
+          {{ t('common.clear') }}
+        </Button>
+      </template>
+
+      <Message v-if="!developerDebugEnabled" severity="info" class="viewer-hint">
+        {{ t('settings.developerDebugViewerHint') }}
+      </Message>
+
+      <div class="events-container" role="region" :aria-label="t('settings.developerDebugViewerTitle')" tabindex="0">
+        <p v-if="events.length === 0" class="empty-state">{{ t('settings.developerDebugEmpty') }}</p>
+        <div v-else>
+          <article
+            v-for="event in events"
+            :key="event.id + '-' + event.timestamp"
+            class="event-card"
+          >
+            <button
+              class="event-header"
+              type="button"
+              :aria-expanded="isEventExpanded(event)"
+              @click="toggleEventDetails(event)"
+            >
+              <span class="event-main-line">
+                <span class="event-timestamp">{{ formatTimestamp(event.timestamp) }}</span>
+                <Tag severity="info" class="event-method">
+                  {{ event.method }}
+                </Tag>
+                <span class="event-path">{{ event.path }}</span>
+                <Tag
+                  :severity="event.success ? 'success' : 'danger'"
+                  class="event-status"
+                >
+                  {{ event.statusCode || '-' }}
+                </Tag>
+                <span class="event-duration">{{ event.durationMs }} ms</span>
+                <span v-if="event.stream" class="event-flag">{{ t('playground.config.stream') }}</span>
+                <span v-if="event.fromCache" class="event-flag">{{ t('agentRunDetail.relatedTable.cache') }}</span>
+              </span>
+              <span class="event-meta-line">
+                <span v-if="event.virtualKeyName" class="event-meta">
+                  {{ t('operationsMonitoring.filters.virtualKey') }}: {{ event.virtualKeyName }}
+                </span>
+                <span v-else-if="event.virtualKeyId" class="event-meta">
+                  {{ t('operationsMonitoring.filters.virtualKey') }}: {{ event.virtualKeyId }}
+                </span>
+                <span v-if="event.model" class="event-meta">
+                  {{ t('apiRequests.model') }}: {{ event.model }}
+                </span>
+                <span v-if="event.providerId" class="event-meta">
+                  {{ t('operationsMonitoring.filters.provider') }}: {{ event.providerId }}
+                </span>
+              </span>
+              <span class="event-toggle">
+                <span class="event-toggle-icon" aria-hidden="true">
+                  {{ isEventExpanded(event) ? '▼' : '▶' }}
+                </span>
+                <span class="event-toggle-text">
+                  {{ isEventExpanded(event) ? t('common.collapse') : t('common.expand') }}
+                </span>
+              </span>
+            </button>
+
+            <transition name="event-expand">
+              <div v-if="isEventExpanded(event)" class="event-body">
+                <div class="event-actions">
+                  <Button size="small" severity="secondary" variant="outlined" @click.stop="downloadEvent(event)">
+                    {{ t('settings.developerDebugDownload') }}
+                  </Button>
+                </div>
+                <div
+                  v-if="event.requestHeaders"
+                  class="event-column event-column-full"
+                >
+                  <div class="event-column-title">
+                    {{ t('settings.developerDebugRequestHeaders') }}
+                  </div>
+                  <CodeBlock
+                    :code="formatJson(event.requestHeaders)"
+                    language="json"
+                    class="event-code-block"
+                  />
+                </div>
+                <div class="event-column">
+                  <div class="event-column-title">{{ t('apiGuide.requestBody') }}</div>
+                  <CodeBlock
+                    :code="formatJson(event.requestBody)"
+                    language="json"
+                    class="event-code-block"
+                  />
+                </div>
+                <div class="event-column">
+                  <div class="event-column-title">{{ t('common.responseBody') }}</div>
+                  <CodeBlock
+                    :code="event.responseBody !== undefined ? formatJson(event.responseBody) : ''"
+                    language="json"
+                    class="event-code-block"
+                  />
+                </div>
+              </div>
+            </transition>
+
+            <transition name="event-expand">
+              <Message
+                v-if="isEventExpanded(event) && event.error"
+                severity="error"
+                size="small"
+                class="event-error"
+              >
+                {{ event.error }}
+              </Message>
+            </transition>
+          </article>
+        </div>
+      </div>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import {
-  NSpace,
-  NCard,
-  NSwitch,
-  NAlert,
-  NText,
-  NButton,
-  NTag,
-  NCode,
-  NBadge,
-  NScrollbar,
-  useMessage,
-} from 'naive-ui';
-import { Empty } from '@/components/ui/empty'
+import Button from 'primevue/button';
+import Message from 'primevue/message';
+import Tag from 'primevue/tag';
+import ToggleSwitch from 'primevue/toggleswitch';
 import { useI18n } from 'vue-i18n';
 import PageHeader from '@/components/PageHeader.vue';
+import CodeBlock from '@/components/ui/CodeBlock.vue';
+import Panel from '@/components/ui/Panel.vue';
+import { useNotify } from '@/composables/useNotify';
 import { configApi } from '@/api/config';
 import { useAuthStore } from '@/stores/auth';
 import { formatJson, formatTimestamp } from '@/utils/common';
 import { streamSSE } from '@/utils/sse';
 
 const { t } = useI18n();
-const message = useMessage();
+const notify = useNotify();
 const authStore = useAuthStore();
 
 interface DebugApiEvent {
@@ -247,16 +220,16 @@ let countdownTimer: number | null = null;
 const isConnected = computed(() => connectionStatus.value === 'connected');
 const canConnect = computed(() => developerDebugEnabled.value);
 
-const connectionBadgeType = computed(() => {
+const connectionBadgeSeverity = computed(() => {
   switch (connectionStatus.value) {
     case 'connected':
       return 'success';
     case 'connecting':
-      return 'warning';
+      return 'warn';
     case 'error':
-      return 'error';
+      return 'danger';
     default:
-      return 'default';
+      return 'secondary';
   }
 });
 
@@ -305,8 +278,15 @@ async function loadSystemSettings() {
     developerDebugExpiresAt.value = settings.developerDebugExpiresAt;
     updateRemainingSeconds();
   } catch (error: any) {
-    message.error(error.message || t('messages.loadFailed'));
+    notify.error(error.message || t('messages.loadFailed'));
   }
+}
+
+// PrimeVue 5 detects uncontrolled mode from the camelCase defaultValue prop.
+// Restore the native checkbox until the settings response has been reloaded.
+function requestDeveloperDebugToggle(event: Event) {
+  (event.target as HTMLInputElement).checked = developerDebugEnabled.value;
+  void onToggleDeveloperDebug(!developerDebugEnabled.value);
 }
 
 async function onToggleDeveloperDebug(val: boolean) {
@@ -314,14 +294,14 @@ async function onToggleDeveloperDebug(val: boolean) {
     await configApi.updateSystemSettings({ developerDebugEnabled: val });
     await loadSystemSettings();
     if (val) {
-      message.success(t('messages.operationSuccess'));
+      notify.success(t('messages.operationSuccess'));
       connect();
     } else {
-      message.success(t('messages.operationSuccess'));
+      notify.success(t('messages.operationSuccess'));
       clearEvents();
     }
   } catch (error: any) {
-    message.error(error.message || t('messages.operationFailed'));
+    notify.error(error.message || t('messages.operationFailed'));
   }
 }
 
@@ -461,10 +441,10 @@ function downloadEvent(event: DebugApiEvent) {
     link.download = `debug-${method}-${cleanPath}-${timestamp}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    message.success(t('settings.developerDebugDownloadSuccess'));
+    notify.success(t('settings.developerDebugDownloadSuccess'));
   } catch (error) {
     console.error('Failed to export developer debug request', error);
-    message.error(t('settings.developerDebugDownloadFailed'));
+    notify.error(t('settings.developerDebugDownloadFailed'));
   }
 }
 
@@ -483,14 +463,66 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.debug-settings {
+  padding-top: 14px;
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.setting-label {
+  font-weight: 500;
+}
+
+.setting-description {
+  color: var(--color-muted);
+  font-size: var(--font-size-caption);
+}
+
+.setting-description p {
+  margin: 4px 0 0;
+}
+
+.notice-title {
+  display: block;
+  font-weight: 600;
+}
+
+.countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-viewer > :deep(.panel__head) {
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+
+.debug-viewer :deep(.panel__actions) {
+  justify-content: flex-start;
+}
+
+.viewer-hint {
+  margin-bottom: 12px;
+}
+
 .events-container {
-  border-radius: 8px;
-  border: 1px solid var(--color-neutral-200);
-  background: var(--color-neutral-0);
+  max-height: 540px;
+  overflow: auto;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
 }
 
 .empty-state {
+  margin: 0;
   padding: 32px 16px;
+  color: var(--color-muted);
+  text-align: center;
 }
 
 .event-card {
@@ -506,11 +538,19 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-bottom: 8px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.event-header:focus-visible {
+.event-header:focus-visible,
+.events-container:focus-visible {
   outline: 2px solid var(--color-info);
   outline-offset: 2px;
 }
@@ -527,7 +567,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .event-toggle {
@@ -535,7 +575,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .event-toggle-icon {
@@ -543,8 +583,9 @@ onUnmounted(() => {
 }
 
 .event-timestamp {
+  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .event-method {
@@ -554,24 +595,26 @@ onUnmounted(() => {
 .event-path {
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-neutral-800);
+  color: var(--color-ink);
 }
 
 .event-status {
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
 .event-duration {
+  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .event-flag {
   font-size: 11px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   padding: 0 4px;
   border-radius: 4px;
-  border: 1px solid var(--color-neutral-200);
+  border: 1px solid var(--color-line);
 }
 
 .event-expand-enter-active,
@@ -586,6 +629,7 @@ onUnmounted(() => {
 }
 
 .event-body {
+  margin-top: 8px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -599,14 +643,18 @@ onUnmounted(() => {
 
 @media (max-width: 768px) {
   .event-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.event-column {
+  min-width: 0;
 }
 
 .event-column-title {
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   margin-bottom: 4px;
 }
 
@@ -619,11 +667,8 @@ onUnmounted(() => {
   max-height: 220px;
 }
 
-.connection-status-text {
-  font-size: 12px;
-}
-
-:deep(.n-card-header__main) {
-  color: var(--color-title);
+.event-error {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
 }
 </style>
