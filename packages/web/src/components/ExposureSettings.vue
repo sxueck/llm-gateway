@@ -1,61 +1,64 @@
 <template>
-  <n-form label-placement="left" label-align="left" label-width="180" size="small" class="switch-form">
-    <n-form-item :label="t('expertRouting.exposureHeaders')">
-      <n-switch :value="headers" @update:value="(v) => update({ headers: v })" />
-      <template #feedback>
-        {{ t('expertRouting.exposureHeadersHint') }}
-      </template>
-    </n-form-item>
-    <n-form-item :label="t('expertRouting.exposureProviderHeader')">
-      <n-switch
-        :value="providerHeader"
-        @update:value="(v) => update({ provider_header: v })"
+  <div class="switch-form">
+    <div class="exposure-field">
+      <label :for="`${id}-headers`">{{ t('expertRouting.exposureHeaders') }}</label>
+      <ToggleSwitch
+        :input-id="`${id}-headers`"
+        :model-value="headers"
+        :pt="{ input: { 'aria-describedby': `${id}-headers-hint` } }"
+        @update:model-value="(v) => update({ headers: v })"
       />
-      <template #feedback>
-        {{ t('expertRouting.exposureProviderHeaderHint') }}
-      </template>
-    </n-form-item>
-    <n-form-item :label="t('expertRouting.exposureModelField')" label-placement="top">
-      <n-radio-group
-        :value="modelField"
-        @update:value="(v) => update({ model_field: v })"
+      <small :id="`${id}-headers-hint`">{{ t('expertRouting.exposureHeadersHint') }}</small>
+    </div>
+    <div class="exposure-field">
+      <label :for="`${id}-providerHeader`">{{ t('expertRouting.exposureProviderHeader') }}</label>
+      <ToggleSwitch
+        :input-id="`${id}-providerHeader`"
+        :model-value="providerHeader"
+        :pt="{ input: { 'aria-describedby': `${id}-providerHeader-hint` } }"
+        @update:model-value="(v) => update({ provider_header: v })"
+      />
+      <small :id="`${id}-providerHeader-hint`">{{ t('expertRouting.exposureProviderHeaderHint') }}</small>
+    </div>
+    <div class="exposure-field">
+      <div :id="`${id}-model-field`">{{ t('expertRouting.exposureModelField') }}</div>
+      <RadioButtonGroup
+        :model-value="modelField"
+        role="radiogroup"
+        :aria-labelledby="`${id}-model-field`"
+        :aria-describedby="`${id}-modelField-hint`"
+        @update:model-value="(v) => update({ model_field: v })"
       >
-        <n-space>
-          <n-radio value="upstream">
-            {{ t('expertRouting.exposureModelFieldUpstream') }}
-          </n-radio>
-          <n-radio value="gateway_name">
-            {{ t('expertRouting.exposureModelFieldGatewayName') }}
-          </n-radio>
-        </n-space>
-      </n-radio-group>
-      <template #feedback>
-        {{ t('expertRouting.exposureModelFieldHint') }}
-      </template>
-    </n-form-item>
-    <n-form-item :label="t('expertRouting.exposureSseComment')">
-      <n-switch
-        :value="sseComment"
-        @update:value="(v) => update({ sse_comment: v })"
+        <label class="radio-option">
+          <RadioButton value="upstream" />
+          {{ t('expertRouting.exposureModelFieldUpstream') }}
+        </label>
+        <label class="radio-option">
+          <RadioButton value="gateway_name" />
+          {{ t('expertRouting.exposureModelFieldGatewayName') }}
+        </label>
+      </RadioButtonGroup>
+      <small :id="`${id}-modelField-hint`">{{ t('expertRouting.exposureModelFieldHint') }}</small>
+    </div>
+    <div class="exposure-field">
+      <label :for="`${id}-sseComment`">{{ t('expertRouting.exposureSseComment') }}</label>
+      <ToggleSwitch
+        :input-id="`${id}-sseComment`"
+        :model-value="sseComment"
+        :pt="{ input: { 'aria-describedby': `${id}-sseComment-hint` } }"
+        @update:model-value="(v) => update({ sse_comment: v })"
       />
-      <template #feedback>
-        {{ t('expertRouting.exposureSseCommentHint') }}
-      </template>
-    </n-form-item>
-  </n-form>
+      <small :id="`${id}-sseComment-hint`">{{ t('expertRouting.exposureSseCommentHint') }}</small>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  NForm,
-  NFormItem,
-  NRadio,
-  NRadioGroup,
-  NSpace,
-  NSwitch,
-} from 'naive-ui';
+import RadioButton from 'primevue/radiobutton';
+import RadioButtonGroup from 'primevue/radiobuttongroup';
+import ToggleSwitch from 'primevue/toggleswitch';
 import type { ExposureConfig } from '@/api/expert-routing';
 
 interface Props {
@@ -68,6 +71,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const id = useId();
 
 // 归一化默认值与后端 DEFAULT_EXPOSURE 一致。
 const headers = computed(() => props.exposure.headers ?? true);
@@ -87,3 +91,20 @@ function update(patch: Partial<ExposureConfig>) {
   });
 }
 </script>
+
+<style scoped>
+.switch-form, .exposure-field {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+.switch-form {
+  gap: 1rem;
+}
+.radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-end: 1rem;
+}
+</style>

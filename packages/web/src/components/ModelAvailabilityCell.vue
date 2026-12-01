@@ -1,22 +1,17 @@
 <template>
-  <NTooltip v-if="availability" trigger="hover" placement="top">
-    <template #trigger>
-      <div class="availability-cell">
-        <span class="dot" :class="dotClass" />
-        <span class="rate" :class="rateTextClass">{{ rateText }}</span>
-        <div class="bars">
-          <span v-for="slot in hourSlots" :key="slot.start" class="bar" :class="slot.cls" />
-        </div>
-      </div>
-    </template>
-    {{ tooltipText }}
-  </NTooltip>
+  <div v-if="availability" v-tooltip.top="tooltipText" class="availability-cell" role="img" :aria-label="tooltipText">
+    <span class="dot" :class="dotClass" aria-hidden="true" />
+    <span class="rate" :class="rateTextClass">{{ rateText }}</span>
+    <div class="bars" aria-hidden="true">
+      <span v-for="slot in hourSlots" :key="slot.start" class="bar" :class="slot.cls" />
+    </div>
+  </div>
   <span v-else class="no-traffic">{{ t('models.availabilityNoTraffic') }}</span>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { NTooltip } from 'naive-ui';
+import vTooltip from 'primevue/tooltip';
 import { useI18n } from 'vue-i18n';
 import type { ModelAvailability } from '@/types';
 
@@ -93,9 +88,9 @@ const tooltipText = computed(() =>
 
 <style scoped>
 .availability-cell {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .dot {
@@ -138,14 +133,17 @@ const tooltipText = computed(() =>
 .rate-gray { color: var(--color-neutral-700); }
 
 .bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  max-width: 168px;
+  gap: 1px;
   height: 14px;
 }
 
 .bar {
-  width: 5px;
+  flex: 1;
+  max-width: 6px;
   height: 100%;
   border-radius: 1.5px;
   background: var(--color-neutral-200);
