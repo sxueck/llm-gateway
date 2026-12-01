@@ -19,14 +19,13 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('echarts') || id.includes('vue-echarts')) {
-              return 'charts';
-            }
-            if (id.includes('axios') || id.includes('dayjs')) {
-              return 'utils';
-            }
-          }
+          const dependency = id.split('/node_modules/').at(-1) ?? '';
+          if (/^(vue|@vue|vue-router|pinia|vue-i18n|@intlify)\//.test(dependency)) return 'framework';
+          if (/^(echarts|zrender|vue-echarts)\//.test(dependency)) return 'charts';
+          if (/^(axios|dayjs)\//.test(dependency)) return 'utils';
+          // Group only the shared runtime and theme; let route-specific controls stay lazy.
+          if (dependency.startsWith('@primeuix/themes/')) return 'primevue-theme';
+          if (/^(@primevue\/|@primeuix\/(styled|utils)\/)/.test(dependency)) return 'primevue-core';
         },
       },
     },

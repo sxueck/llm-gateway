@@ -1,10 +1,6 @@
 <template>
   <div class="route-frame" :aria-busy="loadingStore.routeLoading">
-    <NConfigProvider>
-      <NMessageProvider>
-        <NDialogProvider><RouterView /></NDialogProvider>
-      </NMessageProvider>
-    </NConfigProvider>
+    <RouterView />
   </div>
   <div v-if="loadingStore.routeLoading" class="route-loading" role="status" :aria-label="t('common.loading')">
     <ProgressSpinner class="route-spinner" aria-hidden="true" />
@@ -14,7 +10,6 @@
 </template>
 
 <script setup lang="ts">
-import { NConfigProvider, NDialogProvider, NMessageProvider } from 'naive-ui'
 import { watch } from 'vue'
 import { RouterView } from 'vue-router'
 import { useI18n } from 'vue-i18n'
