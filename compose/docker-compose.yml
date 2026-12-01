@@ -44,6 +44,8 @@ services:
       - MYSQL_USER=root
       - MYSQL_PASSWORD=${MYSQL_PASSWORD:-your-mysql-password}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-llm_gateway}
+      # PrimeVue 5 许可 key（运行时注入前端，需按自身合规条件从 https://primeui.dev/licenses 申请）
+      - PRIMEVUE_LICENSE=${PRIMEVUE_LICENSE:-}
       # Agent Search / craft-worker（须先完成 docs/docker-deployment.md 中的启用步骤）
       - AGENT_WORKER_IMAGE=${AGENT_WORKER_IMAGE:-ghcr.io/sxueck/llm-gateway/craft-worker:latest}
       # worker 在默认 bridge 网络，经 host-gateway 回连网关发布端口（13030）
