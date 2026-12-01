@@ -1,146 +1,132 @@
 <template>
-  <div class="login-page" :class="{ 'is-login-success': loginSucceeded }">
-    <aside class="login-brand">
-      <div class="login-brand-content">
-        <h1>LLM Gateway</h1>
-        <p>{{ t('auth.tagline') }}</p>
+  <main class="auth-page" :class="{ 'is-login-success': loginSucceeded }">
+    <div class="auth-container">
+      <div class="auth-brand">
+        <p class="brand-name">{{ t('layout.appName') }}</p>
+        <p class="brand-tagline">{{ t('auth.tagline') }}</p>
       </div>
-      <div class="login-brand-lines" aria-hidden="true"></div>
-    </aside>
 
-    <main class="login-panel">
-      <div class="login-form-container">
-        <div class="auth-header">
-          <h2 class="auth-title">{{ t('auth.welcome') }}</h2>
-          <p class="auth-subtitle">{{ t('auth.loginSubtitle') }}</p>
-        </div>
+      <Panel class="auth-card">
+        <PageHeader :title="t('auth.welcome')" :subtitle="t('auth.loginSubtitle')" />
 
-        <n-form
-          ref="formRef"
-          :model="formValue"
-          :rules="rules"
-          size="large"
-          class="auth-form"
-        >
-          <n-form-item path="username" :label="t('auth.username')">
-            <n-input
-              v-model:value="formValue.username"
+        <form class="auth-form" novalidate :aria-busy="loading" @submit.prevent="handleLogin">
+          <div class="auth-field">
+            <label for="login-username">{{ t('auth.username') }}</label>
+            <InputText
+              id="login-username"
+              v-model="formValue.username"
+              name="username"
+              autocomplete="username"
               :placeholder="t('auth.usernamePlaceholder')"
-              @keydown.enter="handleLogin"
-            >
-              <template #prefix>
-                <n-icon class="input-icon"><PersonOutline /></n-icon>
-              </template>
-            </n-input>
-          </n-form-item>
+              :disabled="loading || loginSucceeded"
+              :invalid="usernameInvalid"
+              :aria-describedby="usernameInvalid ? 'login-username-error' : undefined"
+              required
+              fluid
+              @update:model-value="edited.username = true"
+            />
+            <small v-if="usernameInvalid" id="login-username-error" class="auth-error">
+              {{ t('auth.usernamePlaceholder') }}
+            </small>
+          </div>
 
-          <n-form-item path="password" :label="t('auth.password')">
-            <n-input
-              v-model:value="formValue.password"
-              type="password"
-              show-password-on="click"
-              :placeholder="t('auth.passwordPlaceholder')"
-              @keydown.enter="handleLogin"
-              class="password-input"
-            >
-              <template #prefix>
-                <n-icon class="input-icon"><LockClosedOutline /></n-icon>
-              </template>
-            </n-input>
-          </n-form-item>
+          <div class="auth-field">
+            <label for="login-password">{{ t('auth.password') }}</label>
+            <div class="auth-password">
+              <InputText
+                id="login-password"
+                v-model="formValue.password"
+                name="password"
+                autocomplete="current-password"
+                :type="passwordVisible ? 'text' : 'password'"
+                :placeholder="t('auth.passwordPlaceholder')"
+                :disabled="loading || loginSucceeded"
+                :invalid="passwordInvalid"
+                :aria-describedby="passwordInvalid ? 'login-password-error' : undefined"
+                required
+                fluid
+                @update:model-value="edited.password = true"
+              />
+              <Button
+                type="button"
+                severity="secondary"
+                variant="text"
+                :aria-label="t('auth.showPassword', 'Show password')"
+                :aria-pressed="passwordVisible"
+                aria-controls="login-password"
+                :disabled="loading || loginSucceeded"
+                @click="passwordVisible = !passwordVisible"
+              >
+                <EyeOff v-if="passwordVisible" :size="16" aria-hidden="true" />
+                <Eye v-else :size="16" aria-hidden="true" />
+              </Button>
+            </div>
+            <small v-if="passwordInvalid" id="login-password-error" class="auth-error">
+              {{ t('auth.passwordPlaceholder') }}
+            </small>
+          </div>
 
-          <n-space vertical :size="16" class="auth-actions">
-            <n-button
-              type="primary"
-              block
-              size="large"
-              :loading="loading"
-              :disabled="loginSucceeded"
-              class="login-button"
-              :class="{ 'login-success': loginSucceeded }"
-              @click="handleLogin"
-            >
-              <template #icon>
-                <n-icon><CheckmarkOutline v-if="loginSucceeded" /><LogInOutline v-else /></n-icon>
-              </template>
+          <div class="auth-actions">
+            <Button type="submit" class="auth-submit" :disabled="loading || loginSucceeded">
+              <LoaderCircle v-if="loading" class="spin" :size="16" aria-hidden="true" />
+              <Check v-else-if="loginSucceeded" :size="16" aria-hidden="true" />
+              <LogIn v-else :size="16" aria-hidden="true" />
               {{ loginSucceeded ? t('auth.loginSuccess') : t('auth.login') }}
-            </n-button>
+            </Button>
 
-            <n-button
-              v-if="allowRegistration"
-              text
-              block
-              class="register-link"
-              @click="$router.push('/register')"
-            >
-              {{ t('auth.noAccount') }}<span class="link-text">{{ t('auth.registerNow') }}</span>
-            </n-button>
-          </n-space>
-        </n-form>
-
-      </div>
-    </main>
-  </div>
+            <p v-if="allowRegistration" class="auth-alternate">
+              {{ t('auth.noAccount') }} <RouterLink to="/register">{{ t('auth.registerNow') }}</RouterLink>
+            </p>
+          </div>
+        </form>
+      </Panel>
+    </div>
+  </main>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import {
-  useMessage,
-  NForm,
-  NFormItem,
-  NInput,
-  NButton,
-  NSpace,
-  NIcon
-} from 'naive-ui'
-import {
-  User as PersonOutline,
-  Lock as LockClosedOutline,
-  LogIn as LogInOutline,
-  Check as CheckmarkOutline,
-} from 'lucide-vue-next'
+import { RouterLink, useRouter } from 'vue-router'
+import Button from 'primevue/button'
+import InputText from 'primevue/inputtext'
+import { Check, Eye, EyeOff, LoaderCircle, LogIn } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemConfig } from '@/composables/useSystemConfig'
+import { useNotify } from '@/composables/useNotify'
+import PageHeader from '@/components/PageHeader.vue'
+import Panel from '@/components/ui/Panel.vue'
 
 const router = useRouter()
-const message = useMessage()
+const notify = useNotify()
 const authStore = useAuthStore()
 const { t } = useI18n()
-
 const { allowRegistration } = useSystemConfig()
 
-const formRef = ref()
 const loading = ref(false)
 const loginSucceeded = ref(false)
-const formValue = ref({
-  username: '',
-  password: ''
-})
-
-const rules = computed(() => ({
-  username: [{ required: true, message: t('auth.usernamePlaceholder'), trigger: 'input' }],
-  password: [{ required: true, message: t('auth.passwordPlaceholder'), trigger: 'input' }]
-}))
+const passwordVisible = ref(false)
+const formValue = ref({ username: '', password: '' })
+const edited = reactive({ username: false, password: false })
+const usernameInvalid = computed(() => edited.username && !formValue.value.username)
+const passwordInvalid = computed(() => edited.password && !formValue.value.password)
 
 async function handleLogin() {
   if (loading.value || loginSucceeded.value) return
+  edited.username = edited.password = true
+  if (usernameInvalid.value || passwordInvalid.value) return
+
   loading.value = true
   try {
-    await formRef.value?.validate()
     await authStore.login(formValue.value)
     loading.value = false
     loginSucceeded.value = true
-    message.success(t('auth.loginSuccess'))
+    notify.success(t('auth.loginSuccess'))
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!reducedMotion) await new Promise(resolve => window.setTimeout(resolve, 360))
     await router.push('/dashboard')
-  } catch (error: any) {
-    if (error.message) {
-      message.error(error.message)
-    }
+  } catch (error) {
+    if (error instanceof Error && error.message) notify.error(error.message)
   } finally {
     loading.value = false
   }

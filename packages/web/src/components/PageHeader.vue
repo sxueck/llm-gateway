@@ -5,10 +5,10 @@
     </div>
     <div class="page-heading__text">
       <div v-if="eyebrow" class="page-heading__eyebrow">{{ eyebrow }}</div>
-      <h2 class="page-heading__title">
+      <h1 class="page-heading__title">
         {{ title }}
         <slot name="title-extra" />
-      </h2>
+      </h1>
       <p v-if="subtitle || $slots.subtitle" class="page-heading__subtitle">
         <slot name="subtitle">{{ subtitle }}</slot>
       </p>
@@ -29,20 +29,21 @@ defineProps<{
 </script>
 
 <style scoped>
-/* 刻意避开全局 .page-header 工具类（style.css），组件本身不带外边距，间距由父级布局决定。 */
+/* 页面标题：26px / 600 / 紧字距，右侧动作区；组件本身不带外边距，间距由父级布局决定。 */
 .page-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-md) var(--space-xl);
+  margin-bottom: 16px;
 }
 
 .page-heading__prefix {
   display: flex;
   align-items: center;
   flex: none;
-  padding-top: 2px;
+  padding-top: 4px;
 }
 
 .page-heading__text {
@@ -52,27 +53,32 @@ defineProps<{
 }
 
 .page-heading__eyebrow {
-  color: var(--color-neutral-700);
+  margin-bottom: 4px;
+  color: var(--color-neutral-600);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
 .page-heading__title {
-  margin: 4px 0 6px;
-  color: var(--color-title);
-  font-size: 24px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--color-ink);
+  font-size: 26px;
   font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
 }
 
 .page-heading__subtitle {
-  margin: 0;
-  color: var(--color-neutral-700);
-  font-size: 13px;
-  line-height: 1.7;
+  margin-top: 5px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
   font-weight: 400;
 }
 
@@ -106,7 +112,7 @@ defineProps<{
   }
 
   .page-heading__title {
-    font-size: 21px;
+    font-size: 22px;
   }
 }
 </style>

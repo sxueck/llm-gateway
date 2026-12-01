@@ -1,175 +1,149 @@
 <template>
   <div class="model-tester">
-    <n-space vertical :size="16">
-      <n-space justify="space-between" align="center">
-        <n-space :size="8" align="center">
-          <span class="model-info">
-            <strong>{{ model.name }}</strong>
-            <n-text depth="3" style="margin-left: 8px">{{ model.modelIdentifier }}</n-text>
-          </span>
-        </n-space>
-        <n-space :size="8" align="center">
-          <n-select
-            v-if="protocolOptions.length > 1"
-            v-model:value="selectedProtocol"
-            :options="protocolOptions"
-            size="small"
-            class="protocol-picker"
-            @update:value="testResult = null"
-          />
-          <n-button
-            type="primary"
-            :loading="testing"
-            @click="handleTest"
-            size="small"
-          >
-            <template #icon>
-              <n-icon><FlashOutline /></n-icon>
-            </template>
-            {{ testing ? t('common.testing') : t('common.startTest') }}
-          </n-button>
-        </n-space>
-      </n-space>
-
-      <div v-if="testResult" class="test-result">
-        <n-card size="small" class="result-card">
-          <n-space vertical :size="16">
-            <div class="endpoint-result">
-              <Divider style="margin: 8px 0;">
-                <n-space :size="8" align="center">
-                  <span style="font-weight: bold;">{{ getChatEndpointName() }}</span>
-                  <n-tag
-                    :type="testResult.chat.success ? 'success' : 'error'"
-                    size="small"
-                    round
-                  >
-                    {{ testResult.chat.success ? t('common.success') : t('common.failed') }}
-                  </n-tag>
-                </n-space>
-              </Divider>
-
-              <n-space vertical :size="12">
-                <n-descriptions :column="2" size="small" bordered>
-                  <n-descriptions-item :label="t('common.responseTime')">
-                    <n-text :type="getResponseTimeType(testResult.chat.responseTime)">
-                      {{ testResult.chat.responseTime }}ms
-                    </n-text>
-                  </n-descriptions-item>
-                  <n-descriptions-item :label="t('apiRequests.statusCode')" v-if="testResult.chat.status">
-                    <n-tag :type="testResult.chat.status < 400 ? 'success' : 'error'" size="small">
-                      {{ testResult.chat.status }}
-                    </n-tag>
-                  </n-descriptions-item>
-                </n-descriptions>
-
-                <div v-if="testResult.chat.success && testResult.chat.response" class="response-section">
-                  <n-card size="small" class="response-content">
-                    <n-text code>{{ testResult.chat.response.content }}</n-text>
-                  </n-card>
-                  
-                  <div v-if="testResult.chat.response.usage" class="usage-info">
-                    <n-descriptions :column="3" size="small" style="margin-top: 8px;">
-                      <n-descriptions-item :label="t('apiRequests.inputTokens')">
-                        {{ getInputTokens(testResult.chat.response.usage) }}
-                      </n-descriptions-item>
-                      <n-descriptions-item :label="t('apiRequests.outputTokens')">
-                        {{ getOutputTokens(testResult.chat.response.usage) }}
-                      </n-descriptions-item>
-                      <n-descriptions-item :label="t('models.totalTokens')">
-                        {{ getTotalTokens(testResult.chat.response.usage) }}
-                      </n-descriptions-item>
-                    </n-descriptions>
-                  </div>
-                </div>
-
-                <div v-if="!testResult.chat.success && testResult.chat.error" class="error-section">
-                  <n-card size="small" class="error-content">
-                    <n-text code style="font-size: 12px; white-space: pre-wrap;">{{ testResult.chat.error }}</n-text>
-                  </n-card>
-                </div>
-              </n-space>
-            </div>
-
-            <div class="endpoint-result" v-if="!isAnthropicProtocol() && !isGoogleProtocol()">
-              <Divider style="margin: 8px 0;">
-                <n-space :size="8" align="center">
-                  <span style="font-weight: bold;">Responses API</span>
-                  <n-tag
-                    :type="testResult.responses.success ? 'success' : 'error'"
-                    size="small"
-                    round
-                  >
-                    {{ testResult.responses.success ? t('common.success') : t('common.failed') }}
-                  </n-tag>
-                </n-space>
-              </Divider>
-
-              <n-space vertical :size="12">
-                <n-descriptions :column="2" size="small" bordered>
-                  <n-descriptions-item :label="t('common.responseTime')">
-                    <n-text :type="getResponseTimeType(testResult.responses.responseTime)">
-                      {{ testResult.responses.responseTime }}ms
-                    </n-text>
-                  </n-descriptions-item>
-                  <n-descriptions-item :label="t('apiRequests.statusCode')" v-if="testResult.responses.status">
-                    <n-tag :type="testResult.responses.status < 400 ? 'success' : 'error'" size="small">
-                      {{ testResult.responses.status }}
-                    </n-tag>
-                  </n-descriptions-item>
-                </n-descriptions>
-
-                <div v-if="testResult.responses.success && testResult.responses.response" class="response-section">
-                  <n-card size="small" class="response-content">
-                    <n-text code>{{ testResult.responses.response.content }}</n-text>
-                  </n-card>
-                  
-                  <div v-if="testResult.responses.response.usage" class="usage-info">
-                    <n-descriptions :column="3" size="small" style="margin-top: 8px;">
-                      <n-descriptions-item :label="t('apiRequests.inputTokens')">
-                        {{ getInputTokens(testResult.responses.response.usage) }}
-                      </n-descriptions-item>
-                      <n-descriptions-item :label="t('apiRequests.outputTokens')">
-                        {{ getOutputTokens(testResult.responses.response.usage) }}
-                      </n-descriptions-item>
-                      <n-descriptions-item :label="t('models.totalTokens')">
-                        {{ getTotalTokens(testResult.responses.response.usage) }}
-                      </n-descriptions-item>
-                    </n-descriptions>
-                  </div>
-                </div>
-
-                <div v-if="!testResult.responses.success && testResult.responses.error" class="error-section">
-                  <n-card size="small" class="error-content">
-                    <n-text code style="font-size: 12px; white-space: pre-wrap;">{{ testResult.responses.error }}</n-text>
-                  </n-card>
-                </div>
-              </n-space>
-            </div>
-          </n-space>
-        </n-card>
+    <div class="tester-toolbar">
+      <span class="model-info">
+        <strong>{{ model.name }}</strong>
+        <span class="model-identifier">{{ model.modelIdentifier }}</span>
+      </span>
+      <div class="tester-actions">
+        <Select
+          v-if="protocolOptions.length > 1"
+          v-model="selectedProtocol"
+          :options="protocolOptions"
+          optionLabel="label"
+          optionValue="value"
+          size="small"
+          class="protocol-picker"
+          :aria-label="t('models.protocol')"
+          @update:modelValue="testResult = null"
+        />
+        <Button
+          type="button"
+          severity="secondary"
+          size="small"
+          :aria-label="testing ? t('common.testing') : t('common.startTest')"
+          @click="handleTest" :disabled="testing">
+          <span v-if="testing" class="ui-button-spinner" aria-hidden="true" />
+          <template v-else><Zap :size="14" aria-hidden="true" /></template>
+          {{ testing ? t('common.testing') : t('common.startTest') }}
+        </Button>
       </div>
-    </n-space>
+    </div>
+
+    <div v-if="testResult" class="test-result">
+      <div class="result-card">
+        <section class="endpoint-result">
+          <div class="endpoint-header">
+            <Divider style="margin: 8px 0;">
+              <span class="endpoint-title">{{ getChatEndpointName() }}</span>
+              <Tag
+                :severity="testResult.chat.success ? 'success' : 'danger'"
+                :value="testResult.chat.success ? t('common.success') : t('common.failed')"
+                rounded
+              />
+            </Divider>
+          </div>
+
+          <dl class="result-stats">
+            <div class="stat-row">
+              <dt>{{ t('common.responseTime') }}</dt>
+              <dd :class="`response-time response-time-${getResponseTimeType(testResult.chat.responseTime)}`">
+                {{ testResult.chat.responseTime }}ms
+              </dd>
+            </div>
+            <div class="stat-row" v-if="testResult.chat.status">
+              <dt>{{ t('apiRequests.statusCode') }}</dt>
+              <dd>
+                <Tag :severity="testResult.chat.status < 400 ? 'success' : 'danger'" :value="String(testResult.chat.status)" />
+              </dd>
+            </div>
+          </dl>
+
+          <div v-if="testResult.chat.success && testResult.chat.response" class="response-section">
+            <pre class="response-content">{{ testResult.chat.response.content }}</pre>
+
+            <dl v-if="testResult.chat.response.usage" class="result-stats usage-info">
+              <div class="stat-row">
+                <dt>{{ t('apiRequests.inputTokens') }}</dt>
+                <dd>{{ getInputTokens(testResult.chat.response.usage) }}</dd>
+              </div>
+              <div class="stat-row">
+                <dt>{{ t('apiRequests.outputTokens') }}</dt>
+                <dd>{{ getOutputTokens(testResult.chat.response.usage) }}</dd>
+              </div>
+              <div class="stat-row">
+                <dt>{{ t('models.totalTokens') }}</dt>
+                <dd>{{ getTotalTokens(testResult.chat.response.usage) }}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <pre v-if="!testResult.chat.success && testResult.chat.error" class="error-content">{{ testResult.chat.error }}</pre>
+        </section>
+
+        <section class="endpoint-result" v-if="!isAnthropicProtocol() && !isGoogleProtocol()">
+          <div class="endpoint-header">
+            <Divider style="margin: 8px 0;">
+              <span class="endpoint-title">Responses API</span>
+              <Tag
+                :severity="testResult.responses.success ? 'success' : 'danger'"
+                :value="testResult.responses.success ? t('common.success') : t('common.failed')"
+                rounded
+              />
+            </Divider>
+          </div>
+
+          <dl class="result-stats">
+            <div class="stat-row">
+              <dt>{{ t('common.responseTime') }}</dt>
+              <dd :class="`response-time response-time-${getResponseTimeType(testResult.responses.responseTime)}`">
+                {{ testResult.responses.responseTime }}ms
+              </dd>
+            </div>
+            <div class="stat-row" v-if="testResult.responses.status">
+              <dt>{{ t('apiRequests.statusCode') }}</dt>
+              <dd>
+                <Tag :severity="testResult.responses.status < 400 ? 'success' : 'danger'" :value="String(testResult.responses.status)" />
+              </dd>
+            </div>
+          </dl>
+
+          <div v-if="testResult.responses.success && testResult.responses.response" class="response-section">
+            <pre class="response-content">{{ testResult.responses.response.content }}</pre>
+
+            <dl v-if="testResult.responses.response.usage" class="result-stats usage-info">
+              <div class="stat-row">
+                <dt>{{ t('apiRequests.inputTokens') }}</dt>
+                <dd>{{ getInputTokens(testResult.responses.response.usage) }}</dd>
+              </div>
+              <div class="stat-row">
+                <dt>{{ t('apiRequests.outputTokens') }}</dt>
+                <dd>{{ getOutputTokens(testResult.responses.response.usage) }}</dd>
+              </div>
+              <div class="stat-row">
+                <dt>{{ t('models.totalTokens') }}</dt>
+                <dd>{{ getTotalTokens(testResult.responses.response.usage) }}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <pre v-if="!testResult.responses.success && testResult.responses.error" class="error-content">{{ testResult.responses.error }}</pre>
+        </section>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  NSpace,
-  NButton,
-  NSelect,
-  NCard,
-  NIcon,
-  NText,
-  NTag,
-  NDescriptions,
-  NDescriptionsItem,
-  useMessage,
-} from 'naive-ui';
-import { Zap as FlashOutline } from 'lucide-vue-next';
+import Button from 'primevue/button';
+import Select from 'primevue/select';
+import Tag from 'primevue/tag';
+import { Zap } from 'lucide-vue-next';
 import { Divider } from '@/components/ui/divider';
 import { modelApi } from '@/api/model';
+import { useNotify } from '@/composables/useNotify';
 import { PROTOCOL_OPTIONS } from '@/utils/protocol-utils';
 import type { Model } from '@/types';
 
@@ -198,7 +172,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
-const message = useMessage();
+const message = useNotify();
 
 const testing = ref(false);
 const testResult = ref<TestResult | null>(null);
@@ -336,9 +310,30 @@ function getTotalTokens(usage: any): number {
   padding: 16px;
 }
 
+.tester-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .model-info {
   display: flex;
   align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-identifier {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.tester-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .protocol-picker {
@@ -349,12 +344,70 @@ function getTotalTokens(usage: any): number {
   margin-top: 16px;
 }
 
-.result-card.success {
-  border-color: var(--color-primary);
+.result-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 16px;
 }
 
-.result-card.error {
-  border-color: var(--color-error);
+.endpoint-result + .endpoint-result {
+  margin-top: 16px;
+}
+
+.endpoint-title {
+  font-weight: bold;
+  margin-right: 8px;
+}
+
+.result-stats {
+  margin: 12px 0 0;
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.result-stats .stat-row {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+}
+
+.stat-row dt,
+.stat-row dd {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.stat-row:last-child dt,
+.stat-row:last-child dd {
+  border-bottom: none;
+}
+
+.stat-row dt {
+  font-weight: bold;
+  background: var(--color-bg-subtle);
+}
+
+.stat-row dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.response-time-success {
+  color: var(--color-success);
+}
+
+.response-time-warning {
+  color: var(--color-warning);
+}
+
+.response-time-error,
+.response-time-default {
+  color: var(--color-error);
 }
 
 .response-section,
@@ -364,8 +417,15 @@ function getTotalTokens(usage: any): number {
 
 .response-content,
 .error-content {
-  background: var(--color-neutral-50);
-  border: 1px solid var(--color-neutral-300);
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   max-height: 200px;
   overflow-y: auto;
 }

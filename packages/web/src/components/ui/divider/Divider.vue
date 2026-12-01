@@ -6,17 +6,12 @@ import { cva } from "class-variance-authority"
 import { Primitive } from "reka-ui"
 
 /*
- * 本地 shadcn-vue 风格分隔线，替换 naive-ui 的 NDivider。
- * 结构与视觉对齐 NDivider：横向渲染 role="separator" 的 flex 容器，
+ * 本地分隔线，支持内联文本。
+ * 横向渲染 role="separator" 的 flex 容器，
  * 无标题时一条整行 1px 细线，有标题时为 线-标题-线 布局，
  * title-placement 控制标题停靠（left 时前导线固定 28px）。
  *
- * 默认上下 24px 间距刻意放在行内样式上：与 NDivider 注入的
- * 运行时样式优先级一致 —— 可被使用处的内联 style 覆盖，
- * 且不受 Tailwind utilities 分层 / 视图 scoped 样式影响，
- * 从而保持迁移前（如 class="my-4"、class="form-section"）的实际渲染效果。
- * 线色用 shadcn 的 --border 令牌（var(--color-neutral-300)），与主题覆盖的
- * dividerColor var(--color-neutral-300) 视觉一致。
+ * 使用行内样式保留默认上下 24px 间距；调用方可通过内联 style 覆盖。
  */
 const props = withDefaults(
   defineProps<{

@@ -1,7 +1,9 @@
 import {
   Activity,
   Box,
+  Database,
   FlaskConical,
+  HardDrive,
   KeyRound,
   LayoutGrid,
   LogOut,
@@ -10,8 +12,11 @@ import {
   Route,
   Search,
   Server,
+  Settings,
+  Shield,
   SlidersHorizontal,
   SquareTerminal,
+  Users,
 } from 'lucide-vue-next';
 
 export const NAV_GLYPHS = {
@@ -23,7 +28,12 @@ export const NAV_GLYPHS = {
   monitoring: Activity,
   experimental: FlaskConical,
   tools: SquareTerminal,
+  system: Settings,
   settings: SlidersHorizontal,
+  security: Shield,
+  users: Users,
+  backup: HardDrive,
+  database: Database,
   search: Search,
   refresh: RefreshCw,
   logout: LogOut,

@@ -8,11 +8,8 @@ const api = vi.hoisted(() => ({ getQuotas: vi.fn(), updateQuotasBulk: vi.fn(), r
 vi.mock('@/api/virtual-key', () => ({ virtualKeyApi: api }))
 vi.mock('@/stores/model', () => ({ useModelStore: () => ({ models: [], fetchModels: async () => {} }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('naive-ui', () => ({
-  useMessage: () => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }),
-  NAlert: {}, NButton: {}, NInputNumber: {}, NModal: {}, NPopconfirm: {}, NRadioButton: {},
-  NRadioGroup: {}, NRadio: {}, NSpace: {}, NSelect: {}, NSpin: {}, NTag: {},
-}))
+vi.mock('@/composables/useNotify', () => ({ useNotify: () => ({ success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }) }))
+vi.mock('primevue/useconfirm', () => ({ useConfirm: () => ({ require: vi.fn() }) }))
 vi.mock('./VirtualKeyQuotaInfo.vue', () => ({ default: {} }))
 
 type Node = { children: Node[] }

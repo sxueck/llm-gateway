@@ -1,6 +1,10 @@
 import type { ApiRequest } from '@/api/api-request'
 import { extractRequestPreview } from '@/utils/content-truncator'
 
+const intFormat = new Intl.NumberFormat('en-US')
+export const formatMs = (value: number) => intFormat.format(Math.round(value))
+export const formatTokens = (value: unknown) => intFormat.format(Number(value) || 0)
+
 export type JsonLike = Record<string, any> | string | null | undefined
 
 export function parseJsonLike(value: JsonLike): Record<string, any> | null {

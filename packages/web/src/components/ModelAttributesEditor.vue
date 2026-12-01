@@ -1,85 +1,92 @@
 <template>
   <div class="model-attributes-editor">
-    <n-collapse>
-      <n-collapse-item
-        v-for="cat in categories"
-        :key="cat"
-        :name="categoryMeta[cat].name"
-        :title="t(categoryMeta[cat].titleKey)"
-      >
-        <n-space vertical :size="4">
-          <div v-for="attr in attrsByCategory(cat)" :key="attr.key" class="attr-item">
-            <n-form-item :label="attr.labelKey ? t(attr.labelKey) : attr.label" :label-width="160" size="small">
-              <template #label>
-                <n-space :size="4" align="center">
-                  <span>{{ attr.labelKey ? t(attr.labelKey) : attr.label }}</span>
-                  <n-tooltip>
-                    <template #trigger>
-                      <n-icon :size="14" style="cursor: help; color: var(--color-neutral-700);">
-                        <Info aria-hidden="true" />
-                      </n-icon>
-                    </template>
-                    {{ attr.descriptionKey ? t(attr.descriptionKey) : attr.description }}
-                  </n-tooltip>
-                </n-space>
-              </template>
-
-              <n-switch
-                v-if="attr.type === 'boolean'"
-                v-model:value="localAttributes[attr.key] as boolean"
-                size="small"
-              />
-              <n-input-number
-                v-else
-                v-model:value="localAttributes[attr.key] as number | null"
-                :min="attr.min"
-                :step="attr.step"
-                :placeholder="t('modelAttributes.enterValue', { label: attr.labelKey ? t(attr.labelKey) : attr.label })"
-                size="small"
-                clearable
-                style="width: 100%"
-              >
-                <template #suffix v-if="attr.unit">
-                  <span style="color: var(--color-neutral-700); font-size: 12px;">{{ attr.unit }}</span>
-                </template>
-              </n-input-number>
-            </n-form-item>
-          </div>
-        </n-space>
-      </n-collapse-item>
-
-      <n-collapse-item name="advanced" :title="t('modelAttributes.advanced')">
-        <n-space vertical :size="8">
-          <n-text depth="3" style="font-size: 12px;">{{ t('modelAttributes.customHeaders') }}</n-text>
-          <n-input
-            v-model:value="headersText"
-            type="textarea"
-            placeholder="User-Agent: MyApp/1.0&#10;X-API-Key: your-key&#10;Authorization: Bearer token"
-            :rows="4"
+    <div class="attr-grid">
+      <div v-for="attr in numericAttributes" :key="attr.key" class="attr-item">
+        <label class="attr-label" :for="`${id}-${attr.key}`">
+          {{ attr.labelKey ? t(attr.labelKey) : attr.label }}
+          <span :title="attr.descriptionKey ? t(attr.descriptionKey) : attr.description">
+            <Info aria-hidden="true" :size="14" />
+          </span>
+        </label>
+        <InputGroup>
+          <InputNumber
+            v-model="localAttributes[attr.key] as number | null"
+            :input-id="`${id}-${attr.key}`"
+            :min="attr.min"
+            :step="attr.step"
+            :max-fraction-digits="COST_PRECISION"
+            :use-grouping="false"
+            :placeholder="t('modelAttributes.enterValue', { label: attr.labelKey ? t(attr.labelKey) : attr.label })"
+            :pt="attr.unit ? { pcInputText: { root: { 'aria-describedby': `${id}-${attr.key}-unit` } } } : undefined"
+            variant="outlined"
             size="small"
+            show-clear
+            fluid
           />
-          <n-text depth="3" style="font-size: 11px; color: var(--color-neutral-700);">
-            {{ t('modelAttributes.headersFormat') }}
-          </n-text>
-        </n-space>
-      </n-collapse-item>
-    </n-collapse>
+          <InputGroupAddon v-if="attr.unit" :id="`${id}-${attr.key}-unit`" class="attr-unit">
+            {{ attr.unit }}
+          </InputGroupAddon>
+        </InputGroup>
+      </div>
+    </div>
+
+    <Accordion>
+      <AccordionPanel value="advanced">
+        <AccordionHeader class="advanced-heading">{{ t('modelAttributes.advanced') }}</AccordionHeader>
+        <AccordionContent>
+          <div class="attr-grid advanced-options">
+            <div v-for="attr in booleanAttributes" :key="attr.key" class="attr-switch">
+              <label class="attr-label" :for="`${id}-${attr.key}`">
+                {{ attr.labelKey ? t(attr.labelKey) : attr.label }}
+                <span :title="attr.descriptionKey ? t(attr.descriptionKey) : attr.description">
+                  <Info aria-hidden="true" :size="14" />
+                </span>
+              </label>
+              <ToggleSwitch
+                v-model="localAttributes[attr.key] as boolean"
+                :input-id="`${id}-${attr.key}`"
+              />
+            </div>
+          </div>
+          <div class="headers-field">
+            <label :for="`${id}-headers`">{{ t('modelAttributes.customHeaders') }}</label>
+            <Textarea
+              :id="`${id}-headers`"
+              v-model="headersText"
+              :aria-describedby="`${id}-headers-hint`"
+              placeholder="User-Agent: MyApp/1.0&#10;X-API-Key: your-key&#10;Authorization: Bearer token"
+              :rows="4"
+              variant="outlined"
+              size="small"
+              fluid
+            />
+            <small :id="`${id}-headers-hint`">{{ t('modelAttributes.headersFormat') }}</small>
+          </div>
+        </AccordionContent>
+      </AccordionPanel>
+    </Accordion>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, nextTick } from 'vue';
+import { ref, watch, nextTick, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Info } from 'lucide-vue-next';
-import {
-  NCollapse, NCollapseItem, NSpace, NFormItem, NInputNumber,
-  NTooltip, NIcon, NInput, NText, NSwitch
-} from 'naive-ui';
-import { getAttributesByCategory, ATTRIBUTE_CATEGORIES } from '@/constants/modelAttributes';
+import Accordion from 'primevue/accordion';
+import AccordionPanel from 'primevue/accordionpanel';
+import AccordionHeader from 'primevue/accordionheader';
+import AccordionContent from 'primevue/accordioncontent';
+import InputGroup from 'primevue/inputgroup';
+import InputGroupAddon from 'primevue/inputgroupaddon';
+import InputNumber from 'primevue/inputnumber';
+import Textarea from 'primevue/textarea';
+import ToggleSwitch from 'primevue/toggleswitch';
+import { MODEL_ATTRIBUTE_CONFIGS } from '@/constants/modelAttributes';
 import { MILLION, COST_PRECISION } from '@/constants/numbers';
 import type { ModelAttributes } from '@/types';
 
 const { t } = useI18n();
+const id = useId();
 
 const props = defineProps<{
   modelValue?: ModelAttributes | null;
@@ -92,16 +99,8 @@ const emit = defineEmits<{
 const localAttributes = ref<ModelAttributes>({});
 const headersText = ref<string>('');
 
-type AttributeCategory = typeof ATTRIBUTE_CATEGORIES[number];
-
-const categoryMeta: Record<AttributeCategory, { name: string; titleKey: string }> = {
-  '服务限制': { name: 'limits', titleKey: 'models.servingParams' },
-  '协议优化': { name: 'protocol', titleKey: 'models.protocolParams' },
-  '成本参数': { name: 'cost', titleKey: 'models.costParams' },
-};
-
-const categories = computed(() => [...ATTRIBUTE_CATEGORIES]);
-const attrsByCategory = (category: AttributeCategory) => getAttributesByCategory(category);
+const numericAttributes = MODEL_ATTRIBUTE_CONFIGS.filter(attr => attr.type === 'number');
+const booleanAttributes = MODEL_ATTRIBUTE_CONFIGS.filter(attr => attr.type === 'boolean');
 
 const isUpdatingFromProps = ref(false);
 
@@ -244,24 +243,73 @@ defineExpose({
 
 <style scoped>
 .model-attributes-editor {
-  max-height: 400px;
-  overflow-y: auto;
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.attr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm) var(--space-md);
 }
 
 .attr-item {
-  padding: 0;
-  margin: 0;
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
 }
 
-.attr-item :deep(.n-form-item) {
-  margin-bottom: 0;
+.attr-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
 }
 
-.attr-item :deep(.n-form-item-blank) {
-  min-height: 28px;
+.attr-label span {
+  display: flex;
+  color: var(--color-neutral-500);
+  cursor: help;
 }
 
-.model-attributes-editor :deep(.n-table td) {
-  border-bottom: none;
+.attr-item :deep(.p-inputnumber-input) {
+  height: var(--model-input-height, 38px);
+  min-width: 0;
+}
+
+.attr-unit {
+  min-width: 4.5rem;
+  padding-inline: var(--space-sm);
+  background: var(--color-neutral-50);
+  color: var(--color-neutral-500);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.advanced-heading {
+  padding: var(--space-sm) 0;
+  color: var(--color-neutral-700);
+  font-size: 0.8125rem;
+}
+
+.advanced-options {
+  margin-bottom: var(--space-md);
+}
+
+.attr-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.headers-field {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+@media (max-width: 520px) {
+  .attr-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

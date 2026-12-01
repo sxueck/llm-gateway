@@ -4,8 +4,8 @@ import { cva } from "class-variance-authority"
 export { default as Empty } from "./Empty.vue"
 
 /*
- * 对齐 naive-ui NEmpty 的外观变量：
- * - 尺寸同时缩放文字与图标（NEmpty: small/medium/large/huge）
+ * 空状态的外观变量：
+ * - 尺寸同时缩放文字与图标（small/medium/large/huge）
  */
 export const emptyVariants = cva(
   "flex flex-col items-center justify-center text-center box-border text-muted-foreground",

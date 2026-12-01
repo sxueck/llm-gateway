@@ -1,70 +1,89 @@
 <template>
   <div>
-    <n-space vertical :size="24">
-      <PageHeader eyebrow="TOOLS" :title="t('logs.title')" :subtitle="t('logs.subtitle')" />
-      <n-card>
-        <n-space vertical :size="12">
-          <n-space>
-            <n-select
-              v-model:value="selectedLevel"
-              :options="levelOptions"
-              style="width: 120px;"
-              :placeholder="t('logs.level')"
-            />
-            <n-select
-              v-model:value="logLimit"
-              :options="limitOptions"
-              style="width: 150px;"
-              @update:value="loadLogs"
-            />
-            <n-button @click="toggleAutoRefresh">
-              <template #icon>
-                <n-icon>
-                  <PlayOutline v-if="isAutoRefreshPaused" />
-                  <PauseOutline v-else />
-                </n-icon>
-              </template>
-              {{ isAutoRefreshPaused ? t('logs.resumeRefresh') : t('logs.pauseRefresh') }}
-            </n-button>
-            <n-button @click="loadLogs" :loading="loading">
-              {{ t('common.refresh') }}
-            </n-button>
-          </n-space>
-          <n-input
-            v-model:value="searchText"
-            :placeholder="t('logs.searchPlaceholder')"
-            clearable
-          >
-            <template #prefix>
-              <n-icon><SearchOutline /></n-icon>
-            </template>
-          </n-input>
+    <PageHeader eyebrow="TOOLS" :title="t('logs.title')" :subtitle="t('logs.subtitle')" />
+    <Panel class="logs-panel">
+      <div class="logs-controls">
+        <Select
+          v-model="selectedLevel"
+          :options="levelOptions"
+          option-label="label"
+          option-value="value"
+          class="logs-level"
+          :placeholder="t('logs.level')"
+          :aria-label="t('logs.level')"
+        />
+        <Select
+          v-model="logLimit"
+          :options="limitOptions"
+          option-label="label"
+          option-value="value"
+          class="logs-limit"
+          :aria-label="t('logs.recent', { count: logLimit })"
+          @update:model-value="loadLogs"
+        />
+        <Button severity="secondary" variant="outlined" @click="toggleAutoRefresh">
+          <Play v-if="isAutoRefreshPaused" :size="14" aria-hidden="true" />
+          <Pause v-else :size="14" aria-hidden="true" />
+          {{ isAutoRefreshPaused ? t('logs.resumeRefresh') : t('logs.pauseRefresh') }}
+        </Button>
+        <Button severity="secondary" variant="outlined" @click="loadLogs" :disabled="loading">
+          <span v-if="loading" class="ui-button-spinner" aria-hidden="true" />
+          {{ t('common.refresh') }}
+        </Button>
+      </div>
+      <IconField>
+        <InputIcon><Search :size="14" aria-hidden="true" /></InputIcon>
+        <InputText
+          ref="searchInput"
+          v-model="searchText"
+          :placeholder="t('logs.searchPlaceholder')"
+          :aria-label="t('logs.searchPlaceholder')"
+          fluid
+        />
+        <Button
+          v-if="searchText"
+          class="logs-search-clear"
+          type="button"
+          size="small"
+          severity="secondary"
+          variant="text"
+          :aria-label="t('common.clear')"
+          @click="clearSearch"
+        >
+          <X :size="14" aria-hidden="true" />
+        </Button>
+      </IconField>
 
-          <div class="terminal-container">
-            <pre v-if="filteredLogText" class="terminal-output">{{ filteredLogText }}</pre>
-            <Empty v-else :description="t('logs.empty')" :show-icon="false" />
-          </div>
-        </n-space>
-      </n-card>
-    </n-space>
+      <div class="terminal-container">
+        <pre v-if="filteredLogText" class="terminal-output">{{ filteredLogText }}</pre>
+        <Empty v-else :description="t('logs.empty')" :show-icon="false" />
+      </div>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useMessage, NSpace, NCard, NButton, NSelect, NInput, NIcon } from 'naive-ui';
-import { Empty } from '@/components/ui/empty'
-import { Search as SearchOutline, Play as PlayOutline, Pause as PauseOutline } from 'lucide-vue-next';
+import Button from 'primevue/button';
+import IconField from 'primevue/iconfield';
+import InputIcon from 'primevue/inputicon';
+import InputText from 'primevue/inputtext';
+import Select from 'primevue/select';
+import { Empty } from '@/components/ui/empty';
+import { Pause, Play, Search, X } from 'lucide-vue-next';
 import { configApi, type LogEntry } from '@/api/config';
 import { formatTimestamp } from '@/utils/common';
 import PageHeader from '@/components/PageHeader.vue';
+import Panel from '@/components/ui/Panel.vue';
+import { useNotify } from '@/composables/useNotify';
 
-const message = useMessage();
+const notify = useNotify();
 const { t } = useI18n();
 const loading = ref(false);
 const allLogsText = ref('');
 const searchText = ref('');
+const searchInput = useTemplateRef<{ $el: HTMLInputElement }>('searchInput');
 const selectedLevel = ref<string>('ALL');
 const logLimit = ref(100);
 const isAutoRefreshPaused = ref(false);
@@ -106,6 +125,11 @@ const filteredLogText = computed(() => {
   return filteredLines.join('\n');
 });
 
+function clearSearch() {
+  searchText.value = '';
+  searchInput.value?.$el.focus();
+}
+
 function formatLogEntry(log: LogEntry): string {
   const timestamp = formatTimestamp(log.timestamp);
   const level = log.level;
@@ -124,7 +148,7 @@ async function loadLogs() {
       allLogsText.value = logsData.logs.map(formatLogEntry).join('\n');
     }
   } catch (error: any) {
-    message.error(error.message);
+    notify.error(error.message);
   } finally {
     loading.value = false;
   }
@@ -147,13 +171,13 @@ function stopAutoRefresh() {
 
 function toggleAutoRefresh() {
   isAutoRefreshPaused.value = !isAutoRefreshPaused.value;
-  
+
   if (isAutoRefreshPaused.value) {
     stopAutoRefresh();
-    message.info(t('logs.paused'));
+    notify.info(t('logs.paused'), t('common.info'));
   } else {
     startAutoRefresh();
-    message.success(t('logs.resumed'));
+    notify.success(t('logs.resumed'));
   }
 }
 
@@ -168,29 +192,58 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.logs-panel {
+  display: grid;
+  gap: var(--space-md);
+  padding-top: var(--space-md);
+}
+
+.logs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.logs-level {
+  width: 120px;
+}
+
+.logs-limit {
+  width: 150px;
+}
+
+.logs-controls > * {
+  max-width: 100%;
+}
+
+.logs-search-clear {
+  position: absolute;
+  inset-inline-end: var(--space-xs);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: var(--space-xs);
+}
+
 .terminal-container {
-  background-color: var(--color-neutral-0);
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 4px;
-  padding: 16px;
+  min-width: 0;
+  padding: var(--space-lg);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
 }
 
 .terminal-output {
-  font-family: 'MiSans', 'Consolas', 'Monaco', 'Courier New', 'Menlo', monospace;
+  margin: 0;
+  color: var(--color-ink);
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
-  color: var(--color-neutral-950);
-  margin: 0;
   white-space: pre-wrap;
-  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .terminal-output::selection {
-  background-color: color-mix(in srgb, var(--color-info) 25%, var(--color-neutral-0));
-}
-
-:deep(.n-card-header__main) {
-  color: var(--color-title);
+  background-color: color-mix(in srgb, var(--color-info) 25%, var(--color-surface));
 }
 </style>
-

@@ -3,12 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/assets/logo.png" />
+    <link rel="preload" href="/assets/font/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="/assets/font/Geist-Medium.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="/assets/font/GeistMono-Regular.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
     <link rel="preload" href="/assets/font/MiSans-Medium.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>LLM Gateway 管理后台</title>
   </head>
   <body>
     <div id="app"></div>
+    <script src="/api/public/runtime-config.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

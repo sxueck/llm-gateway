@@ -1,348 +1,342 @@
 <template>
   <div class="playground-page">
     <PageHeader
-      class="playground-page-header"
       eyebrow="PLAYGROUND"
       :title="t('playground.title')"
       :subtitle="t('playground.subtitle')"
     >
       <template #actions>
-        <div class="page-actions">
-          <n-button size="small" secondary :disabled="streaming" @click="clearConversation">
-            <template #icon>
-              <n-icon><TrashOutline /></n-icon>
-            </template>
-            {{ t('playground.actions.clearConversation') }}
-          </n-button>
-          <n-button
-            size="small"
-            secondary
-            :loading="modelsLoading"
-            :disabled="!virtualKeyId"
-            @click="refreshModels"
-          >
-            <template #icon>
-              <n-icon><RefreshOutline /></n-icon>
-            </template>
-            {{ t('playground.actions.refreshModels') }}
-          </n-button>
-        </div>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="streaming" @click="clearConversation">
+          <Trash2 :size="14" aria-hidden="true" />
+          {{ t('playground.actions.clearConversation') }}
+        </Button>
+        <Button
+          size="small"
+          severity="secondary"
+          variant="outlined"
+          :disabled="!virtualKeyId || modelsLoading"
+          @click="refreshModels"
+        >
+          <LoaderCircle v-if="modelsLoading" :size="14" class="spin" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          {{ t('playground.actions.refreshModels') }}
+        </Button>
       </template>
     </PageHeader>
 
-    <n-grid cols="1 l:3" responsive="screen" :x-gap="16" :y-gap="16" class="playground-grid">
-      <n-gi>
-        <n-card size="small" :title="t('playground.config.title')" class="full-height-card">
-          <n-space vertical :size="16">
-            <div class="config-field">
-              <div class="config-label">{{ t('playground.config.virtualKey') }}</div>
-              <n-select
-                v-model:value="virtualKeyId"
-                :options="virtualKeyOptions"
-                :placeholder="t('playground.config.virtualKeyPlaceholder')"
-                :render-label="renderVirtualKeyLabel"
-                filterable
-                @update:value="onVirtualKeyChange"
-              />
-            </div>
+    <div class="playground-grid">
+      <Panel :title="t('playground.config.title')">
+        <div class="config-fields">
+          <div class="config-field">
+            <span id="playground-key-label" class="config-label">{{ t('playground.config.virtualKey') }}</span>
+            <Select
+              v-model="virtualKeyId"
+              :options="virtualKeyOptions"
+              option-label="label"
+              option-value="value"
+              option-disabled="disabled"
+              :filter-fields="['label', 'maskedKey']"
+              :selection-message="selectedVirtualKey?.label"
+              :empty-selection-message="t('playground.config.virtualKeyPlaceholder')"
+              :placeholder="t('playground.config.virtualKeyPlaceholder')"
+              aria-labelledby="playground-key-label"
+              v-bind="selectFilterLabels"
+              filter
+              reset-filter-on-hide
+              fluid
+              @change="onVirtualKeyChange"
+            >
+              <template #option="{ option }">
+                <span class="vk-option">
+                  <span class="vk-option-name">{{ option.label }}</span>
+                  <span v-if="option.maskedKey && option.maskedKey !== option.label" class="vk-option-key">
+                    {{ option.maskedKey }}
+                  </span>
+                </span>
+              </template>
+              <template #value="{ placeholder }">
+                <span v-if="selectedVirtualKey" class="vk-option">
+                  <span class="vk-option-name">{{ selectedVirtualKey.label }}</span>
+                  <span v-if="selectedVirtualKey.maskedKey !== selectedVirtualKey.label" class="vk-option-key">
+                    {{ selectedVirtualKey.maskedKey }}
+                  </span>
+                </span>
+                <span v-else>{{ placeholder }}</span>
+              </template>
+            </Select>
+          </div>
 
-            <div class="config-field">
-              <div class="config-label">{{ t('playground.config.model') }}</div>
-              <n-select
-                v-model:value="model"
-                :options="modelOptions"
-                :placeholder="t('playground.config.modelPlaceholder')"
-                :loading="modelsLoading"
-                filterable
-              />
-              <n-alert v-if="modelsError" type="warning" :show-icon="true" class="models-error">
-                {{ t('playground.models.loadFailed') }}：{{ modelsError }}
-              </n-alert>
-            </div>
+          <div class="config-field">
+            <span id="playground-model-label" class="config-label">{{ t('playground.config.model') }}</span>
+            <Select
+              v-model="model"
+              :options="modelOptions"
+              option-label="label"
+              option-value="value"
+              :placeholder="t('playground.config.modelPlaceholder')"
+              :selection-message="model ?? undefined"
+              :empty-selection-message="t('playground.config.modelPlaceholder')"
+              :loading="modelsLoading"
+              :disabled="!virtualKeyId || modelsLoading"
+              aria-labelledby="playground-model-label"
+              v-bind="selectFilterLabels"
+              filter
+              reset-filter-on-hide
+              fluid
+            />
+            <Message v-if="modelsError" severity="warn" size="small">
+              {{ t('playground.models.loadFailed') }}: {{ modelsError }}
+            </Message>
+          </div>
 
-            <div class="config-field">
-              <div class="config-label">{{ t('playground.config.protocol') }}</div>
-              <n-radio-group v-model:value="protocol" class="protocol-group">
-                <n-radio-button value="openai">
-                  {{ t('playground.config.protocolOpenai') }}
-                </n-radio-button>
-                <n-radio-button value="anthropic">
-                  {{ t('playground.config.protocolAnthropic') }}
-                </n-radio-button>
-              </n-radio-group>
-            </div>
+          <div class="config-field">
+            <span id="playground-protocol-label" class="config-label">{{ t('playground.config.protocol') }}</span>
+            <SelectButton
+              v-model="protocol"
+              :options="protocolOptions"
+              option-label="label"
+              option-value="value"
+              aria-labelledby="playground-protocol-label"
+              :allow-empty="false"
+              :pt="{ pcToggleButton: { root: { class: 'protocol-option' } } }"
+              class="protocol-group"
+            />
+          </div>
 
-            <div class="config-field">
-              <div class="config-label">
-                {{ t('playground.config.temperature') }}
-                <span class="config-value">{{ temperature.toFixed(2) }}</span>
-              </div>
-              <n-slider v-model:value="temperature" :min="0" :max="2" :step="0.05" :tooltip="false" />
+          <div class="config-field slider-field">
+            <div class="config-label">
+              <span id="playground-temperature-label">{{ t('playground.config.temperature') }}</span>
+              <span class="config-value">{{ temperature.toFixed(2) }}</span>
             </div>
+            <Slider v-model="temperature" :min="0" :max="2" :step="0.05" aria-labelledby="playground-temperature-label" />
+          </div>
 
-            <div class="config-field">
-              <div class="config-label">
-                {{ t('playground.config.topP') }}
-                <span class="config-value">{{ topP.toFixed(2) }}</span>
-              </div>
-              <n-slider v-model:value="topP" :min="0" :max="1" :step="0.05" :tooltip="false" />
+          <div class="config-field slider-field">
+            <div class="config-label">
+              <span id="playground-top-p-label">{{ t('playground.config.topP') }}</span>
+              <span class="config-value">{{ topP.toFixed(2) }}</span>
             </div>
+            <Slider v-model="topP" :min="0" :max="1" :step="0.05" aria-labelledby="playground-top-p-label" />
+          </div>
 
-            <div class="config-field">
-              <div class="config-label">{{ t('playground.config.maxTokens') }}</div>
-              <n-input-number
-                v-model:value="maxTokens"
+          <div class="config-field">
+            <label for="playground-max-tokens" class="config-label">{{ t('playground.config.maxTokens') }}</label>
+            <div class="max-tokens-field">
+              <InputNumber
+                v-model="maxTokens"
+                input-id="playground-max-tokens"
                 :min="1"
                 :step="128"
-                clearable
+                :max-fraction-digits="0"
+                :use-grouping="false"
                 :placeholder="t('playground.config.maxTokensPlaceholder')"
-                class="max-tokens-input"
+                show-buttons
+                fluid
               />
+              <Button
+                size="small"
+                severity="secondary"
+                variant="outlined"
+                :disabled="maxTokens === null"
+                @click="maxTokens = null"
+              >
+                {{ t('common.clear') }}
+              </Button>
             </div>
+          </div>
 
-            <div class="config-field">
-              <div class="config-label">{{ t('playground.config.systemPrompt') }}</div>
-              <n-input
-                v-model:value="systemPrompt"
-                type="textarea"
-                :rows="3"
-                :placeholder="t('playground.config.systemPromptPlaceholder')"
-              />
-            </div>
+          <div class="config-field">
+            <label for="playground-system-prompt" class="config-label">{{ t('playground.config.systemPrompt') }}</label>
+            <Textarea
+              id="playground-system-prompt"
+              v-model="systemPrompt"
+              :rows="3"
+              :placeholder="t('playground.config.systemPromptPlaceholder')"
+              fluid
+            />
+          </div>
 
-            <div class="config-field config-field-inline">
-              <div class="config-label">{{ t('playground.config.stream') }}</div>
-              <n-switch v-model:value="streamEnabled" size="small" />
-            </div>
-          </n-space>
-        </n-card>
-      </n-gi>
+          <div class="config-field config-field-inline">
+            <label for="playground-stream" class="config-label">{{ t('playground.config.stream') }}</label>
+            <ToggleSwitch v-model="streamEnabled" input-id="playground-stream" />
+          </div>
+        </div>
+      </Panel>
 
-      <n-gi>
-        <n-card size="small" :title="t('playground.chat.title')" class="full-height-card chat-card">
+      <Panel :title="t('playground.chat.title')" class="chat-panel">
+        <div class="chat-body">
           <div ref="messageListEl" class="message-list">
             <Empty v-if="messages.length === 0" :description="t('playground.chat.empty')" class="chat-empty" />
-            <div
-              v-for="m in messages"
-              :key="m.id"
-              class="message"
-              :class="`message-${m.role}`"
-            >
+            <div v-for="m in messages" :key="m.id" class="message" :class="`message-${m.role}`">
               <div class="message-header">
-                <n-tag size="small" :bordered="false" :type="roleTagType(m.role)">
-                  {{ t(`playground.chat.role.${m.role}`) }}
-                </n-tag>
-                <n-tag v-if="m.streaming" size="small" :bordered="false" type="info">
-                  {{ t('playground.chat.generating') }}
-                </n-tag>
+                <Tag :severity="roleTagSeverity(m.role)" :value="t(`playground.chat.role.${m.role}`)" />
+                <Tag v-if="m.streaming" severity="info" :value="t('playground.chat.generating')" />
                 <div class="message-actions">
-                  <n-button
-                    size="tiny"
-                    quaternary
-                    type="primary"
+                  <Button
+                    size="small"
+                    variant="text"
                     :disabled="streaming || !m.content"
                     @click="resendAsInput(m)"
                   >
-                    <template #icon>
-                      <n-icon><PaperPlaneOutline /></n-icon>
-                    </template>
+                    <Send :size="14" aria-hidden="true" />
                     {{ t('playground.chat.resend') }}
-                  </n-button>
-                  <n-button
-                    size="tiny"
-                    quaternary
-                    type="error"
-                    :disabled="streaming"
-                    @click="removeMessage(m.id)"
-                  >
-                    <template #icon>
-                      <n-icon><TrashOutline /></n-icon>
-                    </template>
+                  </Button>
+                  <Button size="small" variant="text" severity="danger" :disabled="streaming" @click="removeMessage(m.id)">
+                    <Trash2 :size="14" aria-hidden="true" />
                     {{ t('common.delete') }}
-                  </n-button>
+                  </Button>
                 </div>
               </div>
               <!-- 流式中的消息只读展示 + 光标，结束后才转为可编辑 textarea -->
               <pre v-if="m.streaming" class="message-stream-text">{{ m.content }}<span class="stream-cursor" /></pre>
-              <n-input
+              <Textarea
                 v-else
-                v-model:value="m.content"
-                type="textarea"
-                :autosize="{ minRows: 1, maxRows: 10 }"
+                v-model="m.content"
+                :aria-label="t(`playground.chat.role.${m.role}`)"
+                :rows="1"
+                class="message-editor"
+                auto-resize
+                fluid
               />
             </div>
           </div>
 
           <div class="chat-input-area">
-            <n-input
-              v-model:value="inputText"
-              type="textarea"
+            <Textarea
+              v-model="inputText"
               :rows="2"
+              :aria-label="t('playground.chat.inputPlaceholder')"
               :placeholder="t('playground.chat.inputPlaceholder')"
               @keydown="handleInputKeydown"
             />
             <div class="chat-input-actions">
-              <n-button
-                type="primary"
-                size="small"
-                :disabled="streaming || !virtualKeyId || !model"
-                @click="sendMessage"
-              >
-                <template #icon>
-                  <n-icon><PaperPlaneOutline /></n-icon>
-                </template>
+              <Button size="small" :disabled="streaming || modelsLoading || !virtualKeyId || !model" @click="sendMessage">
+                <Send :size="14" aria-hidden="true" />
                 {{ t('playground.chat.send') }}
-              </n-button>
-              <n-button v-if="streaming" type="warning" size="small" @click="stopStreaming">
-                <template #icon>
-                  <n-icon><StopOutline /></n-icon>
-                </template>
+              </Button>
+              <Button v-if="streaming" size="small" severity="warn" :disabled="!canStop" @click="stopStreaming">
+                <Square :size="14" aria-hidden="true" />
                 {{ t('playground.chat.stop') }}
-              </n-button>
+              </Button>
             </div>
           </div>
-        </n-card>
-      </n-gi>
+        </div>
+      </Panel>
 
-      <n-gi>
-        <n-card size="small" :title="t('playground.metrics.title')" class="full-height-card metrics-card">
-          <div v-if="!lastMetrics.hasData" class="metrics-empty">
-            {{ t('playground.metrics.empty') }}
+      <Panel :title="t('playground.metrics.title')">
+        <div v-if="!lastMetrics.hasData" class="metrics-empty">
+          {{ t('playground.metrics.empty') }}
+        </div>
+        <div v-else class="metrics-list">
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.status') }}</span>
+            <Tag
+              :severity="lastMetrics.ok === null ? 'secondary' : lastMetrics.ok ? 'success' : 'danger'"
+              :value="statusTagText"
+            />
           </div>
-          <div v-else class="metrics-list">
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.status') }}</span>
-              <n-tag
-                size="small"
-                :bordered="false"
-                :type="lastMetrics.ok === null ? 'default' : lastMetrics.ok ? 'success' : 'error'"
-              >
-                {{ statusTagText }}
-              </n-tag>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.ttft') }}</span>
-              <span class="metrics-value">{{ ttftText }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.duration') }}</span>
-              <span class="metrics-value">{{ formatMs(lastMetrics.durationMs) }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.promptTokens') }}</span>
-              <span class="metrics-value">{{ formatToken(lastMetrics.usage?.promptTokens) }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.completionTokens') }}</span>
-              <span class="metrics-value">{{ formatToken(lastMetrics.usage?.completionTokens) }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.cachedTokens') }}</span>
-              <span class="metrics-value">{{ formatToken(lastMetrics.usage?.cachedTokens) }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.totalTokens') }}</span>
-              <span class="metrics-value">{{ formatToken(lastMetrics.usage?.totalTokens) }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.cost') }}</span>
-              <span class="metrics-value">{{ formatCost(lastMetrics.cost) }}</span>
-            </div>
-            <div class="metrics-row">
-              <span class="metrics-label">{{ t('playground.metrics.model') }}</span>
-              <span class="metrics-value metrics-mono">{{ lastMetrics.model || model || '—' }}</span>
-            </div>
-            <div class="metrics-row metrics-row-request">
-              <span class="metrics-label">{{ t('playground.metrics.requestId') }}</span>
-              <div class="metrics-request">
-                <span class="metrics-value metrics-mono">{{ lastMetrics.requestId || '—' }}</span>
-                <n-button
-                  v-if="lastMetrics.requestId"
-                  size="tiny"
-                  text
-                  type="primary"
-                  @click="gotoRequest"
-                >
-                  {{ t('playground.metrics.viewRequest') }}
-                </n-button>
-              </div>
-            </div>
-            <div v-if="lastMetrics.error" class="metrics-error">
-              {{ t('playground.metrics.error') }}：{{ lastMetrics.error }}
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.ttft') }}</span>
+            <span class="metrics-value">{{ ttftText }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.duration') }}</span>
+            <span class="metrics-value">{{ formatMs(lastMetrics.durationMs) }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.promptTokens') }}</span>
+            <span class="metrics-value">{{ formatToken(lastMetrics.usage?.promptTokens) }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.completionTokens') }}</span>
+            <span class="metrics-value">{{ formatToken(lastMetrics.usage?.completionTokens) }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.cachedTokens') }}</span>
+            <span class="metrics-value">{{ formatToken(lastMetrics.usage?.cachedTokens) }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.totalTokens') }}</span>
+            <span class="metrics-value">{{ formatToken(lastMetrics.usage?.totalTokens) }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.cost') }}</span>
+            <span class="metrics-value">{{ formatCost(lastMetrics.cost) }}</span>
+          </div>
+          <div class="metrics-row">
+            <span class="metrics-label">{{ t('playground.metrics.model') }}</span>
+            <span class="metrics-value metrics-mono">{{ lastMetrics.model || '—' }}</span>
+          </div>
+          <div class="metrics-row metrics-row-request">
+            <span class="metrics-label">{{ t('playground.metrics.requestId') }}</span>
+            <div class="metrics-request">
+              <span class="metrics-value metrics-mono">{{ lastMetrics.requestId || '—' }}</span>
+              <Button v-if="lastMetrics.requestId" size="small" variant="text" @click="gotoRequest">
+                {{ t('playground.metrics.viewRequest') }}
+              </Button>
             </div>
           </div>
-        </n-card>
-      </n-gi>
-    </n-grid>
+          <div v-if="lastMetrics.error" class="metrics-error">
+            {{ t('playground.metrics.error') }}: {{ lastMetrics.error }}
+          </div>
+        </div>
+      </Panel>
+    </div>
 
-    <n-card size="small" :title="t('playground.details.title')" class="details-card">
-      <n-tabs type="line" size="small">
-        <n-tab-pane name="raw" :tab="t('playground.details.raw')">
-          <n-scrollbar v-if="rawResponseText" class="code-scrollbar">
-            <n-code :code="rawResponseText" :language="rawIsJson ? 'json' : undefined" word-wrap />
-          </n-scrollbar>
-          <Empty v-else :description="t('playground.details.empty')" class="chat-empty" />
-        </n-tab-pane>
-        <n-tab-pane name="payload" :tab="t('playground.details.payload')">
-          <n-scrollbar class="code-scrollbar">
-            <n-code :code="payloadPreview" language="json" word-wrap />
-          </n-scrollbar>
-        </n-tab-pane>
-        <n-tab-pane name="curl" :tab="t('playground.details.curl')">
-          <div class="curl-toolbar">
-            <n-button size="small" secondary @click="copyCurl">
-              <template #icon>
-                <n-icon><CopyOutline /></n-icon>
-              </template>
-              {{ t('playground.details.copyCurl') }}
-            </n-button>
-          </div>
-          <n-scrollbar class="code-scrollbar">
-            <n-code :code="curlSnippet" language="bash" word-wrap />
-          </n-scrollbar>
-        </n-tab-pane>
-      </n-tabs>
-    </n-card>
+    <Panel :title="t('playground.details.title')">
+      <Tabs value="raw" lazy scrollable class="details-tabs">
+        <TabList :pt="{ prevButton: { 'aria-label': t('common.previous') }, nextButton: { 'aria-label': t('common.next') } }">
+          <Tab value="raw">{{ t('playground.details.raw') }}</Tab>
+          <Tab value="payload">{{ t('playground.details.payload') }}</Tab>
+          <Tab value="curl">{{ t('playground.details.curl') }}</Tab>
+        </TabList>
+        <TabPanels>
+          <TabPanel value="raw">
+            <CodeBlock v-if="rawResponseText" :code="rawResponseText" :language="rawIsJson ? 'json' : 'text'" />
+            <Empty v-else :description="t('playground.details.empty')" class="chat-empty" />
+          </TabPanel>
+          <TabPanel value="payload">
+            <CodeBlock :code="payloadPreview" language="json" />
+          </TabPanel>
+          <TabPanel value="curl">
+            <div class="curl-toolbar">
+              <Button size="small" severity="secondary" variant="outlined" @click="copyCurl">
+                <Copy :size="14" aria-hidden="true" />
+                {{ t('playground.details.copyCurl') }}
+              </Button>
+            </div>
+            <CodeBlock :code="curlSnippet" language="text" />
+          </TabPanel>
+        </TabPanels>
+      </Tabs>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, ref, watch } from 'vue';
-import type { VNode } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { useMessage } from 'naive-ui';
-import { Empty } from '@/components/ui/empty'
-import type { SelectOption } from 'naive-ui';
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NCode,
-  NGi,
-  NGrid,
-  NIcon,
-  NInput,
-  NInputNumber,
-  NRadioButton,
-  NRadioGroup,
-  NScrollbar,
-  NSelect,
-  NSlider,
-  NSpace,
-  NSwitch,
-  NTabPane,
-  NTabs,
-  NTag,
-} from 'naive-ui';
-import {
-  Copy as CopyOutline,
-  Send as PaperPlaneOutline,
-  RefreshCw as RefreshOutline,
-  Square as StopOutline,
-  Trash2 as TrashOutline,
-} from 'lucide-vue-next';
+import Button from 'primevue/button';
+import InputNumber from 'primevue/inputnumber';
+import Message from 'primevue/message';
+import Select from 'primevue/select';
+import SelectButton from 'primevue/selectbutton';
+import Slider from 'primevue/slider';
+import Tab from 'primevue/tab';
+import TabList from 'primevue/tablist';
+import TabPanel from 'primevue/tabpanel';
+import TabPanels from 'primevue/tabpanels';
+import Tabs from 'primevue/tabs';
+import Tag from 'primevue/tag';
+import Textarea from 'primevue/textarea';
+import ToggleSwitch from 'primevue/toggleswitch';
+import { Copy, LoaderCircle, RefreshCw, Send, Square, Trash2 } from 'lucide-vue-next';
 import PageHeader from '@/components/PageHeader.vue';
+import CodeBlock from '@/components/ui/CodeBlock.vue';
+import { Empty } from '@/components/ui/empty';
+import Panel from '@/components/ui/Panel.vue';
+import { useNotify } from '@/composables/useNotify';
 import { configApi } from '@/api/config';
 import { shellSingleQuote } from '@/utils/curl-snippet';
 import {
@@ -358,7 +352,7 @@ import {
 import { useVirtualKeyStore } from '@/stores/virtual-key';
 
 const { t } = useI18n();
-const message = useMessage();
+const notify = useNotify();
 const router = useRouter();
 const virtualKeyStore = useVirtualKeyStore();
 
@@ -385,6 +379,7 @@ interface MetricsState {
   cost: number | null;
   model: string | null;
   requestId: string | null;
+  virtualKeyId: string | null;
   error: string | null;
 }
 
@@ -399,10 +394,21 @@ const EMPTY_METRICS: MetricsState = {
   cost: null,
   model: null,
   requestId: null,
+  virtualKeyId: null,
   error: null,
 };
 
 const protocol = ref<PlaygroundProtocol>('openai');
+const protocolOptions = computed(() => [
+  { label: t('playground.config.protocolOpenai'), value: 'openai' },
+  { label: t('playground.config.protocolAnthropic'), value: 'anthropic' },
+]);
+const selectFilterLabels = computed(() => ({
+  filterPlaceholder: t('common.searchPlaceholder'),
+  filterMessage: t('common.totalCount', { count: '{0}' }),
+  emptyFilterMessage: t('commandPalette.empty'),
+  emptyMessage: t('common.noData'),
+}));
 const virtualKeyId = ref<string | null>(null);
 const model = ref<string | null>(null);
 const temperature = ref(0.7);
@@ -412,6 +418,7 @@ const systemPrompt = ref('');
 const streamEnabled = ref(true);
 
 const modelsLoading = ref(false);
+let modelsLoadId = 0;
 const modelsError = ref<string | null>(null);
 const modelOptions = ref<Array<{ label: string; value: string }>>([]);
 
@@ -421,6 +428,7 @@ const inputText = ref('');
 const messageListEl = ref<HTMLElement | null>(null);
 
 const streaming = ref(false);
+const canStop = ref(false);
 let abortController: AbortController | null = null;
 let requestStartedAt = 0;
 let firstChunkAt: number | null = null;
@@ -430,11 +438,8 @@ const rawResponseText = ref('');
 const rawIsJson = ref(false);
 const publicUrl = ref('');
 
-// ---- 虚拟密钥选项：单行 "名称 掩码 key"（两行堆叠会把选项抻高并在窄侧栏里折行）----
-// naive-ui 的 SelectMixedOption 是带 type 判别字段的联合，自定义字段须挂在 SelectOption 交叉类型上
-type VirtualKeySelectOption = SelectOption & { maskedKey?: string };
-
-const virtualKeyOptions = computed<VirtualKeySelectOption[]>(() =>
+// 列表只包含掩码，不读取或显示明文密钥。
+const virtualKeyOptions = computed(() =>
   virtualKeyStore.virtualKeys.map(vk => ({
     label: vk.name || vk.keyValue,
     value: vk.id,
@@ -442,14 +447,7 @@ const virtualKeyOptions = computed<VirtualKeySelectOption[]>(() =>
     maskedKey: vk.keyValue,
   })),
 );
-
-function renderVirtualKeyLabel(option: SelectOption): VNode {
-  const opt = option as VirtualKeySelectOption;
-  return h('span', { class: 'vk-option' }, [
-    h('span', { class: 'vk-option-name' }, String(opt.label ?? '')),
-    opt.maskedKey ? h('span', { class: 'vk-option-key' }, opt.maskedKey) : null,
-  ]);
-}
+const selectedVirtualKey = computed(() => virtualKeyOptions.value.find(o => o.value === virtualKeyId.value));
 
 function persist(key: string, value: unknown) {
   try {
@@ -509,14 +507,18 @@ function restorePersistedConfig() {
 }
 
 async function loadModels(preferred: string | null = null) {
-  if (!virtualKeyId.value) {
+  const loadId = ++modelsLoadId;
+  const keyId = virtualKeyId.value;
+  modelsError.value = null;
+  if (!keyId) {
     modelOptions.value = [];
-    modelsError.value = null;
+    modelsLoading.value = false;
     return;
   }
   modelsLoading.value = true;
   try {
-    const res = await playgroundApi.getModels(virtualKeyId.value);
+    const res = await playgroundApi.getModels(keyId);
+    if (loadId !== modelsLoadId) return;
     if (res.error) {
       modelsError.value = res.error;
       modelOptions.value = [];
@@ -534,15 +536,18 @@ async function loadModels(preferred: string | null = null) {
     );
     model.value = candidate ?? modelOptions.value[0]?.value ?? null;
   } catch (e) {
+    if (loadId !== modelsLoadId) return;
     modelsError.value = e instanceof Error ? e.message : String(e);
     modelOptions.value = [];
+    model.value = null;
   } finally {
-    modelsLoading.value = false;
+    if (loadId === modelsLoadId) modelsLoading.value = false;
   }
 }
 
 function onVirtualKeyChange() {
   model.value = null;
+  modelOptions.value = [];
   loadModels();
 }
 
@@ -691,12 +696,12 @@ function appendRawChunk(data: string) {
 }
 
 function beginMetrics() {
-  lastMetrics.value = { ...EMPTY_METRICS, hasData: true, model: model.value };
+  lastMetrics.value = { ...EMPTY_METRICS, hasData: true, model: model.value, virtualKeyId: virtualKeyId.value };
 }
 
 function applyStreamMetrics(frame: PlaygroundStreamFrame) {
   lastMetrics.value = {
-    hasData: true,
+    ...lastMetrics.value,
     ok: true,
     status: null,
     ttftMs: frame.ttftMs,
@@ -704,7 +709,7 @@ function applyStreamMetrics(frame: PlaygroundStreamFrame) {
     durationMs: frame.durationMs,
     usage: frame.metrics.usage,
     cost: frame.cost,
-    model: frame.metrics.model,
+    model: frame.metrics.model ?? lastMetrics.value.model,
     requestId: frame.metrics.requestId,
     error: null,
   };
@@ -712,7 +717,7 @@ function applyStreamMetrics(frame: PlaygroundStreamFrame) {
 
 function applyResultMetrics(result: PlaygroundResult) {
   lastMetrics.value = {
-    hasData: true,
+    ...lastMetrics.value,
     ok: result.ok,
     status: result.status,
     ttftMs: result.ttftMs,
@@ -720,7 +725,7 @@ function applyResultMetrics(result: PlaygroundResult) {
     durationMs: result.durationMs,
     usage: result.metrics.usage,
     cost: result.cost,
-    model: result.metrics.model,
+    model: result.metrics.model ?? lastMetrics.value.model,
     requestId: result.metrics.requestId,
     error: null,
   };
@@ -763,7 +768,7 @@ function formatCost(cost: number | null): string {
 function gotoRequest() {
   const query: Record<string, string> = {};
   if (lastMetrics.value.model) query.model = lastMetrics.value.model;
-  if (virtualKeyId.value) query.virtualKeyId = virtualKeyId.value;
+  if (lastMetrics.value.virtualKeyId) query.virtualKeyId = lastMetrics.value.virtualKeyId;
   router.push({ name: 'ApiRequests', query });
 }
 
@@ -772,24 +777,24 @@ function isAbortError(err: unknown): boolean {
 }
 
 async function sendMessage() {
-  if (streaming.value) return;
+  if (streaming.value || modelsLoading.value) return;
   if (!virtualKeyId.value) {
-    message.warning(t('playground.chat.needKey'));
+    notify.warning(t('playground.chat.needKey'));
     return;
   }
   if (!model.value) {
-    message.warning(t('playground.chat.needModel'));
+    notify.warning(t('playground.chat.needModel'));
     return;
   }
   const text = inputText.value.trim();
   if (!text) {
-    message.warning(t('playground.chat.needInput'));
+    notify.warning(t('playground.chat.needInput'));
     return;
   }
   inputText.value = '';
   messages.value.push({ id: ++messageIdSeq, role: 'user', content: text });
   const history = conversationForPayload();
-  const assistant: ChatMessage = { id: ++messageIdSeq, role: 'assistant', content: '', streaming: true };
+  const assistant = reactive<ChatMessage>({ id: ++messageIdSeq, role: 'assistant', content: '', streaming: true });
   messages.value.push(assistant);
   await executeRequest(history, assistant);
 }
@@ -804,30 +809,34 @@ async function executeRequest(history: UpstreamMessage[], assistant: ChatMessage
   firstChunkAt = null;
   requestStartedAt = performance.now();
   streaming.value = true;
-  abortController = new AbortController();
-  const payload = buildGatewayPayload(history, streamEnabled.value);
+  const requestProtocol = protocol.value;
+  const requestStream = streamEnabled.value;
+  const controller = requestStream ? new AbortController() : null;
+  abortController = controller;
+  canStop.value = !!controller;
+  const payload = buildGatewayPayload(history, requestStream);
 
   try {
-    if (streamEnabled.value) {
-      await streamPlayground(protocol.value === 'anthropic' ? 'messages' : 'chat', payload, {
-        signal: abortController.signal,
+    if (controller) {
+      await streamPlayground(requestProtocol === 'anthropic' ? 'messages' : 'chat', payload, {
+        signal: controller.signal,
         onChunk: data => {
           if (firstChunkAt === null) {
             firstChunkAt = performance.now();
             lastMetrics.value.localTtftMs = Math.round(firstChunkAt - requestStartedAt);
           }
           appendRawChunk(data);
-          const delta = extractDelta(data, protocol.value);
+          const delta = extractDelta(data, requestProtocol);
           if (delta) assistant.content += delta;
         },
         onMetrics: frame => applyStreamMetrics(frame),
       });
     } else {
       const result =
-        protocol.value === 'anthropic'
+        requestProtocol === 'anthropic'
           ? await playgroundApi.messages(payload as PlaygroundAnthropicRequest)
           : await playgroundApi.chat(payload as PlaygroundChatRequest);
-      const content = extractContent(result.body, protocol.value);
+      const content = extractContent(result.body, requestProtocol);
       if (content) assistant.content = content;
       rawIsJson.value = true;
       rawResponseText.value = safeJsonStringify(result.body);
@@ -836,16 +845,17 @@ async function executeRequest(history: UpstreamMessage[], assistant: ChatMessage
   } catch (err) {
     if (isAbortError(err)) {
       // 用户主动停止不算错误
-      message.info(t('playground.chat.stopped'));
+      notify.info(t('playground.chat.stopped'), t('common.info'));
     } else {
       const errMsg = err instanceof Error ? err.message : String(err);
-      message.error(errMsg || t('playground.requestFailed'));
+      notify.error(errMsg || t('playground.requestFailed'));
       lastMetrics.value.ok = false;
       lastMetrics.value.error = errMsg || t('playground.requestFailed');
     }
   } finally {
     assistant.streaming = false;
     streaming.value = false;
+    canStop.value = false;
     abortController = null;
     rawResponseText.value = rawStreamBuffer || rawResponseText.value;
     // 本地计时兜底：指标帧未到达（中止/异常）时至少补齐耗时
@@ -857,6 +867,7 @@ async function executeRequest(history: UpstreamMessage[], assistant: ChatMessage
 }
 
 function stopStreaming() {
+  canStop.value = false;
   abortController?.abort();
 }
 
@@ -883,9 +894,9 @@ function clearConversation() {
   inputText.value = '';
 }
 
-function roleTagType(role: ChatMessage['role']): 'success' | 'info' | 'warning' {
+function roleTagSeverity(role: ChatMessage['role']): 'success' | 'info' | 'warn' {
   if (role === 'user') return 'success';
-  if (role === 'system') return 'warning';
+  if (role === 'system') return 'warn';
   return 'info';
 }
 
@@ -915,7 +926,8 @@ const curlSnippet = computed(() => {
     ...(protocol.value === 'anthropic' ? ['-H "anthropic-version: 2023-06-01"'] : []),
   ];
   const body = safeJsonStringify(buildUpstreamBody(conversationForPayload(), streamEnabled.value));
-  return [`curl -X POST ${base}${path}`, ...headerLines.map(l => `  ${l} \\`), `  -d ${shellSingleQuote(body)}`].join(
+  const endpoint = shellSingleQuote(`${base}${path}`);
+  return [`curl -X POST ${endpoint} \\`, ...headerLines.map(l => `  ${l} \\`), `  -d ${shellSingleQuote(body)}`].join(
     '\n',
   );
 });
@@ -923,7 +935,7 @@ const curlSnippet = computed(() => {
 async function copyCurl() {
   try {
     await navigator.clipboard.writeText(curlSnippet.value);
-    message.success(t('playground.copySuccess'));
+    notify.success(t('playground.copySuccess'));
   } catch {
     // clipboard API 仅安全上下文可用，退回 execCommand
     try {
@@ -936,9 +948,9 @@ async function copyCurl() {
       const copied = document.execCommand('copy');
       document.body.removeChild(textarea);
       if (!copied) throw new Error('execCommand copy failed');
-      message.success(t('playground.copySuccess'));
+      notify.success(t('playground.copySuccess'));
     } catch {
-      message.error(t('playground.copyFailed'));
+      notify.error(t('playground.copyFailed'));
     }
   }
 }
@@ -948,7 +960,7 @@ onMounted(async () => {
   await virtualKeyStore.fetchVirtualKeys();
 
   const keys = virtualKeyStore.virtualKeys;
-  if (virtualKeyId.value && !keys.some(k => k.id === virtualKeyId.value)) {
+  if (virtualKeyId.value && !keys.some(k => k.id === virtualKeyId.value && k.enabled)) {
     virtualKeyId.value = null;
   }
   if (!virtualKeyId.value) {
@@ -970,33 +982,41 @@ onMounted(async () => {
 <style scoped>
 .playground-page {
   min-width: 0;
-  padding: 0 0 32px 0;
-}
-
-.playground-page-header {
-  margin-bottom: 24px;
-}
-
-.page-actions {
-  display: flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  gap: 8px;
-  align-items: center;
+  container-type: inline-size;
 }
 
 .playground-grid {
-  margin-bottom: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 14px;
 }
 
-.full-height-card {
-  height: 100%;
+.playground-grid > * {
+  min-width: 0;
+  margin-bottom: 0;
 }
 
+@container (min-width: 980px) {
+  .playground-grid {
+    grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr) minmax(215px, 0.85fr);
+  }
+}
+
+.config-fields,
 .config-field {
   display: flex;
   flex-direction: column;
+}
+
+.config-fields {
+  gap: 16px;
+}
+
+.config-field {
+  min-width: 0;
   gap: 6px;
+  overflow-wrap: anywhere;
 }
 
 .config-field-inline {
@@ -1006,70 +1026,81 @@ onMounted(async () => {
 }
 
 .config-label {
-  font-size: 13px;
-  color: var(--color-neutral-700);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  color: var(--color-muted);
+  font-size: 13px;
 }
 
-.config-value {
+.config-value,
+.metrics-value {
   font-variant-numeric: tabular-nums;
-  color: var(--color-neutral-700);
+}
+
+.slider-field {
+  gap: 12px;
+  padding-bottom: 6px;
 }
 
 .protocol-group {
-  width: 100%;
   display: flex;
-}
-
-.protocol-group :deep(.n-radio-button) {
-  flex: 1;
-}
-
-.protocol-group :deep(.n-radio-button .n-radio__label) {
+  flex-direction: column;
   width: 100%;
-  text-align: center;
+}
+
+.protocol-group :deep(.protocol-option) {
+  width: 100%;
+  justify-content: flex-start;
   font-size: 12px;
+  white-space: nowrap;
 }
 
-.max-tokens-input {
-  width: 100%;
+.max-tokens-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
 }
 
-.models-error {
-  margin-top: 8px;
+.max-tokens-field :deep(input) {
+  min-width: 0;
 }
 
 .vk-option {
-  /* 名称与掩码 key 同处一行；侧栏窄时裁尾而不是折行把选项抻高 */
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
   gap: 8px;
-  max-width: 100%;
+  min-width: 0;
   white-space: nowrap;
+}
+
+.vk-option-name,
+.vk-option-key {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.vk-option-name {
-  font-size: 14px;
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.vk-option-key,
+.metrics-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .vk-option-key {
-  font-size: 12px;
-  color: var(--color-neutral-700);
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  color: var(--color-muted);
 }
 
-.chat-card :deep(.n-card__content) {
+.chat-panel {
   display: flex;
   flex-direction: column;
+}
+
+.chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: 12px;
-  height: calc(100% - 46px);
+  height: clamp(420px, 60vh, 680px);
   min-height: 420px;
 }
 
@@ -1088,36 +1119,45 @@ onMounted(async () => {
 }
 
 .message {
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 8px;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
   padding: 10px 12px;
-  background: rgba(0, 0, 0, 0.015);
+  background: var(--color-fog);
 }
 
 .message-assistant {
-  background: rgba(15, 107, 74, 0.04);
+  background: var(--color-brand-50);
+}
+
+.message-header,
+.message-actions,
+.chat-input-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .message-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-bottom: 8px;
 }
 
 .message-actions {
   margin-left: auto;
-  display: flex;
-  gap: 4px;
 }
 
 .message-stream-text {
   margin: 0;
+  font: inherit;
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
-  word-break: break-word;
-  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+
+.message-editor {
+  max-height: 15em;
+  overflow-y: auto;
 }
 
 .stream-cursor {
@@ -1130,88 +1170,95 @@ onMounted(async () => {
   animation: stream-blink 1s steps(2) infinite;
 }
 
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
 @keyframes stream-blink {
   50% {
     opacity: 0;
   }
 }
 
-.chat-input-area {
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-cursor,
+  .spin {
+    animation: none;
+  }
+}
+
+.chat-input-area,
+.metrics-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: none;
 }
 
 .chat-input-actions {
-  display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.metrics-card :deep(.n-card__content) {
-  height: calc(100% - 46px);
-}
-
 .metrics-empty {
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   font-size: 13px;
   padding: 8px 0;
 }
 
 .metrics-list {
-  display: flex;
-  flex-direction: column;
   gap: 10px;
 }
 
 .metrics-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
   font-size: 13px;
 }
 
 .metrics-label {
-  color: var(--color-neutral-700);
-  flex: none;
+  color: var(--color-muted);
 }
 
 .metrics-value {
+  min-width: 0;
+  max-width: 15ch;
+  justify-self: end;
   text-align: right;
-  word-break: break-all;
-  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-.metrics-mono {
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-  font-size: 12px;
+.metrics-row-request {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
 }
 
 .metrics-request {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.metrics-request .metrics-value {
+  max-width: 100%;
 }
 
 .metrics-error {
   font-size: 12px;
   color: var(--color-error);
-  word-break: break-word;
-  border-top: 1px dashed rgba(0, 0, 0, 0.08);
+  overflow-wrap: anywhere;
+  border-top: 1px dashed var(--color-edge);
   padding-top: 10px;
 }
 
-.details-card {
-  margin-top: 0;
-}
-
-.code-scrollbar {
+.details-tabs :deep(.code-block) {
   max-height: 360px;
-  border-radius: 6px;
 }
 
 .curl-toolbar {

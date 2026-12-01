@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository.
 
 LLM Gateway: a multi-provider LLM gateway with a Web UI — virtual API keys, routing strategies (load balancing, fallback, hash, affinity), prompt management, expert routing, message compression, a model Playground, worker (craft-agent) runs, and cost/traffic monitoring.
 
-**Stack:** Fastify + TypeScript backend · Vue 3 + Naive UI + Pinia + Vite frontend · MySQL (pooled) · workspaces `packages/backend`, `packages/web`, `packages/shared`, `packages/worker` (`@llm-gateway/craft-worker`), `packages/e2e` (vitest e2e suite); shared tsconfig bases in `packages/tsconfig`.
+**Stack:** Fastify + TypeScript backend · Vue 3 + PrimeVue 5 + Pinia + Vite frontend · MySQL (pooled) · workspaces `packages/backend`, `packages/web`, `packages/shared`, `packages/worker` (`@llm-gateway/craft-worker`), `packages/e2e` (vitest e2e suite); shared tsconfig bases in `packages/tsconfig`.
 
 ## Commands
 
@@ -40,7 +40,7 @@ After code changes, run `npm run check:duplicates -- <changed-file>...` for the 
 - **No formatter or linter is configured** (backend uses double quotes, web single — deliberately). Match the file's local style; never run a global `--write` format pass or reformat untouched lines.
 - API errors use the OpenAI envelope `{ "error": { "message", "type", "param", "code" } }` via `reply.code(...).send({ error })`; log with `memoryLogger.info(message, category)` from `services/logger.js` (HTTP request logging is Pino).
 - Data access goes through the promise-based `*Db` repositories exported from `packages/backend/src/db/index.js`; multi-table writes use a transaction.
-- Frontend: `<script setup>` + Pinia + Naive UI; user-visible strings go through `t('...')` in **both** `i18n/locales/{zh-CN,en-US}.ts`; page titles use `components/PageHeader.vue`.
+- Frontend: `<script setup>` + Pinia + PrimeVue 5; use `components/PageHeader.vue` for page titles, `components/ui/Panel.vue` for panels, and `useNotify()` for toasts. Put user-visible labels in **both** `i18n/locales/{zh-CN,en-US}.ts`. Supply the PrimeVue license at runtime via backend `PRIMEVUE_LICENSE` (served at `/api/public/runtime-config.js`), or fall back to `VITE_PRIMEVUE_LICENSE` in `packages/web/.env.local`; do not commit any key.
 - Any schema change needs a `db/schema.ts` edit **and** a new idempotent migration appended to `db/migrations.ts` (bump `db/migrations.test.ts`); startup applies migrations automatically.
 
 ## Architecture

@@ -1,131 +1,94 @@
 <template>
-  <div class="batch-model-adder">
-    <n-space vertical :size="12">
-      <n-space justify="space-between" align="center">
-        <h4 class="section-title">{{ t('models.batchAddTitle') }}</h4>
-        <n-space :size="8">
-          <n-button size="small" @click="addModel">
-            <template #icon>
-              <n-icon><AddOutline /></n-icon>
-            </template>
-            {{ t('models.addModel') }}
-          </n-button>
-          <n-button
-            size="small"
-            @click="showBatchInput = true"
-            :style="{ border: '1px solid var(--color-primary)', borderRadius: '8px' }"
-          >
-            <template #icon>
-              <n-icon><DocumentTextOutline /></n-icon>
-            </template>
-            {{ t('models.batchInput') }}
-          </n-button>
-        </n-space>
-      </n-space>
-
-      <div v-if="models.length === 0" class="empty-state">
-        <Empty :description="t('models.batchEmpty')" size="small" />
+  <section class="batch-model-adder">
+    <header class="batch-toolbar">
+      <h4 class="section-title">{{ t('models.batchAddTitle') }}</h4>
+      <div class="batch-actions">
+        <Button size="small" variant="outlined" @click="addModel">
+          <Plus :size="15" aria-hidden="true" />
+          {{ t('models.addModel') }}
+        </Button>
+        <Button size="small" variant="outlined" aria-haspopup="dialog" @click="showBatchInput = true">
+          <FileText :size="15" aria-hidden="true" />
+          {{ t('models.batchInput') }}
+        </Button>
       </div>
+    </header>
 
-      <div v-else class="models-list">
-        <n-card
-          v-for="(model, index) in models"
-          :key="model.modelIdentifier + '-' + index"
-          size="small"
-          class="model-card"
-        >
-          <template #header>
-            <n-space justify="space-between" align="center">
-              <span class="model-title">{{ t('models.modelIndex', { index: index + 1 }) }}</span>
-              <n-button size="small" type="error" text @click="removeModel(index)">
-                <template #icon>
-                  <n-icon><CloseOutline /></n-icon>
-                </template>
-              </n-button>
-            </n-space>
-          </template>
+    <div v-if="models.length === 0" class="empty-state">
+      <Empty :description="t('models.batchEmpty')" size="small" />
+    </div>
+    <div v-else class="models-list">
+      <Panel
+        v-for="(model, index) in models"
+        :key="rowKey(model)"
+        :title="t('models.modelIndex', { index: index + 1 })"
+        class="model-panel"
+      >
+        <template #actions>
+          <Button size="small" severity="danger" variant="text" :aria-label="`${t('common.delete')} — ${t('models.modelIndex', { index: index + 1 })}`" @click="removeModel(index)">
+            <X :size="16" aria-hidden="true" />
+          </Button>
+        </template>
+        <div class="model-fields">
+          <label :for="`${rowKey(model)}-name`">{{ t('models.modelName') }}</label>
+          <InputText :id="`${rowKey(model)}-name`" v-model="model.name" :placeholder="t('models.batchNamePlaceholder')" size="small" required fluid />
+          <label :for="`${rowKey(model)}-identifier`">{{ t('models.modelId') }}</label>
+          <InputText :id="`${rowKey(model)}-identifier`" v-model="model.modelIdentifier" :placeholder="t('models.batchIdPlaceholder')" size="small" required fluid />
+          <label :for="`${rowKey(model)}-description`">{{ t('common.description') }}</label>
+          <InputText :id="`${rowKey(model)}-description`" v-model="model.description" :placeholder="t('common.optional')" size="small" fluid />
+          <label :for="`${rowKey(model)}-enabled`">{{ t('common.enabled') }}</label>
+          <ToggleSwitch :input-id="`${rowKey(model)}-enabled`" v-model="model.enabled" />
+        </div>
+      </Panel>
+    </div>
 
-          <n-form :model="model" label-placement="left" label-width="80" size="small">
-            <n-form-item :label="t('models.modelName')" :rule="{ required: true, message: t('validation.modelNameRequired') }">
-              <n-input v-model:value="model.name" :placeholder="t('models.batchNamePlaceholder')" size="small" />
-            </n-form-item>
-            <n-form-item :label="t('models.modelId')" :rule="{ required: true, message: t('validation.modelIdRequired') }">
-              <n-input
-                v-model:value="model.modelIdentifier"
-                :placeholder="t('models.batchIdPlaceholder')"
-                size="small"
-              />
-            </n-form-item>
-            <n-form-item :label="t('common.description')">
-              <n-input v-model:value="model.description" :placeholder="t('common.optional')" size="small" />
-            </n-form-item>
-            <n-form-item :label="t('common.enabled')">
-              <n-switch v-model:value="model.enabled" size="small" />
-            </n-form-item>
-          </n-form>
-        </n-card>
-      </div>
+    <div v-if="models.length > 0" class="batch-actions batch-footer">
+      <Button variant="outlined" size="small" @click="clearAll">{{ t('models.clearAll') }}</Button>
+      <Button size="small" :disabled="creating" @click="handleBatchCreate">
+        <LoaderCircle v-if="creating" class="spin" :size="15" aria-hidden="true" />
+        {{ t('models.createCount', { count: models.length }) }}
+      </Button>
+    </div>
 
-      <n-space v-if="models.length > 0" justify="end" style="margin-top: 16px">
-        <n-button @click="clearAll" size="small">{{ t('models.clearAll') }}</n-button>
-        <n-button type="primary" @click="handleBatchCreate" :loading="creating" size="small">
-          {{ t('models.createCount', { count: models.length }) }}
-        </n-button>
-      </n-space>
-    </n-space>
-
-    <n-modal
-      v-model:show="showBatchInput"
-      preset="card"
-      :title="t('models.batchInputTitle')"
-      :style="{ width: '600px', maxWidth: '92vw' }"
+    <Dialog
+      v-model:visible="showBatchInput"
+      :header="t('models.batchInputTitle')"
+      modal dismissable-mask :closable="false" :draggable="false"
+      :style="{ width: 'min(600px, 92vw)' }"
+      class="batch-input-dialog"
     >
-      <n-space vertical :size="12">
-        <n-alert type="info" size="small">
-          <div style="font-size: 13px">
-            {{ t('models.batchFormat') }}
-            <br />
-            {{ t('models.batchExample') }}
-          </div>
-        </n-alert>
-
-        <n-input
-          v-model:value="batchInputText"
-          type="textarea"
+      <div class="batch-input-fields">
+        <Message severity="info" size="small">
+          {{ t('models.batchFormat') }}<br />{{ t('models.batchExample') }}
+        </Message>
+        <Textarea
+          v-model="batchInputText"
           :placeholder="t('models.batchPlaceholder')"
-          :rows="8"
-          size="small"
+          :aria-label="t('models.batchInputTitle')"
+          :rows="8" size="small" fluid autofocus
         />
-      </n-space>
-
+      </div>
       <template #footer>
-        <n-space justify="end" :size="8">
-          <n-button @click="showBatchInput = false" size="small">{{ t('common.cancel') }}</n-button>
-          <n-button type="primary" @click="handleBatchInputParse" size="small">{{ t('models.parseAndAdd') }}</n-button>
-        </n-space>
+        <Button variant="outlined" size="small" @click="showBatchInput = false">{{ t('common.cancel') }}</Button>
+        <Button size="small" @click="handleBatchInputParse">{{ t('models.parseAndAdd') }}</Button>
       </template>
-    </n-modal>
-  </div>
+    </Dialog>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  NSpace,
-  NButton,
-  NCard,
-  NForm,
-  NFormItem,
-  NInput,
-  NSwitch,
-  NAlert,
-  NIcon,
-  NModal,
-  useMessage
-} from 'naive-ui'
+import Button from 'primevue/button'
+import Dialog from 'primevue/dialog'
+import InputText from 'primevue/inputtext'
+import Message from 'primevue/message'
+import Textarea from 'primevue/textarea'
+import ToggleSwitch from 'primevue/toggleswitch'
+import { FileText, LoaderCircle, Plus, X } from 'lucide-vue-next'
 import { Empty } from '@/components/ui/empty'
-import { Plus as AddOutline, X as CloseOutline, FileText as DocumentTextOutline } from 'lucide-vue-next'
+import Panel from '@/components/ui/Panel.vue'
+import { useNotify } from '@/composables/useNotify'
 
 interface ModelInput {
   name: string
@@ -144,11 +107,24 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const message = useMessage()
+const message = useNotify()
 const models = ref<ModelInput[]>([])
 const creating = ref(false)
 const showBatchInput = ref(false)
 const batchInputText = ref('')
+const formId = useId()
+const rowKeys = new WeakMap<ModelInput, string>()
+let nextRow = 0
+
+// A draft's identity must not change when its model identifier is edited.
+function rowKey(model: ModelInput) {
+  let key = rowKeys.get(model)
+  if (!key) {
+    key = `${formId}-model-${++nextRow}`
+    rowKeys.set(model, key)
+  }
+  return key
+}
 
 function addModel() {
   models.value.push({
@@ -231,44 +207,75 @@ defineExpose({
 
 <style scoped>
 .batch-model-adder {
-  padding: 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.batch-toolbar,
+.batch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.batch-toolbar {
+  justify-content: space-between;
 }
 
 .section-title {
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: var(--color-text);
-  margin: 0;
+  color: var(--color-ink);
 }
 
 .empty-state {
-  padding: 32px 0;
-  text-align: center;
+  padding-block: 20px;
 }
 
-.models-list {
-  display: flex;
-  flex-direction: column;
+.models-list,
+.batch-input-fields {
+  display: grid;
   gap: 12px;
 }
 
-.model-card {
-  border: 1px solid var(--color-neutral-300);
-  border-radius: 8px;
+.model-panel {
+  margin-bottom: 0;
 }
 
-.model-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
+.model-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 130px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
 }
 
-.model-card :deep(.n-card__header) {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--color-neutral-200);
+.model-fields label {
+  color: var(--color-muted);
+  font-size: 12px;
 }
 
-.model-card :deep(.n-card__content) {
-  padding: 16px;
+.batch-footer {
+  justify-content: flex-end;
+}
+
+.batch-input-fields textarea {
+  resize: vertical;
+}
+
+@media (max-width: 540px) {
+  .model-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spin { animation: spin 0.9s linear infinite; }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 </style>

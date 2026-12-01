@@ -95,7 +95,7 @@ function shouldApplyPiiProtection(
   return protocolConfig?.protocol === "openai";
 }
 
-/** 续写失败信号的来源：处理器显式字段（优先）或 proxy 独立扫描 chunk 磁带。 */
+/** Responses 流失败信号的来源：处理器显式字段，或续写后录制帧中的失败终态。 */
 export type ResponsesResumeFailureSource = "processor" | "chunk-tape";
 
 export interface ResponsesResumeFailureSignal {
@@ -106,7 +106,7 @@ export interface ResponsesResumeFailureSignal {
 const RESPONSES_RESUME_FAILURE_FALLBACK_MESSAGE =
   "Responses stream ended with a synthesized failure terminal";
 
-/** 优先使用处理器的失败信号；无显式信号时扫描录制帧，兼容 WS 适配器。 */
+/** HTTP 和 WS 处理器均可显式报告失败；仅在已续写且没有显式信号时检查录制帧。 */
 export function detectResponsesResumeFailure(tokenUsage: {
   streamResumed?: boolean;
   streamFailed?: boolean;
@@ -1530,7 +1530,10 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
 
     if (!reply.raw.headersSent && !reply.sent) {
       const finalStatus = statusForRetry || 500;
-      reply.raw.writeHead(finalStatus, { "Content-Type": "application/json" });
+      reply.raw.writeHead(finalStatus, {
+        "Content-Type": "application/json",
+        ...streamError?.retryHeaders,
+      });
       reply.raw.write(JSON.stringify(errorPayload));
       reply.raw.end();
     } else if (
@@ -2507,6 +2510,7 @@ export async function handleNonStreamRequest(ctx: ProxyRequestContext) {
   }
 
   reply.header("Content-Type", "application/json");
+  if (response.retryHeaders) reply.headers(response.retryHeaders);
 
   memoryLogger.debug(
     `Response structure sent to client: ${JSON.stringify({

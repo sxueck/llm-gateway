@@ -1,62 +1,81 @@
 <template>
-  <div>
-    <n-form-item :label="t('expertRouting.modelType')" required>
-      <n-radio-group v-model:value="localType" class="model-type-radio">
-        <n-space :size="16">
-          <n-radio value="virtual">{{ t('expertRouting.virtualModel') }}</n-radio>
-          <n-radio value="real">{{ t('expertRouting.realModel') }}</n-radio>
-        </n-space>
-      </n-radio-group>
-    </n-form-item>
+  <div class="model-selector">
+    <div class="model-field">
+      <div :id="`${id}-type`">{{ t('expertRouting.modelType') }} *</div>
+      <RadioButtonGroup v-model="localType" class="model-type-radio" role="radiogroup" aria-required="true" :aria-labelledby="`${id}-type`">
+        <label class="radio-option">
+          <RadioButton value="virtual" />
+          {{ t('expertRouting.virtualModel') }}
+        </label>
+        <label class="radio-option">
+          <RadioButton value="real" />
+          {{ t('expertRouting.realModel') }}
+        </label>
+      </RadioButtonGroup>
+    </div>
 
-    <n-form-item
-      v-if="localType === 'virtual'"
-      :label="t('expertRouting.virtualModel')"
-      required
-    >
-      <n-select
-        v-model:value="localModelId"
+    <div v-if="localType === 'virtual'" class="model-field">
+      <label :for="`${id}-virtual`">{{ t('expertRouting.virtualModel') }} *</label>
+      <Select
+        v-model="localModelId"
+        :input-id="`${id}-virtual`"
         :options="virtualModelOptions"
+        option-label="label"
+        option-value="value"
+        variant="outlined"
         :placeholder="t('expertRouting.selectVirtualModel')"
+        aria-required="true"
+        fluid
       />
-    </n-form-item>
+    </div>
 
     <template v-else>
-      <n-form-item :label="t('expertRouting.selectProvider')" required>
-        <n-select
-          v-model:value="localProviderId"
+      <div class="model-field">
+        <label :for="`${id}-provider`">{{ t('expertRouting.selectProvider') }} *</label>
+        <Select
+          v-model="localProviderId"
+          :input-id="`${id}-provider`"
           :options="providerOptions"
+          option-label="label"
+          option-value="value"
+          variant="outlined"
           :placeholder="t('expertRouting.selectProvider')"
-          @update:value="handleProviderChange"
+          aria-required="true"
+          fluid
+          @update:model-value="handleProviderChange"
         />
-      </n-form-item>
-      <n-form-item :label="t('expertRouting.modelName')" required>
-        <n-select
-          v-model:value="localModel"
+      </div>
+      <div class="model-field">
+        <label :for="`${id}-model`">{{ t('expertRouting.modelName') }} *</label>
+        <Select
+          v-model="localModel"
+          :input-id="`${id}-model`"
           :options="providerModelOptions"
+          option-label="label"
+          option-value="value"
+          variant="outlined"
           :placeholder="t('expertRouting.selectModel')"
           :disabled="!localProviderId"
           :loading="loadingModels"
-          filterable
+          aria-required="true"
+          filter
+          fluid
         />
-      </n-form-item>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  NFormItem,
-  NRadioGroup,
-  NRadio,
-  NSelect,
-  NSpace,
-} from 'naive-ui';
+import RadioButton from 'primevue/radiobutton';
+import RadioButtonGroup from 'primevue/radiobuttongroup';
+import Select from 'primevue/select';
 import { useProviderModels } from '@/composables/useProviderModels';
 
 const { t } = useI18n();
+const id = useId();
 
 interface Props {
   type: 'virtual' | 'real';
@@ -104,3 +123,19 @@ function handleProviderChange() {
 }
 </script>
 
+
+<style scoped>
+.model-selector, .model-field {
+  display: grid;
+  gap: 0.5rem;
+}
+.model-selector {
+  gap: 1rem;
+}
+.radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-end: 1rem;
+}
+</style>

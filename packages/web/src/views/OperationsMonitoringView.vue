@@ -8,62 +8,40 @@
     >
       <template #actions>
         <div class="page-actions">
-          <n-radio-group v-model:value="period" size="medium">
-            <n-radio-button value="24h">{{
-              t("operationsMonitoring.period.last24h")
-            }}</n-radio-button>
-            <n-radio-button value="7d">{{
-              t("operationsMonitoring.period.last7d")
-            }}</n-radio-button>
-            <n-radio-button value="30d">{{
-              t("operationsMonitoring.period.last30d")
-            }}</n-radio-button>
-          </n-radio-group>
-          <n-button secondary round :loading="loading" :disabled="loading" @click="refresh()">
-            <template #icon>
-              <n-icon><RefreshOutline /></n-icon>
-            </template>
-            {{ t("common.refresh") }}
-          </n-button>
+          <SelectButton
+            v-model="period"
+            :options="periodOptions"
+            option-label="label"
+            option-value="value"
+            :allow-empty="false"
+            :aria-label="t('operationsMonitoring.window.range')"
+          />
+          <Button severity="secondary" @click="refresh()" :disabled="loading">
+            <span v-if="loading" class="ui-button-spinner" aria-hidden="true" />
+            <template v-else><RefreshOutline :size="16" aria-hidden="true" /></template>
+            {{ t('common.refresh') }}
+          </Button>
         </div>
       </template>
     </PageHeader>
 
-    <!-- Window metadata + coverage, identical across all requests of one refresh cycle -->
+    <!-- Metadata and coverage use the same pinned window as the tables. -->
     <div v-if="overview" class="window-info-bar">
       <span class="window-info-item">
         {{ t("operationsMonitoring.window.range") }}:
-        <n-text strong
-          >{{ formatShanghaiTime(overview.window.startTime) }} ~
-          {{ formatShanghaiTime(overview.window.endTime) }}</n-text
-        >
-        <n-text depth="3" style="margin-left: 6px">{{
-          overview.window.timezone
-        }}</n-text>
+        <strong>{{ formatShanghaiTime(overview.window.startTime) }} ~ {{ formatShanghaiTime(overview.window.endTime) }}</strong>
+        <span class="muted">{{ overview.window.timezone }}</span>
       </span>
-      <n-tag size="small" :bordered="false" type="warning">
-        {{ t("operationsMonitoring.window.samplingNote") }}
-      </n-tag>
+      <Tag severity="warn">{{ t("operationsMonitoring.window.samplingNote") }}</Tag>
       <span class="window-info-item">
         {{ t("operationsMonitoring.window.updated") }}:
-        <n-text strong>{{ formatShanghaiDateTime(overview.updatedAt) }}</n-text>
+        <strong>{{ formatShanghaiDateTime(overview.updatedAt) }}</strong>
       </span>
-      <n-tag
-        v-if="coverage?.exact"
-        size="small"
-        :bordered="false"
-        type="success"
-      >
-        {{ t("operationsMonitoring.coverage.exact") }}
-      </n-tag>
+      <Tag v-if="coverage?.exact" severity="success">{{ t("operationsMonitoring.coverage.exact") }}</Tag>
     </div>
 
-    <n-alert
-      v-if="coverage && !coverage.exact"
-      type="warning"
-      class="coverage-alert"
-      :show-icon="true"
-    >
+    <Message v-if="coverage && !coverage.exact" severity="warn" class="coverage-alert">
+      <template #icon><TriangleAlert :size="16" aria-hidden="true" /></template>
       {{ t("operationsMonitoring.coverage.gapWarning") }}
       <template v-if="coverage.gaps.length > 0">
         {{ t("operationsMonitoring.coverage.gapCount", { count: coverage.gaps.length }) }}
@@ -73,436 +51,292 @@
         {{ formatShanghaiDateTime(coverage.detailStart) }}
         <template v-if="coverage.hourlyFrom && coverage.hourlyTo">
           · {{ t("operationsMonitoring.coverage.hourlyRange") }}
-          {{ formatShanghaiTime(coverage.hourlyFrom) }} ~
-          {{ formatShanghaiTime(coverage.hourlyTo) }}
+          {{ formatShanghaiTime(coverage.hourlyFrom) }} ~ {{ formatShanghaiTime(coverage.hourlyTo) }}
         </template>
       </div>
-    </n-alert>
-
-    <n-alert
-      v-if="overview && !loading && overview.metrics.requestCount === 0"
-      type="info"
-      class="coverage-alert"
-      :show-icon="true"
-    >
+    </Message>
+    <Message v-if="overview && !loading && overview.metrics.requestCount === 0" severity="info" class="coverage-alert">
+      <template #icon><InformationCircleOutline :size="16" aria-hidden="true" /></template>
       {{ t("operationsMonitoring.empty.zeroRequests") }}
-    </n-alert>
+    </Message>
 
-    <n-card class="filter-card" :bordered="false">
-      <n-space align="end" :wrap="true" :size="16">
-        <div class="filter-item">
-          <div class="filter-label">
-            {{ t("operationsMonitoring.filters.virtualKey") }}
-          </div>
-          <n-select
-            v-model:value="filterVirtualKeyId"
-            :options="keyOptions"
-            :placeholder="t('operationsMonitoring.filters.allVirtualKeys')"
-            clearable
-            filterable
-            remote
-            :style="{ width: '220px' }"
-            @search="(query: string) => handleFilterSearch('virtualKey', query)"
-          />
+    <Panel class="filter-card">
+      <div class="filter-row">
+        <div v-for="filter in filterControls" :key="filter.dim" class="filter-item">
+          <label :for="`ops-filter-${filter.dim}`" class="filter-label">{{ filter.label }}</label>
+          <AutoComplete
+            v-model="filterDrafts[filter.dim]"
+            :input-id="`ops-filter-${filter.dim}`"
+            :suggestions="filter.suggestions"
+            option-label="label"
+            data-key="value"
+            :placeholder="filter.placeholder"
+            :empty-search-message="t('common.noData')"
+            :delay="0"
+            dropdown
+            show-clear
+            fluid
+            :pt="{
+              option: { onMousedown: (event: MouseEvent) => event.preventDefault() },
+              dropdown: { 'aria-label': filter.label },
+            }"
+            @complete="handleFilterComplete(filter.dim, $event)"
+            @option-select="selectFilter(filter.dim, $event.value)"
+            @clear="selectFilter(filter.dim, null)"
+            @blur="restoreFilterDraft(filter.dim)"
+          >
+            <template #clearicon="{ clearCallback }">
+              <button
+                class="p-autocomplete-clear-icon clear-filter"
+                :aria-label="t('common.clear')"
+                type="button"
+                @mousedown.prevent
+                @click="clearCallback"
+              ><CloseOutline :size="14" aria-hidden="true" /></button>
+            </template>
+          </AutoComplete>
         </div>
-        <div class="filter-item">
-          <div class="filter-label">
-            {{ t("operationsMonitoring.filters.model") }}
-          </div>
-          <n-select
-            v-model:value="filterModel"
-            :options="modelOptions"
-            :placeholder="t('operationsMonitoring.filters.allModels')"
-            clearable
-            filterable
-            remote
-            tag
-            :style="{ width: '220px' }"
-            @search="(query: string) => handleFilterSearch('model', query)"
-          />
-        </div>
-        <div class="filter-item">
-          <div class="filter-label">
-            {{ t("operationsMonitoring.filters.provider") }}
-          </div>
-          <n-select
-            v-model:value="filterProviderId"
-            :options="providerOptions"
-            :placeholder="t('operationsMonitoring.filters.allProviders')"
-            clearable
-            filterable
-            remote
-            :style="{ width: '200px' }"
-            @search="(query: string) => handleFilterSearch('provider', query)"
-          />
-        </div>
-        <n-button :disabled="!hasActiveFilters" @click="clearFilters">
-          <template #icon>
-            <n-icon><CloseOutline /></n-icon>
-          </template>
+        <Button severity="secondary" :disabled="!hasActiveFilters" @click="clearFilters">
+          <CloseOutline :size="16" aria-hidden="true" />
           {{ t("operationsMonitoring.filters.clear") }}
-        </n-button>
-      </n-space>
-    </n-card>
+        </Button>
+      </div>
+    </Panel>
 
-    <n-card :bordered="false" class="content-card">
-      <n-tabs
-        v-model:value="activeTab"
-        type="line"
-        :animated="false"
-        @update:value="handleTabChange"
-      >
-        <n-tab-pane
-          name="overview"
-          :tab="t('operationsMonitoring.tabs.overview')"
-        >
-          <div v-if="loading" class="loading-container">
-            <n-skeleton
-              text
-              :repeat="2"
-              style="height: 96px; margin-bottom: 16px"
-            />
-            <n-skeleton text style="height: 340px" />
-          </div>
-          <template v-else-if="overview">
-            <n-grid
-              :cols="4"
-              :x-gap="16"
-              :y-gap="16"
-              responsive="screen"
-              item-responsive
-            >
-              <n-gi
-                v-for="card in metricCards"
-                :key="card.key"
-                span="1 m:1 l:1"
-                class="metric-gi"
-              >
-                <div class="summary-card">
-                  <div class="summary-header">
-                    <span>{{ card.label }}</span>
-                    <n-tooltip v-if="card.tip" trigger="hover">
-                      <template #trigger>
-                        <n-icon size="14" depth="3"
-                          ><InformationCircleOutline
-                        /></n-icon>
-                      </template>
-                      {{ card.tip }}
-                    </n-tooltip>
-                  </div>
-                  <div class="summary-value">
-                    {{ card.value
-                    }}<span v-if="card.unit" class="summary-unit">{{
-                      card.unit
-                    }}</span>
-                  </div>
-                  <div v-if="card.sub" class="summary-sub">{{ card.sub }}</div>
+    <Panel flush class="tabs-card">
+      <Tabs v-model:value="activeTab" lazy scrollable class="ops-tabs">
+        <TabList>
+          <Tab value="overview" class="overview-tab">{{ t("operationsMonitoring.tabs.overview") }}</Tab>
+          <Tab v-for="dim in DIMENSIONS" :key="dim" :value="dim">{{ dimensionLabels[dim] }}</Tab>
+          <Tab v-if="!dashboardHideRequestSourceCard" value="requestSources">
+            {{ t("operationsMonitoring.requestSource.tab") }}
+          </Tab>
+          <Tab value="agents">{{ t("operationsMonitoring.tabs.agents") }}</Tab>
+        </TabList>
+        <TabPanels class="ops-tab-panels">
+          <TabPanel value="overview">
+            <div v-if="loading" class="loading-container" role="status" :aria-label="t('common.loading')">
+              <Skeleton v-for="row in 2" :key="row" height="96px" />
+              <Skeleton height="340px" />
+            </div>
+            <template v-else-if="overview">
+              <StatsStrip>
+                <div v-for="card in metricCards" :key="card.key" class="summary-card">
+                  <dt class="summary-header">
+                    {{ card.label }}
+                    <InformationCircleOutline v-if="card.tip" v-tooltip="card.tip" :size="14" :aria-label="card.tip" />
+                  </dt>
+                  <dd class="summary-value">
+                    {{ card.value }}<span v-if="card.unit" class="summary-unit">{{ card.unit }}</span>
+                  </dd>
+                  <dd v-if="card.sub" class="summary-sub">{{ card.sub }}</dd>
                 </div>
-              </n-gi>
-            </n-grid>
+              </StatsStrip>
 
-            <n-card
-              :title="t('operationsMonitoring.trend.title')"
-              class="trend-card"
-              :bordered="false"
-              size="small"
-            >
-              <template #header-extra>
-                <n-space :size="12" align="center">
+              <Panel :title="t('operationsMonitoring.trend.title')" class="trend-card">
+                <template #actions>
                   <span class="trend-legend-hint">
                     <span class="partial-dot" />
                     {{ t("operationsMonitoring.trend.partial") }}
                     <span class="gap-dot" />
                     {{ t("operationsMonitoring.trend.gap") }}
                   </span>
-                  <n-text depth="3" style="font-size: 12px">
-                    {{
-                      trend?.granularity === "hour"
-                        ? t("operationsMonitoring.period.last24h")
-                        : granularityDayLabel
-                    }}
-                  </n-text>
-                </n-space>
-              </template>
-              <v-chart
-                v-if="hasTrendData"
-                class="trend-chart"
-                :option="trendChartOption"
-                autoresize
-                @click="handleTrendClick"
-              />
-              <Empty
-                v-else
-                :description="t('operationsMonitoring.trend.empty')"
-                style="padding: 48px 0"
-              />
-            </n-card>
+                  <span class="muted table-note">
+                    {{ trend?.granularity === "hour" ? t("operationsMonitoring.period.last24h") : granularityDayLabel }}
+                  </span>
+                </template>
+                <VChart v-if="hasTrendData" class="trend-chart" :option="trendChartOption" autoresize @click="handleTrendClick" />
+                <Empty v-else :description="t('operationsMonitoring.trend.empty')" class="section-empty" />
+              </Panel>
 
-            <n-grid
-              :cols="1"
-              :x-gap="16"
-              :y-gap="16"
-              responsive="screen"
-              item-responsive
-              class="ranking-grid"
+              <Panel v-for="ranking in rankings" :key="ranking.dim" :title="ranking.title" class="ranking-card">
+                <template #actions>
+                  <SelectButton
+                    v-if="ranking.dim === 'model'"
+                    :model-value="rankingSort"
+                    :options="rankingSortOptions"
+                    option-label="label"
+                    option-value="value"
+                    :allow-empty="false"
+                    :aria-label="ranking.title"
+                    size="small"
+                    @update:model-value="handleRankingSortChange"
+                  />
+                  <Button variant="text" size="small" @click="goToTab(ranking.dim)">
+                    {{ t("operationsMonitoring.ranking.more") }}
+                  </Button>
+                </template>
+                <div v-if="ranking.items.length === 0" class="ranking-empty">—</div>
+                <button
+                  v-for="item in ranking.items"
+                  :key="item.id ?? '__unknown__'"
+                  type="button"
+                  class="ranking-row"
+                  :disabled="ranking.dim === 'provider' && item.id === null"
+                  @click="ranking.dim === 'model' ? setModelFilter(item.name) : setProviderFilter(item.id)"
+                >
+                  <span class="ranking-name" :title="item.name">{{ item.name }}</span>
+                  <span class="ranking-metrics">
+                    <span class="ranking-count">{{ formatCount(item.requestCount) }}</span>
+                    <span
+                      class="ranking-rate"
+                      :class="{ 'ranking-rate-bad': item.successRate !== null && item.failureCount > 0 && item.successRate < 0.9 }"
+                    >{{ formatSuccessRate(item.successRate) }}</span>
+                  </span>
+                </button>
+              </Panel>
+            </template>
+          </TabPanel>
+
+          <TabPanel v-for="dim in DIMENSIONS" :key="dim" :value="dim">
+            <div class="dimension-toolbar">
+              <IconField class="dimension-search">
+                <InputIcon><SearchOutline :size="14" aria-hidden="true" /></InputIcon>
+                <InputText
+                  :model-value="dimStates[dim].search"
+                  :placeholder="dimensionSearchLabels[dim]"
+                  :aria-label="dimensionSearchLabels[dim]"
+                  @update:model-value="handleDimensionSearch(dim, $event ?? '')"
+                />
+                <Button
+                  v-if="dimStates[dim].search"
+                  class="clear-search"
+                  variant="text"
+                  severity="secondary"
+                  size="small"
+                  :aria-label="t('common.clear')"
+                  @click="handleDimensionSearch(dim, '')"
+                ><CloseOutline :size="14" aria-hidden="true" /></Button>
+              </IconField>
+              <span class="muted table-note">{{ t("operationsMonitoring.window.samplingNote") }}</span>
+            </div>
+            <DataTable
+              :value="dimStates[dim].items"
+              :loading="dimStates[dim].loading"
+              :data-key="dimensionRowKey"
+              lazy
+              paginator
+              :first="(dimStates[dim].page - 1) * dimStates[dim].pageSize"
+              :rows="dimStates[dim].pageSize"
+              :total-records="dimStates[dim].total"
+              :rows-per-page-options="[10, 20, 50, 100]"
+              :sort-field="dimStates[dim].sortBy"
+              :sort-order="dimensionSortOrder(dim)"
+              removable-sort
+              striped-rows
+              scrollable
+              scroll-height="560px"
+              :class="{ 'dimension-table--empty': !dimStates[dim].items.length }"
+              :table-style="dimStates[dim].items.length ? { minWidth: dim === 'virtualKey' ? '1280px' : '1500px' } : undefined"
+              @page="handleDimensionPage(dim, $event)"
+              @sort="handleDimensionSorter(dim, $event)"
             >
-              <n-gi span="1 m:1 l:1">
-                <n-card size="small" :bordered="false" class="ranking-card">
-                  <template #header>
-                    <n-space align="center" :size="12">
-                      {{ t("operationsMonitoring.ranking.topModels") }}
-                      <n-radio-group v-model:value="rankingSort" size="small" @update:value="handleRankingSortChange">
-                        <n-radio-button value="requestCount">{{
-                          t("operationsMonitoring.ranking.byRequests")
-                        }}</n-radio-button>
-                        <n-radio-button value="failureCount">{{
-                          t("operationsMonitoring.ranking.byFailures")
-                        }}</n-radio-button>
-                      </n-radio-group>
-                    </n-space>
-                  </template>
-                  <template #header-extra>
-                    <n-button text size="small" @click="goToTab('model')">
-                      {{ t("operationsMonitoring.ranking.more") }}
-                    </n-button>
-                  </template>
-                  <div v-if="modelRanking.length === 0" class="ranking-empty">
-                    —
-                  </div>
-                  <div
-                    v-for="item in modelRanking"
-                    :key="item.id ?? '__unknown__'"
-                    class="ranking-row"
-                    @click="setModelFilter(item.name)"
-                  >
-                    <span class="ranking-name" :title="item.name">{{
-                      item.name
-                    }}</span>
-                    <span class="ranking-metrics">
-                      <span class="ranking-count">{{
-                        formatCount(item.requestCount)
-                      }}</span>
-                      <span
-                        class="ranking-rate"
-                        :class="{
-                          'ranking-rate-bad':
-                            item.successRate !== null &&
-                            item.failureCount > 0 &&
-                            item.successRate < 0.9,
-                        }"
-                      >
-                        {{ formatSuccessRate(item.successRate) }}
-                      </span>
-                    </span>
-                  </div>
-                </n-card>
-              </n-gi>
-              <n-gi span="1 m:1 l:1">
-                <n-card size="small" :bordered="false" class="ranking-card">
-                  <template #header>
-                    {{ t("operationsMonitoring.ranking.topProviders") }}
-                  </template>
-                  <template #header-extra>
-                    <n-button text size="small" @click="goToTab('provider')">
-                      {{ t("operationsMonitoring.ranking.more") }}
-                    </n-button>
-                  </template>
-                  <div
-                    v-if="providerRanking.length === 0"
-                    class="ranking-empty"
-                  >
-                    —
-                  </div>
-                  <div
-                    v-for="item in providerRanking"
-                    :key="item.id ?? '__unknown__'"
-                    class="ranking-row"
-                    @click="setProviderFilter(item.id)"
-                  >
-                    <span class="ranking-name" :title="item.name">{{
-                      item.name
-                    }}</span>
-                    <span class="ranking-metrics">
-                      <span class="ranking-count">{{
-                        formatCount(item.requestCount)
-                      }}</span>
-                      <span
-                        class="ranking-rate"
-                        :class="{
-                          'ranking-rate-bad':
-                            item.successRate !== null &&
-                            item.failureCount > 0 &&
-                            item.successRate < 0.9,
-                        }"
-                      >
-                        {{ formatSuccessRate(item.successRate) }}
-                      </span>
-                    </span>
-                  </div>
-                </n-card>
-              </n-gi>
-            </n-grid>
-          </template>
-        </n-tab-pane>
-
-        <n-tab-pane
-          v-for="dim in DIMENSIONS"
-          :key="dim"
-          :name="dim"
-          :tab="t(`operationsMonitoring.tabs.${dim === 'virtualKey' ? 'virtualKeys' : dim === 'model' ? 'models' : 'providers'}`)"
-        >
-          <div class="dimension-toolbar">
-            <n-input
-              v-model:value="dimStates[dim].search"
-              clearable
-              :placeholder="
-                t(
-                  `operationsMonitoring.filters.search${dim === 'virtualKey' ? 'VirtualKey' : dim === 'model' ? 'Model' : 'Provider'}`,
-                )
-              "
-              :style="{ width: '260px' }"
-              @input="handleDimensionSearch(dim)"
-            >
-              <template #prefix>
-                <n-icon><SearchOutline /></n-icon>
+              <template #paginatorstart>
+                <span class="muted table-note">{{ t("common.totalCount", { count: dimStates[dim].total }) }}</span>
               </template>
-            </n-input>
-            <n-text depth="3" style="font-size: 12px">
-              {{ t("operationsMonitoring.window.samplingNote") }}
-            </n-text>
-          </div>
-          <n-data-table
-            :columns="dimensionColumns[dim]"
-            :data="dimStates[dim].items"
-            :loading="dimStates[dim].loading"
-            :pagination="dimensionPagination[dim]"
-            :row-key="(row: OpsDimensionItem) => row.id ?? `__unknown_${dim}`"
-            remote
-            striped
-            :scroll-x="dim === 'virtualKey' ? 1280 : 1500"
-            :max-height="560"
-            @update:sorter="
-              (sorter: TableSorter | TableSorter[]) =>
-                handleDimensionSorter(dim, sorter)
-            "
-          />
-        </n-tab-pane>
+              <template #empty>
+                <p class="dimension-empty">{{ t("operationsMonitoring.empty.noData") }}</p>
+              </template>
+              <Column
+                v-for="column in dimensionColumns[dim]"
+                :key="column.key"
+                :field="column.key"
+                :header="column.title"
+                :sortable="column.sortable"
+                :hidden="!dimStates[dim].items.length && column.key === 'actions'"
+                :style="dimStates[dim].items.length ? { minWidth: `${column.width}px` } : undefined"
+              >
+                <template #body="{ data }"><div class="dimension-cell"><DimensionCell :content="column.render(data)" /></div></template>
+              </Column>
+            </DataTable>
+          </TabPanel>
 
-        <!-- Request-source card moved from the homepage dashboard; windowed
-             via the shared period selector and pinned endTime. -->
-        <n-tab-pane
-          v-if="!dashboardHideRequestSourceCard"
-          name="requestSources"
-          :tab="t('operationsMonitoring.requestSource.tab')"
-        >
-          <div v-if="requestSourcesLoading" class="loading-container">
-            <n-skeleton
-              text
-              :repeat="2"
-              style="height: 96px; margin-bottom: 16px"
-            />
-            <n-skeleton text style="height: 260px" />
-          </div>
-          <n-space v-else-if="requestSourceStats" vertical :size="20">
-            <n-grid cols="1 s:2" :x-gap="24" :y-gap="16" responsive="screen">
-              <n-gi>
-                <div class="source-info-item">
-                  <div class="source-label">
-                    {{ t("operationsMonitoring.requestSource.lastRequest") }}
+          <!-- Request sources share the period selector and pinned endTime. -->
+          <TabPanel v-if="!dashboardHideRequestSourceCard" value="requestSources">
+            <div v-if="requestSourcesLoading" class="loading-container" role="status" :aria-label="t('common.loading')">
+              <Skeleton v-for="row in 2" :key="row" height="96px" />
+              <Skeleton height="260px" />
+            </div>
+            <div v-else-if="requestSourceStats" class="source-content">
+              <div class="source-grid">
+                <div v-for="source in sourceSummaries" :key="source.kind" class="source-info-item">
+                  <div class="source-label">{{ source.title }}</div>
+                  <div class="source-value" :class="{ 'source-value-danger': source.kind === 'blocked' }">
+                    {{ formatGeoLocation(source.entry?.geo) }}
                   </div>
-                  <div class="source-value">
-                    {{ formatGeoLocation(requestSourceStats.lastRequest?.geo) }}
+                  <div class="source-sub">{{ source.entry?.ip || source.empty }}</div>
+                  <div class="source-time">{{ source.entry?.timestamp ? formatSourceTime(source.entry.timestamp) : '---' }}</div>
+                  <div v-if="source.kind === 'request'" class="source-client">
+                    {{ t("operationsMonitoring.requestSource.client", { agent: source.entry?.userAgent || t("operationsMonitoring.requestSource.unknown") }) }}
                   </div>
-                  <div class="source-sub">
-                    {{
-                      requestSourceStats.lastRequest?.ip ||
-                      t("operationsMonitoring.requestSource.noRecord")
-                    }}
-                  </div>
-                  <div class="source-time">
-                    {{
-                      requestSourceStats.lastRequest?.timestamp
-                        ? formatSourceTime(
-                            requestSourceStats.lastRequest.timestamp,
-                          )
-                        : "---"
-                    }}
-                  </div>
-                  <div class="source-client">
-                    {{
-                      t("operationsMonitoring.requestSource.client", {
-                        agent:
-                          requestSourceStats.lastRequest?.userAgent ||
-                          t("operationsMonitoring.requestSource.unknown"),
-                      })
-                    }}
-                  </div>
-                </div>
-              </n-gi>
-              <n-gi>
-                <div class="source-info-item">
-                  <div class="source-label">
-                    {{ t("operationsMonitoring.requestSource.lastBlocked") }}
-                  </div>
-                  <div class="source-value source-value-danger">
-                    {{ formatGeoLocation(requestSourceStats.lastBlocked?.geo) }}
-                  </div>
-                  <div class="source-sub">
-                    {{
-                      requestSourceStats.lastBlocked?.ip ||
-                      t("operationsMonitoring.requestSource.noBlock")
-                    }}
-                  </div>
-                  <div class="source-time">
-                    {{
-                      requestSourceStats.lastBlocked?.timestamp
-                        ? formatSourceTime(
-                            requestSourceStats.lastBlocked.timestamp,
-                          )
-                        : "---"
-                    }}
-                  </div>
-                </div>
-              </n-gi>
-            </n-grid>
-            <div>
-              <div class="source-table-header">
-                <div class="source-table-title">
-                  {{ t("operationsMonitoring.requestSource.recentTitle") }}
-                </div>
-                <div class="source-table-desc">
-                  {{ t("operationsMonitoring.requestSource.recentDesc") }}
                 </div>
               </div>
-              <n-data-table
-                v-if="requestSourceTableData.length > 0"
-                :columns="requestSourceColumns"
-                :data="requestSourceTableData"
-                :bordered="false"
-                size="small"
-                :scroll-x="1100"
-                :row-key="(row: OpsRequestSourceEntry) => row.ip"
-              />
-              <Empty
-                v-else
-                :description="t('operationsMonitoring.requestSource.empty')"
-                :show-icon="false"
-              />
+              <div>
+                <div class="source-table-header">
+                  <div class="source-table-title">{{ t("operationsMonitoring.requestSource.recentTitle") }}</div>
+                  <div class="source-table-desc">{{ t("operationsMonitoring.requestSource.recentDesc") }}</div>
+                </div>
+                <DataTable
+                  v-if="requestSourceTableData.length > 0"
+                  :value="requestSourceTableData"
+                  data-key="ip"
+                  size="small"
+                  scrollable
+                  :table-style="{ minWidth: '1100px' }"
+                >
+                  <Column :header="t('operationsMonitoring.requestSource.col.ip')" style="min-width: 220px">
+                    <template #body="{ data }">
+                      <div class="source-ip-cell">
+                        <div class="source-ip-row">
+                          <Button
+                            class="ip-clickable"
+                            variant="link"
+                            :title="t('operationsMonitoring.requestSource.lookupHint')"
+                            :disabled="(lookupLoadingIp === data.ip) || (!data.ip)"
+                            @click="handleLookupIp(data.ip)">
+                            <span v-if="lookupLoadingIp === data.ip" class="ui-button-spinner" aria-hidden="true" />
+                            {{ data.ip || '-' }}
+                          </Button>
+                          <Tag :severity="data.type === 'blocked' ? 'danger' : 'success'">
+                            {{ data.type === 'blocked' ? t('operationsMonitoring.requestSource.tag.blocked') : t('operationsMonitoring.requestSource.tag.normal') }}
+                          </Tag>
+                        </div>
+                        <div class="muted table-note">
+                          {{ data.type === 'blocked' ? t('operationsMonitoring.requestSource.blockedByPolicy') : t('operationsMonitoring.requestSource.recentCount', { n: data.count || 0 }) }}
+                        </div>
+                      </div>
+                    </template>
+                  </Column>
+                  <Column :header="t('operationsMonitoring.requestSource.col.location')" style="min-width: 160px">
+                    <template #body="{ data }">{{ data.geo?.locationZh || t('operationsMonitoring.requestSource.unknown') }}</template>
+                  </Column>
+                  <Column :header="t('operationsMonitoring.requestSource.col.isp')" style="min-width: 160px">
+                    <template #body="{ data }">{{ data.geo?.ispZh || data.geo?.isp || '-' }}</template>
+                  </Column>
+                  <Column :header="t('operationsMonitoring.requestSource.col.lastSeen')" style="min-width: 160px">
+                    <template #body="{ data }">{{ data.timestamp ? formatSourceTime(data.timestamp) : '-' }}</template>
+                  </Column>
+                  <Column :header="t('operationsMonitoring.requestSource.col.client')" style="min-width: 220px">
+                    <template #body="{ data }">
+                      <div v-if="data.userAgent" v-tooltip="data.userAgent" class="source-agent">
+                        {{ data.userAgent.length > 60 ? `${data.userAgent.slice(0, 60)}...` : data.userAgent }}
+                      </div>
+                      <span v-else>{{ t('operationsMonitoring.requestSource.unknown') }}</span>
+                    </template>
+                  </Column>
+                </DataTable>
+                <Empty v-else :description="t('operationsMonitoring.requestSource.empty')" :show-icon="false" />
+              </div>
             </div>
-          </n-space>
-          <Empty
-            v-else
-            :description="t('operationsMonitoring.requestSource.empty')"
-            :show-icon="false"
-            style="padding: 48px 0"
-          />
-        </n-tab-pane>
-        <!-- Agent 使用统计：网关流量按 coding agent 归类 + 自有 worker run 聚合。 -->
-        <n-tab-pane name="agents" :tab="t('operationsMonitoring.tabs.agents')">
-          <AgentMetricsPanel :period="period" :end-time="sampledAt ?? undefined" />
-        </n-tab-pane>
-      </n-tabs>
-    </n-card>
+            <Empty v-else :description="t('operationsMonitoring.requestSource.empty')" :show-icon="false" class="section-empty" />
+          </TabPanel>
+
+          <TabPanel value="agents">
+            <AgentMetricsPanel :period="period" :end-time="sampledAt ?? undefined" />
+          </TabPanel>
+        </TabPanels>
+      </Tabs>
+    </Panel>
   </div>
 </template>
 
@@ -519,37 +353,25 @@ import {
 } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import {
-  useMessage,
-  NAlert,
-  NButton,
-  NCard,
-  NDataTable,
-  NGi,
-  NGrid,
-  NIcon,
-  NInput,
-  NRadioButton,
-  NRadioGroup,
-  NSelect,
-  NSkeleton,
-  NSpace,
-  NSpin,
-  NTabPane,
-  NTabs,
-  NTag,
-  NText,
-  NTooltip,
-} from "naive-ui";
-import { Empty } from "@/components/ui/empty"
-import type { DataTableColumns, PaginationProps } from "naive-ui";
-
-// naive-ui does not export SorterInfo in this version
-interface TableSorter {
-  columnKey: string;
-  order: "ascend" | "descend" | false;
-}
-import VChart from "vue-echarts";
+import AutoComplete, { type AutoCompleteCompleteEvent } from "primevue/autocomplete";
+import Button from "primevue/button";
+import Column from "primevue/column";
+import DataTable, { type DataTablePageEvent, type DataTableSortEvent } from "primevue/datatable";
+import IconField from "primevue/iconfield";
+import InputIcon from "primevue/inputicon";
+import InputText from "primevue/inputtext";
+import Message from "primevue/message";
+import SelectButton from "primevue/selectbutton";
+import Skeleton from "primevue/skeleton";
+import Tab from "primevue/tab";
+import TabList from "primevue/tablist";
+import TabPanel from "primevue/tabpanel";
+import TabPanels from "primevue/tabpanels";
+import Tabs from "primevue/tabs";
+import Tag from "primevue/tag";
+import vTooltip from "primevue/tooltip";
+import { Empty } from "@/components/ui/empty";
+import VChart from "@/components/ui/chart-component";
 import {
   RefreshCw as RefreshOutline,
   X as CloseOutline,
@@ -558,6 +380,7 @@ import {
   Copy as CopyOutline,
   FileText as DocumentTextOutline,
   TrendingUp as TrendingUpOutline,
+  TriangleAlert,
 } from 'lucide-vue-next';
 import {
   opsMetricsApi,
@@ -575,19 +398,21 @@ import {
 } from "@/api/ops-metrics";
 import { configApi } from "@/api/config";
 import { infoColor, successColor, withAlpha } from "@/styles/color-tokens";
+import { useNotify } from "@/composables/useNotify";
 import { useSystemConfig } from "@/composables/useSystemConfig";
 import { copyToClipboard } from "@/utils/common";
 import { formatTokenNumber, formatTimestamp } from "@/utils/format";
 import PageHeader from "@/components/PageHeader.vue";
+import Panel from "@/components/ui/Panel.vue";
+import StatsStrip from "@/components/ui/StatsStrip.vue";
 import AgentMetricsPanel from "@/components/AgentMetricsPanel.vue";
 
 const { t, locale } = useI18n();
-const message = useMessage();
+const notify = useNotify();
 const router = useRouter();
 const { dashboardHideRequestSourceCard } = useSystemConfig();
 
-// "sources" is not an OpsDimension; it rides the same tab machinery.
-type TabKey = "overview" | OpsDimension | "requestSources";
+type TabKey = "overview" | OpsDimension | "requestSources" | "agents";
 
 interface DimState {
   items: OpsDimensionItem[];
@@ -605,6 +430,11 @@ interface DimState {
 
 const loading = ref(false);
 const period = ref<OpsPeriod>("24h");
+const periodOptions = computed(() => [
+  { value: "24h", label: t("operationsMonitoring.period.last24h") },
+  { value: "7d", label: t("operationsMonitoring.period.last7d") },
+  { value: "30d", label: t("operationsMonitoring.period.last30d") },
+]);
 const activeTab = ref<TabKey>("overview");
 
 const filterVirtualKeyId = ref<string | null>(null);
@@ -623,6 +453,16 @@ const sampledAt = ref<number | null>(null);
 let refreshId = 0;
 
 const DIMENSIONS: readonly OpsDimension[] = ["virtualKey", "model", "provider"];
+const dimensionLabels = computed(() => ({
+  virtualKey: t("operationsMonitoring.tabs.virtualKeys"),
+  model: t("operationsMonitoring.tabs.models"),
+  provider: t("operationsMonitoring.tabs.providers"),
+}));
+const dimensionSearchLabels = computed(() => ({
+  virtualKey: t("operationsMonitoring.filters.searchVirtualKey"),
+  model: t("operationsMonitoring.filters.searchModel"),
+  provider: t("operationsMonitoring.filters.searchProvider"),
+}));
 
 function createDimState(): DimState {
   return {
@@ -651,9 +491,69 @@ const modelRanking = ref<OpsDimensionItem[]>([]);
 const providerRanking = ref<OpsDimensionItem[]>([]);
 let rankingSig: string | null = null;
 
-const keyOptions = ref<Array<{ label: string; value: string }>>([]);
-const modelOptions = ref<Array<{ label: string; value: string }>>([]);
-const providerOptions = ref<Array<{ label: string; value: string }>>([]);
+interface FilterOption {
+  label: string;
+  value: string;
+}
+
+const rankingSortOptions = computed(() => [
+  { value: "requestCount", label: t("operationsMonitoring.ranking.byRequests") },
+  { value: "failureCount", label: t("operationsMonitoring.ranking.byFailures") },
+]);
+const rankings = computed(() => [
+  { dim: "model" as const, title: t("operationsMonitoring.ranking.topModels"), items: modelRanking.value },
+  { dim: "provider" as const, title: t("operationsMonitoring.ranking.topProviders"), items: providerRanking.value },
+]);
+
+const keyOptions = ref<FilterOption[]>([]);
+const modelOptions = ref<FilterOption[]>([]);
+const providerOptions = ref<FilterOption[]>([]);
+const filterOptions = { virtualKey: keyOptions, model: modelOptions, provider: providerOptions };
+const filterValues = { virtualKey: filterVirtualKeyId, model: filterModel, provider: filterProviderId };
+// AutoComplete writes typed text to v-model; only selecting an option (or clearing)
+// commits dashboard filters. A synthetic suggestion preserves free-form model names.
+const filterDrafts = reactive<Record<OpsDimension, FilterOption | string | null>>({
+  virtualKey: null,
+  model: null,
+  provider: null,
+});
+const filterControls = computed(() => {
+  const draft = filterDrafts.model;
+  const typedModel = typeof draft === "string" ? draft.trim() : "";
+  const models = modelOptions.value;
+  const modelSuggestions = typedModel && !models.some((option) => option.value === typedModel)
+    ? [...models, { label: typedModel, value: typedModel }]
+    : models;
+  return [
+    { dim: "virtualKey" as const, label: t("operationsMonitoring.filters.virtualKey"), placeholder: t("operationsMonitoring.filters.allVirtualKeys"), suggestions: keyOptions.value },
+    { dim: "model" as const, label: t("operationsMonitoring.filters.model"), placeholder: t("operationsMonitoring.filters.allModels"), suggestions: modelSuggestions },
+    { dim: "provider" as const, label: t("operationsMonitoring.filters.provider"), placeholder: t("operationsMonitoring.filters.allProviders"), suggestions: providerOptions.value },
+  ];
+});
+
+function restoreFilterDraft(dim: OpsDimension) {
+  const value = filterValues[dim].value;
+  filterDrafts[dim] = value === null ? null :
+    filterOptions[dim].value.find((option) => option.value === value) ?? { label: value, value };
+}
+
+for (const dim of DIMENSIONS) {
+  watch(filterValues[dim], () => restoreFilterDraft(dim));
+}
+
+function selectFilter(dim: OpsDimension, option: FilterOption | null) {
+  clearTimeout(filterSearchTimers[dim]);
+  ++filterOptionRequests[dim];
+  filterValues[dim].value = option?.value ?? null;
+  filterDrafts[dim] = option;
+}
+
+function handleFilterComplete(dim: OpsDimension, { query, originalEvent }: AutoCompleteCompleteEvent) {
+  // Ignore a deferred input completion if the user has since left the field.
+  if (originalEvent.type === "input" && filterDrafts[dim] !== query) return;
+  handleFilterSearch(dim, query);
+}
+
 const filterOptionRequests: Record<OpsDimension, number> = {
   virtualKey: 0,
   model: 0,
@@ -774,12 +674,14 @@ async function refresh(force = false) {
         ? loadRankings(sig)
         : activeTab.value === "requestSources"
           ? loadRequestSources(sig)
-          : loadDimension(activeTab.value, sig),
+          : activeTab.value !== "agents"
+            ? loadDimension(activeTab.value, sig)
+            : undefined,
     ]);
   } catch (error) {
     if (requestId === refreshId) {
       console.error("Failed to load ops metrics:", error);
-      message.error(t("operationsMonitoring.loadFailed"));
+      notify.error(t("operationsMonitoring.loadFailed"));
     }
   } finally {
     if (requestId === refreshId) loading.value = false;
@@ -806,18 +708,8 @@ async function loadFilterOption(dim: OpsDimension, search: string) {
   });
   if (requestId !== filterOptionRequests[dim] || sig !== currentSignature())
     return;
-  const options =
-    dim === "virtualKey"
-      ? keyOptions
-      : dim === "model"
-        ? modelOptions
-        : providerOptions;
-  const selected =
-    dim === "virtualKey"
-      ? filterVirtualKeyId.value
-      : dim === "model"
-        ? filterModel.value
-        : filterProviderId.value;
+  const options = filterOptions[dim];
+  const selected = filterValues[dim].value;
   const previous = options.value.find((option) => option.value === selected);
   const next = result.items
     .filter((item) => item.id !== null)
@@ -832,13 +724,15 @@ async function loadFilterOption(dim: OpsDimension, search: string) {
     next.unshift(previous ?? { label: selected, value: selected });
   }
   options.value = next;
+  if (typeof filterDrafts[dim] !== "string") restoreFilterDraft(dim);
 }
 
 function handleFilterSearch(dim: OpsDimension, search: string) {
   clearTimeout(filterSearchTimers[dim]);
+  ++filterOptionRequests[dim];
   filterSearchTimers[dim] = setTimeout(() => {
     loadFilterOption(dim, search).catch(() => {
-      message.error(t("operationsMonitoring.loadFailed"));
+      notify.error(t("operationsMonitoring.loadFailed"));
     });
   }, 300);
 }
@@ -893,7 +787,7 @@ async function loadRankings(sig: string) {
 function handleRankingSortChange(sort: "requestCount" | "failureCount") {
   rankingSort.value = sort;
   loadRankings(currentSignature()).catch(() => {
-    message.error(t("operationsMonitoring.loadFailed"));
+    notify.error(t("operationsMonitoring.loadFailed"));
   });
 }
 
@@ -977,7 +871,7 @@ async function handleLookupIp(ip?: string) {
     const asnText = result.geo?.asn
       ? `${result.geo.asn}${result.geo.asOrganization ? ` · ${result.geo.asOrganization}` : ""}`
       : "";
-    message.success(
+    notify.success(
       t("operationsMonitoring.requestSource.lookupSuccess", {
         result: `${locationText}${asnText ? ` | ${asnText}` : ""}`,
       }),
@@ -987,197 +881,82 @@ async function handleLookupIp(ip?: string) {
       error?.response?.data?.error?.message ||
       error?.message ||
       t("operationsMonitoring.requestSource.lookupFailed");
-    message.error(errorMsg);
+    notify.error(errorMsg);
   } finally {
     lookupLoadingIp.value = null;
   }
 }
 
-const requestSourceColumns = computed<
-  DataTableColumns<OpsRequestSourceEntry>
->(() => [
+const sourceSummaries = computed(() => [
   {
-    title: t("operationsMonitoring.requestSource.col.ip"),
-    key: "ip",
-    minWidth: 220,
-    render(row) {
-      const tagType = row.type === "blocked" ? "error" : "success";
-      const tagText =
-        row.type === "blocked"
-          ? t("operationsMonitoring.requestSource.tag.blocked")
-          : t("operationsMonitoring.requestSource.tag.normal");
-      const subText =
-        row.type === "blocked"
-          ? t("operationsMonitoring.requestSource.blockedByPolicy")
-          : t("operationsMonitoring.requestSource.recentCount", {
-              n: row.count || 0,
-            });
-      return h(
-        "div",
-        { style: "display: flex; flex-direction: column; gap: 4px;" },
-        [
-          h(
-            "div",
-            { style: "display: flex; align-items: center; gap: 8px;" },
-            [
-              h(
-                "span",
-                {
-                  style:
-                    "font-weight: 600; color: var(--color-neutral-900); cursor: pointer; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--color-neutral-300);",
-                  onClick: () => handleLookupIp(row.ip),
-                  title: t("operationsMonitoring.requestSource.lookupHint"),
-                  class: "ip-clickable",
-                },
-                row.ip || "-",
-              ),
-              h(
-                NTag,
-                { size: "small", type: tagType, bordered: false },
-                { default: () => tagText },
-              ),
-              lookupLoadingIp.value === row.ip ? h(NSpin, { size: 14 }) : null,
-            ],
-          ),
-          h("div", { style: "font-size: 12px; color: var(--color-neutral-700);" }, subText),
-        ],
-      );
-    },
+    kind: "request" as const,
+    title: t("operationsMonitoring.requestSource.lastRequest"),
+    empty: t("operationsMonitoring.requestSource.noRecord"),
+    entry: requestSourceStats.value?.lastRequest,
   },
   {
-    title: t("operationsMonitoring.requestSource.col.location"),
-    key: "location",
-    minWidth: 160,
-    render(row) {
-      return (
-        row.geo?.locationZh || t("operationsMonitoring.requestSource.unknown")
-      );
-    },
-  },
-  {
-    title: t("operationsMonitoring.requestSource.col.isp"),
-    key: "isp",
-    minWidth: 160,
-    render(row) {
-      return row.geo?.ispZh || row.geo?.isp || "-";
-    },
-  },
-  {
-    title: t("operationsMonitoring.requestSource.col.lastSeen"),
-    key: "timestamp",
-    minWidth: 160,
-    render(row) {
-      return row.timestamp ? formatSourceTime(row.timestamp) : "-";
-    },
-  },
-  {
-    title: t("operationsMonitoring.requestSource.col.client"),
-    key: "client",
-    minWidth: 220,
-    render(row) {
-      if (!row.userAgent) {
-        return t("operationsMonitoring.requestSource.unknown");
-      }
-      const text =
-        row.userAgent.length > 60
-          ? `${row.userAgent.slice(0, 60)}...`
-          : row.userAgent;
-      return h(NTooltip, null, {
-        trigger: () =>
-          h(
-            "div",
-            {
-              style:
-                "font-size: 12px; color: var(--color-neutral-800); line-height: 1.5; word-break: break-all;",
-            },
-            text,
-          ),
-        default: () => row.userAgent,
-      });
-    },
+    kind: "blocked" as const,
+    title: t("operationsMonitoring.requestSource.lastBlocked"),
+    empty: t("operationsMonitoring.requestSource.noBlock"),
+    entry: requestSourceStats.value?.lastBlocked,
   },
 ]);
 
-function handleTabChange(tab: string) {
+function handleTabChange(tab: TabKey) {
   const sig = currentSignature();
   if (tab === "overview") {
-    if (overview.value) {
-      loadRankings(sig).catch(() => {});
-    }
-    return;
-  }
-  if (tab === "requestSources") {
+    if (overview.value) loadRankings(sig).catch(() => {});
+  } else if (tab === "requestSources") {
     loadRequestSources(sig).catch(() => {
-      message.error(t("operationsMonitoring.loadFailed"));
+      notify.error(t("operationsMonitoring.loadFailed"));
     });
-    return;
+  } else if (tab !== "agents") {
+    loadDimension(tab, sig).catch(() => {});
   }
-  loadDimension(tab as OpsDimension, sig).catch(() => {});
 }
 
-function handleDimensionSearch(dim: OpsDimension) {
+function handleDimensionSearch(dim: OpsDimension, search: string) {
   const state = dimStates[dim];
+  state.search = search;
   if (state.searchTimer) clearTimeout(state.searchTimer);
   state.searchTimer = setTimeout(() => {
+    state.searchTimer = null;
     state.page = 1;
-    state.loadedSig = null;
-    loadDimension(dim, currentSignature()).catch(() => {});
+    reloadDimension(dim);
   }, 400);
 }
 
-function handleDimensionSorter(
-  dim: OpsDimension,
-  sorter: TableSorter | TableSorter[],
-) {
-  const one = Array.isArray(sorter) ? sorter[0] : sorter;
+function handleDimensionSorter(dim: OpsDimension, { sortField, sortOrder }: DataTableSortEvent) {
   const state = dimStates[dim];
-  if (!one || !one.order) {
-    state.sortBy = undefined;
-    state.sortOrder = undefined;
-  } else {
-    state.sortBy = String(one.columnKey);
-    state.sortOrder = one.order === "ascend" ? "asc" : "desc";
-  }
+  state.sortBy = sortOrder && typeof sortField === "string" ? sortField : undefined;
+  state.sortOrder = state.sortBy ? (sortOrder === 1 ? "asc" : "desc") : undefined;
   state.page = 1;
-  state.loadedSig = null;
+  reloadDimension(dim);
+}
+
+function handleDimensionPage(dim: OpsDimension, { page, rows }: DataTablePageEvent) {
+  const state = dimStates[dim];
+  state.page = rows === state.pageSize ? page + 1 : 1;
+  state.pageSize = rows;
+  reloadDimension(dim);
+}
+
+function reloadDimension(dim: OpsDimension) {
+  dimStates[dim].loadedSig = null;
   loadDimension(dim, currentSignature()).catch(() => {});
 }
 
-function dimensionPaginationFor(dim: OpsDimension): PaginationProps {
-  const state = dimStates[dim];
-  return {
-    page: state.page,
-    pageSize: state.pageSize,
-    itemCount: state.total,
-    pageSizes: [10, 20, 50, 100],
-    showSizePicker: true,
-    prefix: (info) => t("common.totalCount", { count: info.itemCount ?? 0 }),
-    onChange: (page: number) => {
-      state.page = page;
-      state.loadedSig = null;
-      loadDimension(dim, currentSignature()).catch(() => {});
-    },
-    onUpdatePageSize: (pageSize: number) => {
-      state.pageSize = pageSize;
-      state.page = 1;
-      state.loadedSig = null;
-      loadDimension(dim, currentSignature()).catch(() => {});
-    },
-  };
+function dimensionSortOrder(dim: OpsDimension) {
+  const order = dimStates[dim].sortOrder;
+  return order === "asc" ? 1 : order === "desc" ? -1 : undefined;
 }
 
-const dimensionPagination = computed<Record<OpsDimension, PaginationProps>>(
-  () => ({
-    virtualKey: dimensionPaginationFor("virtualKey"),
-    model: dimensionPaginationFor("model"),
-    provider: dimensionPaginationFor("provider"),
-  }),
-);
+function dimensionRowKey(row: OpsDimensionItem) {
+  return row.id ?? "__unknown__";
+}
 
 function clearFilters() {
-  filterVirtualKeyId.value = null;
-  filterModel.value = null;
-  filterProviderId.value = null;
+  for (const dim of DIMENSIONS) selectFilter(dim, null);
 }
 
 function setModelFilter(model: string) {
@@ -1195,9 +974,14 @@ function goToTab(tab: TabKey) {
   activeTab.value = tab;
 }
 
-// Filter changes re-pin endTime (fixed on refresh or condition change).
-watch([period, filterVirtualKeyId, filterModel, filterProviderId], () => {
-  refresh(true);
+// Filter changes re-pin endTime (fixed on refresh or condition change). If a
+// drilldown also switches tabs, refresh owns the destination tab's first query.
+watch([period, filterVirtualKeyId, filterModel, filterProviderId, activeTab], (next, previous) => {
+  if (next.slice(0, 4).some((value, index) => value !== previous[index])) {
+    refresh(true);
+  } else {
+    handleTabChange(activeTab.value);
+  }
 });
 
 interface MetricCard {
@@ -1440,15 +1224,15 @@ function drillToLogs(options: {
     clamped = true;
   }
   if (options.endTime <= start) {
-    message.warning(t("operationsMonitoring.drill.clampedNotice"));
+    notify.warning(t("operationsMonitoring.drill.clampedNotice"));
     return;
   }
   if (clamped) {
-    message.info(t("operationsMonitoring.drill.clampedNotice"));
+    notify.info(t("operationsMonitoring.drill.clampedNotice"));
   }
   const filters = { ...currentFilters(), ...options.filters };
   router.push({
-    path: "/api-requests",
+    name: "ApiRequests",
     query: {
       startTime: String(start),
       endTime: String(options.endTime),
@@ -1504,150 +1288,93 @@ function renderSuccessRateCell(row: OpsDimensionItem) {
 function renderNameCell(row: OpsDimensionItem, dim: OpsDimension) {
   if (dim === "virtualKey") {
     return h("div", { class: "metric-cell" }, [
-      h("div", { class: "metric-value metric-name" }, row.name),
+      h("div", { class: "metric-value metric-name", title: row.name }, row.name),
       row.maskedKey
         ? h("code", { class: "metric-masked" }, row.maskedKey)
         : null,
     ]);
   }
-  return h("code", { class: "metric-name-code" }, row.name);
+  return h("code", { class: "metric-name-code metric-name", title: row.name }, row.name);
+}
+
+async function copyInternalId(id: string) {
+  try {
+    await copyToClipboard(id);
+    notify.success(t("operationsMonitoring.table.copied"));
+  } catch {
+    notify.error(t("messages.copyFailed"));
+  }
 }
 
 function renderInternalIdCell(row: OpsDimensionItem) {
   const id = row.id;
-  if (id === null) {
-    return h("span", { class: "metric-samples" }, "—");
-  }
-  return h(
-    NSpace,
-    { size: 4, align: "center", wrap: false },
-    {
-      default: () => [
-        h("code", { class: "metric-id-code" }, id),
-        h(
-          NTooltip,
-          {},
-          {
-            trigger: () =>
-              h(
-                NButton,
-                {
-                  size: "tiny",
-                  text: true,
-                  onClick: (e: MouseEvent) => {
-                    e.stopPropagation();
-                    copyToClipboard(id).then(() => {
-                      message.success(t("operationsMonitoring.table.copied"));
-                    });
-                  },
-                },
-                {
-                  icon: () =>
-                    h(NIcon, { size: 14 }, { default: () => h(CopyOutline) }),
-                },
-              ),
-            default: () => t("operationsMonitoring.table.copy"),
-          },
-        ),
-      ],
-    },
-  );
+  if (id === null) return h("span", { class: "metric-samples" }, "—");
+  const label = t("operationsMonitoring.table.copy");
+  return h("div", { class: "internal-id-cell" }, [
+    h("code", { class: "metric-id-code" }, id),
+    h(Button, {
+      size: "small",
+      variant: "text",
+      severity: "secondary",
+      title: label,
+      "aria-label": label,
+      onClick: (event: MouseEvent) => {
+        event.stopPropagation();
+        return copyInternalId(id);
+      },
+    }, { default: () => h(CopyOutline, { size: 14, "aria-hidden": true }) }),
+  ]);
 }
 
 function renderRowActions(row: OpsDimensionItem, dim: OpsDimension) {
   const buttons: VNode[] = [];
+  function action(label: string, run: () => void, options: {
+    icon?: typeof CopyOutline;
+    severity?: "secondary" | "danger";
+    disabled?: boolean;
+  } = {}) {
+    const { icon, ...props } = options;
+    buttons.push(h(Button, {
+      ...props,
+      size: "small",
+      variant: "text",
+      onClick: (event: MouseEvent) => {
+        event.stopPropagation();
+        run();
+      },
+    }, {
+      default: () => [icon ? h(icon, { size: 14, "aria-hidden": true }) : null, h("span", label)],
+    }));
+  }
+
   if (dim === "virtualKey" && row.id !== null) {
-    buttons.push(
-      h(
-        NButton,
-        {
-          size: "tiny",
-          text: true,
-          type: "primary",
-          onClick: (e: MouseEvent) => {
-            e.stopPropagation();
-            filterVirtualKeyId.value = row.id;
-            activeTab.value = "overview";
-          },
-        },
-        {
-          icon: () =>
-            h(NIcon, { size: 14 }, { default: () => h(TrendingUpOutline) }),
-          default: () => t("operationsMonitoring.trend.title"),
-        },
-      ),
-    );
+    action(t("operationsMonitoring.trend.title"), () => {
+      filterVirtualKeyId.value = row.id;
+      activeTab.value = "overview";
+    }, { icon: TrendingUpOutline });
   }
   if (dim === "model") {
-    buttons.push(
-      h(
-        NButton,
-        {
-          size: "tiny",
-          text: true,
-          type: "primary",
-          onClick: (e: MouseEvent) => {
-            e.stopPropagation();
-            setModelFilter(row.name);
-            activeTab.value = "provider";
-          },
-        },
-        { default: () => t("operationsMonitoring.tabs.providers") },
-      ),
-    );
+    action(t("operationsMonitoring.tabs.providers"), () => {
+      setModelFilter(row.name);
+      activeTab.value = "provider";
+    });
   }
   if (dim === "provider" && row.id !== null) {
-    buttons.push(
-      h(
-        NButton,
-        {
-          size: "tiny",
-          text: true,
-          type: "primary",
-          onClick: (e: MouseEvent) => {
-            e.stopPropagation();
-            setProviderFilter(row.id);
-            activeTab.value = "model";
-          },
-        },
-        { default: () => t("operationsMonitoring.tabs.models") },
-      ),
-    );
+    action(t("operationsMonitoring.tabs.models"), () => {
+      setProviderFilter(row.id);
+      activeTab.value = "model";
+    });
   }
-  buttons.push(
-    h(
-      NButton,
-      {
-        size: "tiny",
-        text: true,
-        disabled: row.id === null,
-        onClick: (e: MouseEvent) => {
-          e.stopPropagation();
-          drillDimensionRow(row, dim);
-        },
-      },
-      {
-        icon: () =>
-          h(NIcon, { size: 14 }, { default: () => h(DocumentTextOutline) }),
-        default: () => t("operationsMonitoring.table.toLogs"),
-      },
-    ),
-    h(
-      NButton,
-      {
-        size: "tiny",
-        text: true,
-        type: "error",
-        disabled: row.id === null,
-        onClick: (e: MouseEvent) => {
-          e.stopPropagation();
-          drillDimensionRow(row, dim, "error");
-        },
-      },
-      { default: () => t("operationsMonitoring.table.failedToLogs") },
-    ),
-  );
-  return h(NSpace, { size: 10, wrap: false }, { default: () => buttons });
+  action(t("operationsMonitoring.table.toLogs"), () => drillDimensionRow(row, dim), {
+    icon: DocumentTextOutline,
+    severity: "secondary",
+    disabled: row.id === null,
+  });
+  action(t("operationsMonitoring.table.failedToLogs"), () => drillDimensionRow(row, dim, "error"), {
+    severity: "danger",
+    disabled: row.id === null,
+  });
+  return h("div", { class: "row-actions" }, buttons);
 }
 
 function drillDimensionRow(
@@ -1670,322 +1397,61 @@ function drillDimensionRow(
   });
 }
 
-const dimensionColumns = computed<
-  Record<OpsDimension, DataTableColumns<OpsDimensionItem>>
->(() => ({
-  virtualKey: [
+interface DimensionColumn {
+  title: string;
+  key: string;
+  width: number;
+  sortable?: boolean;
+  render: (row: OpsDimensionItem) => string | VNode;
+}
+
+// Function component lets a PrimeVue body slot display either text or the
+// richer cells without treating a string as a component name.
+const DimensionCell = ({ content }: { content: string | VNode }) => content;
+
+const dimensionColumns = computed(() => {
+  const commonColumns: DimensionColumn[] = [
+    { title: t("operationsMonitoring.table.requestCount"), key: "requestCount", width: 100, sortable: true, render: (row) => formatCount(row.requestCount) },
+    { title: t("operationsMonitoring.table.successCount"), key: "successCount", width: 90, sortable: true, render: (row) => row.successCount.toLocaleString() },
+    { title: t("operationsMonitoring.table.failureCount"), key: "failureCount", width: 90, sortable: true, render: (row) => row.failureCount.toLocaleString() },
+    { title: t("operationsMonitoring.table.successRate"), key: "successRate", width: 140, sortable: true, render: renderSuccessRateCell },
+    { title: t("operationsMonitoring.table.promptTokens"), key: "promptTokens", width: 110, sortable: true, render: (row) => formatCount(row.promptTokens) },
+    { title: t("operationsMonitoring.table.completionTokens"), key: "completionTokens", width: 110, sortable: true, render: (row) => formatCount(row.completionTokens) },
+    { title: t("operationsMonitoring.table.cachedTokens"), key: "cachedTokens", width: 110, sortable: true, render: (row) => formatCount(row.cachedTokens) },
+    { title: t("operationsMonitoring.table.totalTokens"), key: "totalTokens", width: 110, sortable: true, render: (row) => formatCount(row.totalTokens) },
+  ];
+  const latency = (value: number) => `${Math.round(value).toLocaleString()} ms`;
+  const performanceColumns: DimensionColumn[] = [
     {
-      title: t("operationsMonitoring.table.name"),
-      key: "name",
-      width: 200,
-      ellipsis: { tooltip: true },
-      render: (row: OpsDimensionItem) => renderNameCell(row, "virtualKey"),
+      title: t("operationsMonitoring.table.avgTffb"), key: "avgTffbMs", width: 150, sortable: true,
+      render: (row) => renderMetricWithSamples(row.avgTffbMs, row.validTffbCount, latency),
     },
     {
-      title: t("operationsMonitoring.table.internalId"),
-      key: "internalId",
-      width: 250,
-      render: (row: OpsDimensionItem) => renderInternalIdCell(row),
+      title: t("operationsMonitoring.table.avgResponseTime"), key: "avgResponseTimeMs", width: 150, sortable: true,
+      render: (row) => renderMetricWithSamples(row.avgResponseTimeMs, row.validResponseTimeCount, latency),
     },
     {
-      title: t("operationsMonitoring.table.requestCount"),
-      key: "requestCount",
-      width: 100,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.requestCount),
+      title: t("operationsMonitoring.table.avgOutputSpeed"), key: "avgOutputSpeed", width: 150, sortable: true,
+      render: (row) => renderMetricWithSamples(row.avgOutputSpeed, row.validSpeedCount, (v) => `${v.toFixed(1)} tok/s`),
     },
-    {
-      title: t("operationsMonitoring.table.successCount"),
-      key: "successCount",
-      width: 90,
-      sorter: true,
-      render: (row: OpsDimensionItem) => row.successCount.toLocaleString(),
-    },
-    {
-      title: t("operationsMonitoring.table.failureCount"),
-      key: "failureCount",
-      width: 90,
-      sorter: true,
-      render: (row: OpsDimensionItem) => row.failureCount.toLocaleString(),
-    },
-    {
-      title: t("operationsMonitoring.table.successRate"),
-      key: "successRate",
-      width: 140,
-      sorter: true,
-      render: renderSuccessRateCell,
-    },
-    {
-      title: t("operationsMonitoring.table.promptTokens"),
-      key: "promptTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.promptTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.completionTokens"),
-      key: "completionTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.completionTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.cachedTokens"),
-      key: "cachedTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.cachedTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.totalTokens"),
-      key: "totalTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.totalTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.lastUsedAt"),
-      key: "lastUsedAt",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatLastUsed(row.lastUsedAt),
-    },
-    {
-      title: "",
-      key: "actions",
-      width: 210,
-      render: (row: OpsDimensionItem) => renderRowActions(row, "virtualKey"),
-    },
-  ],
-  model: [
-    {
-      title: t("operationsMonitoring.table.name"),
-      key: "name",
-      width: 220,
-      ellipsis: { tooltip: true },
-      render: (row: OpsDimensionItem) => renderNameCell(row, "model"),
-    },
-    {
-      title: t("operationsMonitoring.table.requestCount"),
-      key: "requestCount",
-      width: 100,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.requestCount),
-    },
-    {
-      title: t("operationsMonitoring.table.successCount"),
-      key: "successCount",
-      width: 90,
-      sorter: true,
-      render: (row: OpsDimensionItem) => row.successCount.toLocaleString(),
-    },
-    {
-      title: t("operationsMonitoring.table.failureCount"),
-      key: "failureCount",
-      width: 90,
-      sorter: true,
-      render: (row: OpsDimensionItem) => row.failureCount.toLocaleString(),
-    },
-    {
-      title: t("operationsMonitoring.table.successRate"),
-      key: "successRate",
-      width: 140,
-      sorter: true,
-      render: renderSuccessRateCell,
-    },
-    {
-      title: t("operationsMonitoring.table.promptTokens"),
-      key: "promptTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.promptTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.completionTokens"),
-      key: "completionTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.completionTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.cachedTokens"),
-      key: "cachedTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.cachedTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.totalTokens"),
-      key: "totalTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.totalTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.avgTffb"),
-      key: "avgTffbMs",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) =>
-        renderMetricWithSamples(
-          row.avgTffbMs,
-          row.validTffbCount,
-          (v) => `${Math.round(v).toLocaleString()} ms`,
-        ),
-    },
-    {
-      title: t("operationsMonitoring.table.avgResponseTime"),
-      key: "avgResponseTimeMs",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) =>
-        renderMetricWithSamples(
-          row.avgResponseTimeMs,
-          row.validResponseTimeCount,
-          (v) => `${Math.round(v).toLocaleString()} ms`,
-        ),
-    },
-    {
-      title: t("operationsMonitoring.table.avgOutputSpeed"),
-      key: "avgOutputSpeed",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) =>
-        renderMetricWithSamples(
-          row.avgOutputSpeed,
-          row.validSpeedCount,
-          (v) => `${v.toFixed(1)} tok/s`,
-        ),
-    },
-    {
-      title: t("operationsMonitoring.table.lastUsedAt"),
-      key: "lastUsedAt",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatLastUsed(row.lastUsedAt),
-    },
-    {
-      title: "",
-      key: "actions",
-      width: 180,
-      render: (row: OpsDimensionItem) => renderRowActions(row, "model"),
-    },
-  ],
-  provider: [
-    {
-      title: t("operationsMonitoring.table.name"),
-      key: "name",
-      width: 200,
-      ellipsis: { tooltip: true },
-      render: (row: OpsDimensionItem) => renderNameCell(row, "provider"),
-    },
-    {
-      title: t("operationsMonitoring.table.requestCount"),
-      key: "requestCount",
-      width: 100,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.requestCount),
-    },
-    {
-      title: t("operationsMonitoring.table.successCount"),
-      key: "successCount",
-      width: 90,
-      sorter: true,
-      render: (row: OpsDimensionItem) => row.successCount.toLocaleString(),
-    },
-    {
-      title: t("operationsMonitoring.table.failureCount"),
-      key: "failureCount",
-      width: 90,
-      sorter: true,
-      render: (row: OpsDimensionItem) => row.failureCount.toLocaleString(),
-    },
-    {
-      title: t("operationsMonitoring.table.successRate"),
-      key: "successRate",
-      width: 140,
-      sorter: true,
-      render: renderSuccessRateCell,
-    },
-    {
-      title: t("operationsMonitoring.table.promptTokens"),
-      key: "promptTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.promptTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.completionTokens"),
-      key: "completionTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.completionTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.cachedTokens"),
-      key: "cachedTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.cachedTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.totalTokens"),
-      key: "totalTokens",
-      width: 110,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatCount(row.totalTokens),
-    },
-    {
-      title: t("operationsMonitoring.table.avgTffb"),
-      key: "avgTffbMs",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) =>
-        renderMetricWithSamples(
-          row.avgTffbMs,
-          row.validTffbCount,
-          (v) => `${Math.round(v).toLocaleString()} ms`,
-        ),
-    },
-    {
-      title: t("operationsMonitoring.table.avgResponseTime"),
-      key: "avgResponseTimeMs",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) =>
-        renderMetricWithSamples(
-          row.avgResponseTimeMs,
-          row.validResponseTimeCount,
-          (v) => `${Math.round(v).toLocaleString()} ms`,
-        ),
-    },
-    {
-      title: t("operationsMonitoring.table.avgOutputSpeed"),
-      key: "avgOutputSpeed",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) =>
-        renderMetricWithSamples(
-          row.avgOutputSpeed,
-          row.validSpeedCount,
-          (v) => `${v.toFixed(1)} tok/s`,
-        ),
-    },
-    {
-      title: t("operationsMonitoring.table.lastUsedAt"),
-      key: "lastUsedAt",
-      width: 150,
-      sorter: true,
-      render: (row: OpsDimensionItem) => formatLastUsed(row.lastUsedAt),
-    },
-    {
-      title: "",
-      key: "actions",
-      width: 180,
-      render: (row: OpsDimensionItem) => renderRowActions(row, "provider"),
-    },
-  ],
-}));
+  ];
+  function columnsFor(dim: OpsDimension): DimensionColumn[] {
+    const columns: DimensionColumn[] = [
+      { title: t("operationsMonitoring.table.name"), key: "name", width: dim === "model" ? 220 : 200, render: (row) => renderNameCell(row, dim) },
+    ];
+    if (dim === "virtualKey") {
+      columns.push({ title: t("operationsMonitoring.table.internalId"), key: "internalId", width: 250, render: renderInternalIdCell });
+    }
+    columns.push(...commonColumns);
+    if (dim !== "virtualKey") columns.push(...performanceColumns);
+    columns.push(
+      { title: t("operationsMonitoring.table.lastUsedAt"), key: "lastUsedAt", width: 150, sortable: true, render: (row) => formatLastUsed(row.lastUsedAt) },
+      { title: "", key: "actions", width: dim === "virtualKey" ? 210 : 180, render: (row) => renderRowActions(row, dim) },
+    );
+    return columns;
+  }
+  return { virtualKey: columnsFor("virtualKey"), model: columnsFor("model"), provider: columnsFor("provider") };
+});
 
 onMounted(() => {
   refresh();
@@ -2024,13 +1490,14 @@ onBeforeUnmount(() => {
   gap: 16px;
   margin-bottom: 12px;
   font-size: 13px;
-  color: var(--color-text, var(--color-neutral-800));
+  color: var(--color-ink);
 }
 
 .window-info-item {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
 }
 
 .coverage-alert {
@@ -2043,51 +1510,86 @@ onBeforeUnmount(() => {
   opacity: 0.85;
 }
 
+.muted {
+  color: var(--color-muted);
+}
+
+.table-note {
+  font-size: 12px;
+}
+
 .filter-card {
-  margin-bottom: 20px;
-  background-color: var(--color-neutral-0);
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 12px;
+  padding-top: 14px;
+  margin-bottom: var(--space-lg);
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
 }
 
 .filter-item {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 4px;
+  flex: 1 1 200px;
+  max-width: 260px;
+  min-width: 0;
 }
 
 .filter-label {
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   font-weight: 500;
 }
 
-.content-card {
-  background-color: transparent;
+.clear-filter {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
-.loading-container {
-  padding: 24px 0;
+/* Clip the tab bar to the card corners without padding its scroll container. */
+.tabs-card {
+  overflow: hidden;
 }
 
-.metric-gi {
-  margin-bottom: 0;
+.ops-tabs {
+  min-width: 0;
+}
+
+.overview-tab {
+  margin-inline-start: 10px;
+}
+
+.ops-tab-panels {
+  padding: var(--space-lg) 14px 14px;
+  background: transparent;
+}
+
+.ops-tab-panels :deep(.p-tabpanel) {
+  min-width: 0;
+  padding: 0;
+}
+
+/* Loading skeleton mirrors the loaded layout: two stat rows plus a card. */
+.ops-tab-panels .loading-container {
+  display: grid;
+  gap: var(--space-lg);
+  padding: 0;
+}
+
+.ops-tab-panels .loading-container :deep(.p-skeleton) {
+  border-radius: var(--radius-lg);
+  margin: 0;
 }
 
 .summary-card {
-  background: linear-gradient(135deg, var(--color-neutral-0) 0%, var(--color-neutral-50) 100%);
-  border: 1px solid var(--color-neutral-100);
-  border-radius: 10px;
   padding: 14px 16px;
-  height: 100%;
-  transition:
-    transform 0.2s,
-    box-shadow 0.2s;
-}
-
-.summary-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 
 .summary-header {
@@ -2095,14 +1597,15 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   margin-bottom: 8px;
 }
 
 .summary-value {
+  margin: 0;
   font-size: 24px;
   font-weight: 600;
-  color: var(--color-neutral-900);
+  color: var(--color-ink);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
@@ -2110,20 +1613,27 @@ onBeforeUnmount(() => {
 .summary-unit {
   font-size: 13px;
   font-weight: 400;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   margin-left: 4px;
 }
 
 .summary-sub {
-  margin-top: 6px;
+  margin: 6px 0 0;
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .trend-card {
-  margin-top: 20px;
-  background-color: transparent;
+  margin-top: var(--space-lg);
+}
+
+.section-empty {
+  padding: 56px 0;
+}
+
+.ranking-card:last-child {
+  margin-bottom: 0;
 }
 
 .trend-chart {
@@ -2133,7 +1643,7 @@ onBeforeUnmount(() => {
 
 .trend-legend-hint {
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2156,20 +1666,20 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
-.ranking-grid {
-  margin-top: 16px;
-}
-
-.ranking-card {
-  background-color: var(--color-neutral-50);
+.ranking-card :deep(.panel__head) {
+  flex-wrap: wrap;
 }
 
 .ranking-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  width: 100%;
   padding: 8px 4px;
-  border-bottom: 1px solid var(--color-neutral-100);
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  background: transparent;
+  text-align: left;
   cursor: pointer;
   transition: background-color 0.15s;
 }
@@ -2178,13 +1688,17 @@ onBeforeUnmount(() => {
   border-bottom: none;
 }
 
-.ranking-row:hover {
-  background-color: rgba(15, 107, 74, 0.04);
+.ranking-row:not(:disabled):hover {
+  background-color: var(--color-neutral-50);
+}
+
+.ranking-row:disabled {
+  cursor: default;
 }
 
 .ranking-name {
   font-size: 13px;
-  color: var(--color-neutral-800);
+  color: var(--color-ink);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2201,7 +1715,7 @@ onBeforeUnmount(() => {
 
 .ranking-count {
   font-size: 13px;
-  color: var(--color-neutral-800);
+  color: var(--color-ink);
   font-weight: 600;
 }
 
@@ -2219,7 +1733,7 @@ onBeforeUnmount(() => {
 .ranking-empty {
   padding: 24px 0;
   text-align: center;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 
 .dimension-toolbar {
@@ -2231,43 +1745,126 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 
-.metric-cell {
+.dimension-table--empty {
+  container-type: inline-size;
+}
+
+.dimension-table--empty :deep(.p-datatable-column-title) {
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 42rem) {
+  .dimension-table--empty :deep(.p-datatable-thead) { display: none; }
+}
+
+.dimension-empty {
+  padding: var(--space-xs) 0;
+  color: var(--color-muted);
+  text-align: start;
+}
+
+.dimension-search {
+  width: min(260px, 100%);
+}
+
+.dimension-search :deep(.p-inputtext) {
+  width: 100%;
+  padding-inline-end: 2.5rem;
+}
+
+.clear-search {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.dimension-cell :deep(.row-actions),
+.dimension-cell :deep(.internal-id-cell) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dimension-cell :deep(.row-actions) {
+  white-space: nowrap;
+}
+
+.dimension-cell :deep(.metric-cell) {
   line-height: 1.4;
 }
 
-.metric-value {
+.dimension-cell :deep(.metric-value) {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
-  color: var(--color-neutral-800);
+  color: var(--color-ink);
 }
 
-.metric-samples {
+.dimension-cell :deep(.metric-samples) {
   font-size: 11.5px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.metric-name {
-  font-weight: 500;
+.dimension-cell :deep(.metric-name) {
+  display: block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.metric-name-code {
+.dimension-cell :deep(.metric-name-code) {
   font-size: 12.5px;
-  color: var(--color-neutral-900);
+  color: var(--color-ink);
 }
 
-.metric-masked {
+.dimension-cell :deep(.metric-masked) {
   font-size: 11.5px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   background: var(--color-neutral-100);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   padding: 1px 6px;
 }
 
-.metric-id-code {
+.dimension-cell :deep(.metric-id-code) {
   font-size: 11.5px;
-  color: var(--color-neutral-700);
-  word-break: break-all;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.source-content,
+.source-grid {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-lg);
+}
+
+.source-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.source-ip-cell {
+  display: grid;
+  gap: 4px;
+}
+
+.source-ip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ip-clickable {
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.source-agent {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 /* Request-source card styles: equivalent copies of the rules that used to
@@ -2279,7 +1876,7 @@ onBeforeUnmount(() => {
 .source-label {
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   margin-bottom: 6px;
   line-height: 1.45;
   letter-spacing: 0.01em;
@@ -2288,7 +1885,7 @@ onBeforeUnmount(() => {
 .source-value {
   font-size: 20px;
   font-weight: 600;
-  color: var(--color-neutral-800);
+  color: var(--color-ink);
   line-height: 1.3;
   letter-spacing: -0.01em;
   word-break: break-word;
@@ -2301,7 +1898,7 @@ onBeforeUnmount(() => {
 .source-sub {
   margin-top: 2px;
   font-size: 13px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   line-height: 1.5;
   word-break: break-all;
 }
@@ -2309,14 +1906,14 @@ onBeforeUnmount(() => {
 .source-time {
   margin-top: 4px;
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   line-height: 1.5;
 }
 
 .source-client {
   margin-top: 8px;
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   line-height: 1.5;
   word-break: break-all;
 }
@@ -2333,18 +1930,22 @@ onBeforeUnmount(() => {
 .source-table-title {
   font-size: 15px;
   font-weight: 600;
-  color: var(--color-neutral-900);
+  color: var(--color-ink);
   line-height: 1.35;
   letter-spacing: -0.01em;
 }
 
 .source-table-desc {
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   line-height: 1.5;
 }
 
 @media (max-width: 639px) {
+  .source-grid {
+    grid-template-columns: 1fr;
+  }
+
   .source-value {
     font-size: 18px;
   }
@@ -2361,11 +1962,24 @@ onBeforeUnmount(() => {
   }
 
   .filter-item {
-    width: 100%;
+    flex-basis: 100%;
+    max-width: none;
   }
 
-  .filter-item :deep(.n-select) {
-    width: 100% !important;
+  .ops-tab-panels {
+    padding: var(--space-md) 10px 10px;
+  }
+
+  .overview-tab {
+    margin-inline-start: 6px;
+  }
+
+  .trend-chart {
+    height: 260px;
+  }
+
+  .ranking-name {
+    max-width: 55%;
   }
 }
 </style>

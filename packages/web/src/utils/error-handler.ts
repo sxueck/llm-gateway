@@ -1,8 +1,8 @@
-import { MessageApiInjection } from 'naive-ui/es/message/src/MessageProvider';
+type OperationFeedback = { success: (message: string) => void; error: (message: string) => void };
 
 export async function handleAsyncOperation<T>(
   operation: () => Promise<T>,
-  message: MessageApiInjection,
+  message: OperationFeedback,
   successMessage: string,
   errorMessage: string
 ): Promise<T | undefined> {

@@ -1,3 +1,42 @@
+@layer theme, base, primevue, components, utilities;
+
+/* ---------- 字体 ---------- */
+/*
+ * Geist（SIL OFL 1.1，拉丁文，400/500/700 三个静态字重）+ GeistMono（等宽），
+ * 中文回退仓库自带的 MiSans 子集。更细的 600/650 等字重会落到 700 字面上。
+ */
+@font-face {
+  font-family: 'Geist';
+  src: url('/assets/font/Geist-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/assets/font/Geist-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/assets/font/Geist-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'GeistMono';
+  src: url('/assets/font/GeistMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'MiSans';
   src: url('/assets/font/MiSans-Medium.woff2') format('woff2');
@@ -9,63 +48,103 @@
 /*
  * 颜色唯一来源是 src/styles/color-tokens.ts：本 :root 是它的 CSS 镜像，
  * 由 color-tokens.test.ts 逐条锁定；改色值必须先改 token 文件。
- * 品牌 50–900 与绿调中性灰在 OKLCH 空间生成；600/700/900 钉死品牌锚点。
  */
 :root {
-  /* 品牌色阶（OKLCH 生成，克制渐变；600=#0f6b4a 700=#006241 900=#1e3932） */
-  --color-brand-50: #f0f9f4;
-  --color-brand-100: #e3f1e9;
-  --color-brand-200: #d0e4d9;
-  --color-brand-300: #b9d3c5;
-  --color-brand-400: #92b8a4;
-  --color-brand-500: #5e947a;
-  --color-brand-600: #0f6b4a;
-  --color-brand-700: #006241;
-  --color-brand-800: #0e4e3c;
-  --color-brand-900: #1e3932;
+  /* 品牌色阶（冷调墨绿） */
+  --color-brand-50: #f3f7f5;
+  --color-brand-100: #e3ece8;
+  --color-brand-200: #c8dad2;
+  --color-brand-300: #9bb8ab;
+  --color-brand-400: #5e8c77;
+  --color-brand-500: #146c43;
+  --color-brand-600: #0f5132;
+  --color-brand-700: #0a3622;
+  --color-brand-800: #082b1c;
+  --color-brand-900: #062116;
 
-  /* 绿调中性灰（OKLCH 生成，色相 ~160°，彩度 ≤ 0.018） */
+  /* 石板灰中性色（冷调，色相 ~250°） */
   --color-neutral-0: #ffffff;
-  --color-neutral-50: #f7faf8;
-  --color-neutral-100: #eef3f0;
-  --color-neutral-200: #e2e8e4;
-  --color-neutral-300: #d4dbd7;
-  --color-neutral-400: #b8c0bb;
-  --color-neutral-500: #878e8a;
-  --color-neutral-600: #6c746f;
-  --color-neutral-700: #535a56;
-  --color-neutral-800: #2f3833;
-  --color-neutral-900: #19221d;
-  --color-neutral-950: #0a140f;
+  --color-neutral-50: #f8fafc;
+  --color-neutral-100: #f1f5f9;
+  --color-neutral-200: #e2e8f0;
+  --color-neutral-300: #cbd5e1;
+  --color-neutral-400: #94a3b8;
+  --color-neutral-500: #64748b;
+  --color-neutral-600: #475569;
+  --color-neutral-700: #334155;
+  --color-neutral-800: #1e293b;
+  --color-neutral-900: #0f172a;
+  --color-neutral-950: #020617;
 
-  /* 主交互色四态（hover/pressed 保留上线既有值；base=brand-600） */
+  /* 主交互色四态（base=brand-600） */
   --color-primary: var(--color-brand-600);
-  --color-primary-hover: #0d5a3e;
-  --color-primary-pressed: #0a4830;
-  --color-primary-disabled: #7a8f84;
-  --color-title: var(--color-brand-900);
+  --color-primary-hover: var(--color-brand-500);
+  --color-primary-pressed: var(--color-brand-700);
+  --color-primary-disabled: #b4c9bf;
+  --color-title: var(--color-neutral-900);
 
-  /* 语义色四态（低饱和深色，OKLCH 降彩度递进；对白底/白字对比 ≥ 4.5:1） */
-  --color-success: #337344;
-  --color-success-hover: #276438;
-  --color-success-pressed: #1b552c;
-  --color-success-disabled: #b7caba;
-  --color-info: #3e6596;
-  --color-info-hover: #335784;
-  --color-info-pressed: #284972;
-  --color-info-disabled: #c0ccdb;
-  --color-warning: #804d0c;
-  --color-warning-hover: #704000;
-  --color-warning-pressed: #5f3300;
-  --color-warning-disabled: #dfcdbd;
-  --color-error: #92413d;
-  --color-error-hover: #803531;
-  --color-error-pressed: #6e2826;
-  --color-error-disabled: #dec4c1;
+  /* 语义色四态（低饱和深色；对白底/白字对比 ≥ 4.5:1） */
+  --color-success: #047857;
+  --color-success-hover: #065f46;
+  --color-success-pressed: #064e3b;
+  --color-success-disabled: #bacfc5;
+  --color-info: #14532d;
+  --color-info-hover: #104226;
+  --color-info-pressed: #0c3520;
+  --color-info-disabled: #c1cdc6;
+  --color-warning: #b45309;
+  --color-warning-hover: #92400e;
+  --color-warning-pressed: #78350f;
+  --color-warning-disabled: #e2d6c2;
+  --color-error: #b91c1c;
+  --color-error-hover: #991b1b;
+  --color-error-pressed: #7f1d1d;
+  --color-error-disabled: #ddbdba;
 
-  /* 通用文字/边框（补齐业务代码中带 fallback 的历史引用） */
-  --color-text: var(--color-neutral-800);
-  --color-border: var(--color-neutral-300);
+  --color-primary-active: var(--color-brand-700);
+  --color-primary-foreground: var(--color-neutral-0);
+  --color-primary-subtle: var(--color-brand-50);
+  --color-primary-subtle-border: var(--color-brand-200);
+  --color-bg-canvas: var(--color-neutral-50);
+  --color-bg-surface: var(--color-neutral-0);
+  --color-bg-subtle: var(--color-neutral-100);
+  --color-border-default: var(--color-neutral-200);
+  --color-border-strong: var(--color-neutral-300);
+  --color-text-primary: var(--color-neutral-900);
+  --color-text-secondary: var(--color-neutral-600);
+  --color-text-muted: var(--color-neutral-400);
+  --color-info-bg: #f2f8f5;
+  --color-info-border: #d1e7dd;
+  --color-info-icon: var(--color-brand-600);
+  --color-success-bg: var(--color-brand-50);
+  --color-success-border: var(--color-brand-200);
+  --color-warning-bg: #fffbeb;
+  --color-warning-border: #fde68a;
+  --color-error-bg: #fef2f2;
+  --color-error-border: #fecaca;
+
+  /* 通用文字/边框（历史引用） */
+  --color-text: var(--color-neutral-600);
+  --color-border: var(--color-neutral-200);
+
+  /* 设计稿词汇别名 */
+  --color-ink: var(--color-neutral-900);
+  --color-muted: var(--color-neutral-600);
+  --color-line: var(--color-neutral-200);
+  --color-edge: var(--color-neutral-200);
+  --color-fog: var(--color-neutral-50);
+  --color-surface: var(--color-neutral-0);
+  --color-link: var(--color-brand-600);
+  --color-focus: var(--color-brand-600);
+  --color-canvas: var(--color-neutral-50);
+  --color-row-hover: var(--color-neutral-100);
+
+  --font-ui: Geist, "MiSans", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+  --font-mono: GeistMono, ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --font-size-section: 0.9375rem;
+  --font-size-ui: 0.8125rem;
+  --font-size-caption: 0.75rem;
 
   --space-xs: 4px;
   --space-sm: 8px;
@@ -74,124 +153,110 @@
   --space-xl: 24px;
   --space-2xl: 32px;
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 9px;
 }
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+/* 品牌排版覆盖基础层；组件和工具类保留各自样式优先级。 */
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.48;
+    color: var(--color-ink);
+    background: var(--color-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+    font-variant-numeric: tabular-nums;
+    text-autospace: normal;
+  }
+
+  time {
+    color: var(--color-text-muted);
+  }
+
+  a {
+    color: var(--color-link);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  code,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-html,
-body {
-  height: 100%;
-}
-
-body {
-  font-family: MiSans, PingFang SC, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  background:
-    radial-gradient(1100px 760px at 10% -10%, rgba(15, 107, 74, 0.10), transparent 58%),
-    radial-gradient(900px 640px at 102% -5%, rgba(15, 107, 74, 0.05), transparent 55%),
-    #f5f5f5;
-  background-attachment: fixed;
-  min-height: 100vh;
-  font-variant-numeric: tabular-nums;
-  text-autospace: normal;
-}
-
+/* 文档级滚动：侧栏 sticky，不再用内层容器滚动。 */
 #app {
   width: 100%;
-  height: 100vh;
-  background: transparent;
-  overflow: hidden;
-}
-
-#app .n-card {
-  background: #ffffff;
-  border: none;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  transition: all 0.3s ease;
-}
-
-#app .n-card:hover {
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.12), 0 2px 6px -2px rgba(0, 0, 0, 0.06);
-}
-
-#app .n-modal-container .n-card {
-  background: #ffffff;
-  border: none;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-}
-
-#app .n-modal-mask {
-  background-color: rgba(0, 0, 0, 0.4);
-}
-
-#app .n-button {
-  transition: all 0.2s ease;
-  font-family: inherit;
-}
-
-/* Lucide icons inherit Naive UI's icon size; a slightly smaller optical box keeps dense controls crisp. */
-#app .n-icon > svg {
-  width: 0.9em;
-  height: 0.9em;
-}
-
-#app .n-data-table {
+  min-height: 100vh;
   background: transparent;
 }
 
-#app .n-data-table .n-data-table-th {
-  background: rgba(248, 249, 250, 0.8);
-  font-weight: 600;
-  font-size: 13px;
-  color: #595959;
+/* ---------- 排版工具类 ---------- */
+
+.ui-mono,
+.ui-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-#app .n-data-table .n-data-table-td {
-  font-size: 13px;
-  color: #262626;
+.ui-muted {
+  color: var(--color-muted);
 }
 
-#app .n-data-table .n-data-table-tr:hover {
-  background: rgba(15, 107, 74, 0.04);
+.ui-body {
+  font-size: var(--font-size-ui);
 }
 
-#app .n-input,
-#app .n-select,
-#app .n-auto-complete {
-  transition: all 0.2s;
-  font-family: inherit;
+.ui-small {
+  font-size: var(--font-size-caption);
 }
 
-#app .n-alert {
-  border-radius: 8px;
-  font-size: 13px;
+.ui-button-spinner {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
 }
 
-#app .n-tag {
-  border-radius: 6px;
-  font-size: 12px;
+@media (prefers-reduced-motion: no-preference) {
+  .ui-button-spinner { animation: ui-button-spin 0.8s linear infinite; }
 }
 
-#app .n-statistic {
-  font-family: inherit;
-}
+@keyframes ui-button-spin { to { transform: rotate(360deg); } }
 
-#app .n-progress {
-  font-family: inherit;
-}
-
-/* 页面标题样式收敛到 components/PageHeader.vue；这里只留布局工具类。 */
 .page-container {
-  max-width: 1400px;
+  max-width: 1640px;
   margin: 0 auto;
 }
 
@@ -203,3 +268,33 @@ body {
   gap: var(--space-md);
 }
 
+/* ---------- 滚动条 ---------- */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-neutral-300) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--color-neutral-300);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

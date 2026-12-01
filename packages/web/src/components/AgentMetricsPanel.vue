@@ -1,370 +1,324 @@
 <template>
   <div class="agent-metrics-panel">
-    <!-- 顶部紧凑汇总行（同一采样窗口的 coding-agent 总览，不铺大卡） -->
-    <n-skeleton
-      v-if="codingLoading"
-      text
-      style="height: 46px; margin-bottom: 12px"
-    />
-    <div v-else-if="codingOverview" class="summary-bar">
-      <div class="summary-item">
-        <span class="summary-label">{{
-          t("agentMetrics.summary.agentCount")
-        }}</span>
-        <span class="summary-value">{{
-          formatNumber(codingOverview.totals.agentCount)
-        }}</span>
-      </div>
-      <div class="summary-item">
-        <span class="summary-label">{{
-          t("agentMetrics.summary.requests")
-        }}</span>
-        <span class="summary-value">{{
-          formatNumber(codingOverview.totals.requests)
-        }}</span>
-      </div>
-      <div class="summary-item">
-        <span class="summary-label">{{
-          t("agentMetrics.summary.tokens")
-        }}</span>
-        <span class="summary-value">{{
-          formatTokenNumber(codingOverview.totals.totalTokens)
-        }}</span>
-      </div>
-      <div class="summary-item">
-        <span class="summary-label">{{
-          t("agentMetrics.summary.cost")
-        }}</span>
-        <span class="summary-value">{{
-          formatCost(codingOverview.totals.estimatedCost)
-        }}</span>
-      </div>
-      <n-tag
+    <Skeleton v-if="codingLoading" height="46px" class="summary-loading" />
+    <div v-else-if="codingOverview" class="summary">
+      <StatsStrip>
+        <div class="summary-item">
+          <dt>{{ t("agentMetrics.summary.agentCount") }}</dt>
+          <dd>{{ formatNumber(codingOverview.totals.agentCount) }}</dd>
+        </div>
+        <div class="summary-item">
+          <dt>{{ t("agentMetrics.summary.requests") }}</dt>
+          <dd>{{ formatNumber(codingOverview.totals.requests) }}</dd>
+        </div>
+        <div class="summary-item">
+          <dt>{{ t("agentMetrics.summary.tokens") }}</dt>
+          <dd>{{ formatTokenNumber(codingOverview.totals.totalTokens) }}</dd>
+        </div>
+        <div class="summary-item">
+          <dt>{{ t("agentMetrics.summary.cost") }}</dt>
+          <dd>{{ formatCost(codingOverview.totals.estimatedCost) }}</dd>
+        </div>
+      </StatsStrip>
+      <Tag
         v-if="codingOverview.costCoverage !== 'full'"
-        type="warning"
-        size="small"
-        :bordered="false"
-      >
-        {{ t("agentMetrics.costCoverageWarning") }}
-      </n-tag>
+        class="coverage-warning"
+        severity="warn"
+        :value="t('agentMetrics.costCoverageWarning')"
+      />
     </div>
 
-    <n-tabs type="line" :animated="false">
-      <n-tab-pane
-        name="codingAgents"
-        :tab="t('agentMetrics.tabs.codingAgents')"
-      >
-        <n-alert v-if="codingError" type="error" class="section-error">
-          <div class="error-row">
-            <span
-              >{{ t("agentMetrics.error.loadFailed") }}：{{ codingError }}</span
-            >
-            <n-button size="small" secondary type="error" @click="loadCoding">
-              {{ t("agentMetrics.retry") }}
-            </n-button>
-          </div>
-        </n-alert>
-
-        <n-grid
-          v-else-if="codingLoading"
-          cols="1 s:2 l:3"
-          responsive="screen"
-          :x-gap="12"
-          :y-gap="12"
-        >
-          <n-gi v-for="i in 6" :key="i">
-            <n-skeleton height="136px" :sharp="false" />
-          </n-gi>
-        </n-grid>
-
-        <Empty
-          v-else-if="codingAgents.length === 0"
-          :description="t('agentMetrics.agents.empty')"
-          class="block-empty"
-        />
-
-        <n-grid
-          v-else
-          cols="1 s:2 l:3"
-          responsive="screen"
-          :x-gap="12"
-          :y-gap="12"
-        >
-          <n-gi v-for="agent in codingAgents" :key="agent.key">
-            <div class="agent-card" @click="openAgent(agent)">
-              <div class="agent-card-head">
-                <span class="agent-label" :title="agent.label">{{
-                  agent.label
-                }}</span>
-                <n-tag
-                  size="small"
-                  :bordered="false"
-                  :type="categoryTagTypes[agent.category]"
-                >
-                  {{ t(`agentMetrics.category.${agent.category}`) }}
-                </n-tag>
-              </div>
-              <div class="agent-stats">
-                <div class="agent-stat">
-                  <span class="stat-k">{{
-                    t("agentMetrics.agents.requests")
-                  }}</span>
-                  <span class="stat-v">{{ formatNumber(agent.requests) }}</span>
-                </div>
-                <div class="agent-stat">
-                  <span class="stat-k">{{
-                    t("agentMetrics.agents.tokens")
-                  }}</span>
-                  <span class="stat-v">{{
-                    formatTokenNumber(agent.totalTokens)
-                  }}</span>
-                </div>
-                <div class="agent-stat">
-                  <span class="stat-k">{{
-                    t("agentMetrics.agents.cost")
-                  }}</span>
-                  <span class="stat-v">{{
-                    formatCost(agent.estimatedCost)
-                  }}</span>
-                </div>
-              </div>
-              <div class="agent-foot">
-                <n-text depth="3"
-                  >{{ t("agentMetrics.agents.lastActive") }}：{{
-                    formatRelativeTime(agent.lastActiveAt)
-                  }}</n-text
-                >
-              </div>
+    <Tabs value="codingAgents" lazy>
+      <TabList>
+        <Tab value="codingAgents">{{ t("agentMetrics.tabs.codingAgents") }}</Tab>
+        <Tab value="workerRuns">{{ t("agentMetrics.tabs.workerRuns") }}</Tab>
+      </TabList>
+      <TabPanels :pt="{ root: { class: 'metrics-tab-panels' } }">
+        <TabPanel value="codingAgents" :pt="{ root: { 'aria-busy': codingLoading } }">
+          <Message v-if="codingError" severity="error" :closable="false" :pt="errorMessagePt">
+            <div class="error-row">
+              <span>{{ t("agentMetrics.error.loadFailed") }}：{{ codingError }}</span>
+              <Button size="small" severity="danger" outlined @click="loadCoding">{{ t('agentMetrics.retry') }}</Button>
             </div>
-          </n-gi>
-        </n-grid>
-      </n-tab-pane>
+          </Message>
 
-      <n-tab-pane name="workerRuns" :tab="t('agentMetrics.tabs.workerRuns')">
-        <n-alert v-if="workerError" type="error" class="section-error">
-          <div class="error-row">
-            <span
-              >{{ t("agentMetrics.error.loadFailed") }}：{{ workerError }}</span
-            >
-            <n-button
-              size="small"
-              secondary
-              type="error"
-              @click="loadWorkerRuns"
-            >
-              {{ t("agentMetrics.retry") }}
-            </n-button>
+          <div v-else-if="codingLoading" class="agent-grid">
+            <Skeleton v-for="i in 6" :key="i" height="136px" />
           </div>
-        </n-alert>
 
-        <template v-else-if="workerLoading">
-          <n-skeleton text style="height: 22px; margin-bottom: 14px" />
-          <n-skeleton text style="height: 280px; margin-bottom: 16px" />
-          <n-skeleton text style="height: 220px" />
-        </template>
-
-        <template v-else-if="workerOverview">
           <Empty
-            v-if="workerOverview.totals.runs === 0"
-            :description="t('agentMetrics.worker.empty')"
+            v-else-if="codingAgents.length === 0"
+            :description="t('agentMetrics.agents.empty')"
             class="block-empty"
           />
 
-          <template v-else>
-            <div class="worker-totals">
-              <span
-                v-for="item in workerTotalsLine"
-                :key="item.label"
-                class="totals-item"
-              >
-                {{ item.label }} <strong>{{ item.value }}</strong>
-              </span>
-            </div>
-
-            <!-- 趋势：runs（柱）+ cost（线，右轴） -->
-            <div class="section-title">{{
-              t("agentMetrics.trend.title")
-            }}</div>
-            <v-chart
-              v-if="hasTrendData"
-              class="trend-chart"
-              :option="trendChartOption"
-              autoresize
-            />
-            <Empty
-              v-else
-              size="small"
-              :description="t('agentMetrics.trend.empty')"
-              class="block-empty small"
-            />
-
-            <div class="section-title">{{
-              t("agentMetrics.worker.byPluginTitle")
-            }}</div>
-            <n-data-table
-              size="small"
-              :columns="pluginColumns"
-              :data="workerOverview.byPlugin"
-              :row-key="
-                (row: WorkerPluginRow) => `${row.pluginId}@${row.version}`
-              "
-              :bordered="false"
-              :scroll-x="1060"
+          <div v-else class="agent-grid">
+            <button
+              v-for="agent in codingAgents"
+              :key="agent.key"
+              type="button"
+              class="agent-card"
+              aria-haspopup="dialog"
+              @click="openAgent(agent)"
             >
-              <template #empty>
-                <Empty
-                  size="small"
-                  :description="t('agentMetrics.worker.empty')"
+              <span class="agent-card-head">
+                <span class="agent-label" :title="agent.label">{{ agent.label }}</span>
+                <Tag
+                  :severity="categoryTagSeverities[agent.category]"
+                  :value="t(`agentMetrics.category.${agent.category}`)"
                 />
-              </template>
-            </n-data-table>
+              </span>
+              <span class="agent-stats">
+                <span class="agent-stat">
+                  <span class="stat-k">{{ t("agentMetrics.agents.requests") }}</span>
+                  <span class="stat-v">{{ formatNumber(agent.requests) }}</span>
+                </span>
+                <span class="agent-stat">
+                  <span class="stat-k">{{ t("agentMetrics.agents.tokens") }}</span>
+                  <span class="stat-v">{{ formatTokenNumber(agent.totalTokens) }}</span>
+                </span>
+                <span class="agent-stat">
+                  <span class="stat-k">{{ t("agentMetrics.agents.cost") }}</span>
+                  <span class="stat-v">{{ formatCost(agent.estimatedCost) }}</span>
+                </span>
+              </span>
+              <span class="agent-foot">
+                {{ t("agentMetrics.agents.lastActive") }}：{{ formatRelativeTime(agent.lastActiveAt) }}
+              </span>
+            </button>
+          </div>
+        </TabPanel>
 
-            <div class="breakdown-grid">
-              <div class="breakdown-block">
-                <div class="section-title">{{
-                  t("agentMetrics.worker.byStatusTitle")
-                }}</div>
-                <div class="tag-list">
-                  <n-tag
-                    v-for="row in workerOverview.byStatus"
-                    :key="row.status"
-                    size="small"
-                    :bordered="false"
-                    :type="statusTagType(row.status)"
-                  >
-                    {{ statusLabel(row.status) }} ·
-                    {{ formatNumber(row.runs) }}
-                  </n-tag>
-                </div>
-
-                <template v-if="workerOverview.errorCodes.length > 0">
-                  <div class="section-title">{{
-                    t("agentMetrics.worker.errorCodesTitle")
-                  }}</div>
-                  <div class="tag-list">
-                    <n-tag
-                      v-for="ec in workerOverview.errorCodes"
-                      :key="ec.errorCode"
-                      size="small"
-                      type="error"
-                      :bordered="false"
-                    >
-                      {{ ec.errorCode }} · {{ formatNumber(ec.count) }}
-                    </n-tag>
-                  </div>
-                </template>
-              </div>
-
-              <div class="breakdown-block">
-                <div class="section-title">{{
-                  t("agentMetrics.worker.byModelProfileTitle")
-                }}</div>
-                <n-data-table
-                  size="small"
-                  :columns="profileColumns"
-                  :data="workerOverview.byModelProfile"
-                  :row-key="(row: WorkerProfileRow) => row.profile"
-                  :bordered="false"
-                >
-                  <template #empty>
-                    <Empty
-                      size="small"
-                      :description="t('agentMetrics.worker.empty')"
-                    />
-                  </template>
-                </n-data-table>
-              </div>
+        <TabPanel value="workerRuns" :pt="{ root: { 'aria-busy': workerLoading } }">
+          <Message v-if="workerError" severity="error" :closable="false" :pt="errorMessagePt">
+            <div class="error-row">
+              <span>{{ t("agentMetrics.error.loadFailed") }}：{{ workerError }}</span>
+              <Button size="small" severity="danger" outlined @click="loadWorkerRuns">{{ t('agentMetrics.retry') }}</Button>
             </div>
-          </template>
-        </template>
-      </n-tab-pane>
-    </n-tabs>
+          </Message>
 
-    <n-drawer v-model:show="drawerVisible" :width="drawerWidth" placement="right">
-      <n-drawer-content :title="drawerTitle" closable>
-        <div v-if="drawerAgent" class="drawer-body">
-          <div class="ua-samples">
-            <div class="ua-title">{{ t("agentMetrics.drawer.uaSamples") }}</div>
-            <n-text
-              v-for="(ua, index) in drawerAgent.userAgents.slice(0, 3)"
-              :key="index"
-              depth="3"
-              class="ua-line"
-            >
-              {{ ua }}
-            </n-text>
+          <div v-else-if="workerLoading" class="loading-stack">
+            <Skeleton height="22px" />
+            <Skeleton height="280px" />
+            <Skeleton height="220px" />
           </div>
 
-          <n-alert v-if="sessionsError" type="error" class="section-error">
-            <div class="error-row">
-              <span
-                >{{ t("agentMetrics.error.loadFailed") }}：{{
-                  sessionsError
-                }}</span
-              >
-              <n-button
-                size="small"
-                secondary
-                type="error"
-                @click="loadSessions"
-              >
-                {{ t("agentMetrics.retry") }}
-              </n-button>
-            </div>
-          </n-alert>
+          <template v-else-if="workerOverview">
+            <Empty
+              v-if="workerOverview.totals.runs === 0"
+              :description="t('agentMetrics.worker.empty')"
+              class="block-empty"
+            />
 
-          <n-skeleton
-            v-else-if="sessionsLoading && sessions.length === 0"
-            text
-            :repeat="6"
-          />
+            <template v-else>
+              <dl class="worker-totals">
+                <div v-for="item in workerTotalsLine" :key="item.label" class="totals-item">
+                  <dt>{{ item.label }}</dt>
+                  <dd>{{ item.value }}</dd>
+                </div>
+              </dl>
 
-          <n-data-table
-            v-else
-            size="small"
-            :columns="sessionColumns"
-            :data="sessions"
-            :loading="sessionsLoading"
-            :row-key="(row: AgentSessionSummary) => row.sessionId"
-            :bordered="false"
-            :scroll-x="1120"
-          >
-            <template #empty>
-              <Empty
-                size="small"
-                :description="t('agentMetrics.sessions.empty')"
-              />
+              <!-- 趋势：runs（柱）+ cost（线，右轴） -->
+              <Panel :title="t('agentMetrics.trend.title')">
+                <v-chart
+                  v-if="hasTrendData"
+                  class="trend-chart"
+                  :option="trendChartOption"
+                  autoresize
+                />
+                <Empty v-else size="small" :description="t('agentMetrics.trend.empty')" class="section-empty" />
+              </Panel>
+
+              <Panel :title="t('agentMetrics.worker.byPluginTitle')" flush>
+                <DataTable
+                  :value="pluginRows"
+                  data-key="key"
+                  size="small"
+                  scrollable
+                  removable-sort
+                  table-style="min-width: 1060px"
+                >
+                  <Column field="pluginId" :header="t('agentMetrics.worker.col.plugin')" style="min-width: 210px">
+                    <template #body="{ data }">
+                      <div class="plugin-id">{{ data.pluginId }}</div>
+                      <code class="vk-code">@v{{ data.version }}</code>
+                    </template>
+                  </Column>
+                  <Column
+                    v-for="column in pluginColumns"
+                    :key="column.field"
+                    :field="column.field"
+                    :header="column.header"
+                    :style="{ width: column.width }"
+                    sortable
+                  >
+                    <template #body="{ data }">{{ column.format(data) }}</template>
+                  </Column>
+                  <template #empty>
+                    <Empty size="small" :description="t('agentMetrics.worker.empty')" />
+                  </template>
+                </DataTable>
+              </Panel>
+
+              <div class="breakdown-grid">
+                <div class="breakdown-block">
+                  <h3 class="section-title">{{ t("agentMetrics.worker.byStatusTitle") }}</h3>
+                  <div class="tag-list">
+                    <Tag
+                      v-for="row in workerOverview.byStatus"
+                      :key="row.status"
+                      :severity="statusTagSeverity(row.status)"
+                      :value="`${statusLabel(row.status)} · ${formatNumber(row.runs)}`"
+                    />
+                  </div>
+
+                  <template v-if="workerOverview.errorCodes.length > 0">
+                    <h3 class="section-title">{{ t("agentMetrics.worker.errorCodesTitle") }}</h3>
+                    <div class="tag-list">
+                      <Tag
+                        v-for="ec in workerOverview.errorCodes"
+                        :key="ec.errorCode"
+                        severity="danger"
+                        :value="`${ec.errorCode} · ${formatNumber(ec.count)}`"
+                      />
+                    </div>
+                  </template>
+                </div>
+
+                <Panel :title="t('agentMetrics.worker.byModelProfileTitle')" flush class="breakdown-block">
+                  <DataTable
+                    :value="workerOverview.byModelProfile"
+                    data-key="profile"
+                    size="small"
+                    scrollable
+                    table-style="min-width: 420px"
+                  >
+                    <Column field="profile" :header="t('agentMetrics.worker.col.profile')" style="min-width: 160px">
+                      <template #body="{ data }">
+                        <span class="profile-name" :title="data.profile">{{ data.profile }}</span>
+                      </template>
+                    </Column>
+                    <Column
+                      v-for="column in profileColumns"
+                      :key="column.field"
+                      :field="column.field"
+                      :header="column.header"
+                      :style="{ width: column.width }"
+                    >
+                      <template #body="{ data }">{{ column.format(data) }}</template>
+                    </Column>
+                    <template #empty>
+                      <Empty size="small" :description="t('agentMetrics.worker.empty')" />
+                    </template>
+                  </DataTable>
+                </Panel>
+              </div>
             </template>
-          </n-data-table>
+          </template>
+        </TabPanel>
+      </TabPanels>
+    </Tabs>
+
+    <Drawer
+      v-model:visible="drawerVisible"
+      position="right"
+      :header="drawerTitle"
+      :aria-label="drawerTitle"
+      :style="{ width: `${drawerWidth}px`, maxWidth: '100vw' }"
+      :close-button-props="{ severity: 'secondary', text: true, rounded: true, iconOnly: true, 'aria-label': t('common.close') }"
+      block-scroll
+    >
+      <div v-if="drawerAgent" :aria-busy="sessionsLoading">
+        <div class="ua-samples">
+          <h3 class="ua-title">{{ t("agentMetrics.drawer.uaSamples") }}</h3>
+          <span v-for="(ua, index) in drawerAgent.userAgents.slice(0, 3)" :key="index" class="ua-line">
+            {{ ua }}
+          </span>
         </div>
-      </n-drawer-content>
-    </n-drawer>
+
+        <Message v-if="sessionsError" severity="error" :closable="false" :pt="errorMessagePt">
+          <div class="error-row">
+            <span>{{ t("agentMetrics.error.loadFailed") }}：{{ sessionsError }}</span>
+            <Button size="small" severity="danger" outlined @click="loadSessions">{{ t('agentMetrics.retry') }}</Button>
+          </div>
+        </Message>
+
+        <div v-else-if="sessionsLoading && sessions.length === 0" class="loading-stack session-loading">
+          <Skeleton v-for="i in 6" :key="i" height="1em" />
+        </div>
+
+        <DataTable
+          v-else
+          :value="sessions"
+          :loading="sessionsLoading"
+          data-key="sessionId"
+          size="small"
+          scrollable
+          table-style="min-width: 1120px"
+        >
+          <Column
+            v-for="column in sessionColumns"
+            :key="column.field"
+            :field="column.field"
+            :header="column.header"
+            :style="{ width: column.width }"
+          >
+            <template #body="{ data }">{{ column.format(data) }}</template>
+          </Column>
+          <Column field="models" :header="t('agentMetrics.sessions.models')" style="min-width: 220px">
+            <template #body="{ data }">
+              <span v-if="data.models.length === 0">—</span>
+              <div v-else class="model-tags">
+                <Tag v-for="model in data.models.slice(0, 3)" :key="model" severity="secondary" :value="model" />
+                <Tag
+                  v-if="data.models.length > 3"
+                  severity="secondary"
+                  class="model-tags-more"
+                  :value="`+${data.models.length - 3}`"
+                />
+              </div>
+            </template>
+          </Column>
+          <Column field="ip" :header="t('agentMetrics.sessions.ip')" style="width: 130px">
+            <template #body="{ data }">{{ data.ip ?? "—" }}</template>
+          </Column>
+          <Column field="virtualKeyId" :header="t('agentMetrics.sessions.virtualKey')" style="width: 170px">
+            <template #body="{ data }">
+              <code v-if="data.virtualKeyId" class="vk-code">{{ data.virtualKeyId }}</code>
+              <span v-else>—</span>
+            </template>
+          </Column>
+          <template #empty>
+            <Empty size="small" :description="t('agentMetrics.sessions.empty')" />
+          </template>
+        </DataTable>
+      </div>
+    </Drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import Button from "primevue/button";
+import Column from "primevue/column";
+import DataTable from "primevue/datatable";
+import Drawer from "primevue/drawer";
+import Message from "primevue/message";
+import Skeleton from "primevue/skeleton";
+import Tab from "primevue/tab";
+import TabList from "primevue/tablist";
+import TabPanel from "primevue/tabpanel";
+import TabPanels from "primevue/tabpanels";
+import Tabs from "primevue/tabs";
+import Tag from "primevue/tag";
+import Panel from "@/components/ui/Panel.vue";
+import StatsStrip from "@/components/ui/StatsStrip.vue";
+import { Empty } from "@/components/ui/empty";
 import { statefulColors } from "@/styles/color-tokens";
-import {
-  NAlert,
-  NButton,
-  NDataTable,
-  NDrawer,
-  NDrawerContent,
-  NGi,
-  NGrid,
-  NSkeleton,
-  NTabPane,
-  NTabs,
-  NTag,
-  NText,
-  type DataTableColumns,
-} from "naive-ui";
-import { Empty } from "@/components/ui/empty"
 // echarts 组件已在 main.ts 全局 use([...]) 注册（含 BarChart/LineChart 等），
 // 此处仅需引入 VChart，与 OperationsMonitoringView 的用法一致。
-import VChart from "vue-echarts";
+import VChart from "@/components/ui/chart-component";
 import {
   agentMetricsApi,
   type AgentMetricsPeriod,
@@ -377,8 +331,17 @@ import { formatNumber, formatTokenNumber } from "@/utils/format";
 import { formatDateTime } from "@/utils/date";
 import { useDebouncedWindowSize } from "@/composables/useDebouncedWindowSize";
 
-type WorkerPluginRow = WorkerRunOverviewResponse["byPlugin"][number];
+type WorkerPluginRow = WorkerRunOverviewResponse["byPlugin"][number] & { key: string; tokens: number };
 type WorkerProfileRow = WorkerRunOverviewResponse["byModelProfile"][number];
+type MetricColumn<Row> = {
+  field: keyof Row & string;
+  header: string;
+  width: string;
+  format: (row: Row) => string;
+};
+type MetricTagSeverity = "secondary" | "info" | "success" | "warn" | "danger";
+
+const errorMessagePt = { root: { class: "section-error" }, text: { class: "error-message-text" } };
 
 const props = defineProps<{
   period: AgentMetricsPeriod;
@@ -459,7 +422,6 @@ const codingAgents = computed<CodingAgentSummary[]>(
 
 onMounted(load);
 
-
 const drawerVisible = ref(false);
 const drawerAgent = ref<CodingAgentSummary | null>(null);
 const sessions = ref<AgentSessionSummary[]>([]);
@@ -504,83 +466,13 @@ async function loadSessions(): Promise<void> {
   }
 }
 
-function renderModels(row: AgentSessionSummary) {
-  if (row.models.length === 0) return "—";
-  const shown = row.models.slice(0, 3);
-  const rest = row.models.length - shown.length;
-  const tags = shown.map((model) =>
-    h(
-      NTag,
-      { key: model, size: "small", bordered: false },
-      { default: () => model },
-    ),
-  );
-  if (rest > 0) {
-    tags.push(
-      h(
-        NTag,
-        { key: "__more", size: "small", bordered: false, dashed: true },
-        { default: () => `+${rest}` },
-      ),
-    );
-  }
-  return h("div", { class: "model-tags" }, tags);
-}
-
-const sessionColumns = computed<DataTableColumns<AgentSessionSummary>>(() => [
-  {
-    title: t("agentMetrics.sessions.startedAt"),
-    key: "startedAt",
-    width: 150,
-    render: (row) => formatDateTime(row.startedAt),
-  },
-  {
-    title: t("agentMetrics.sessions.duration"),
-    key: "durationMs",
-    width: 100,
-    render: (row) => formatDurationMs(row.durationMs),
-  },
-  {
-    title: t("agentMetrics.sessions.requests"),
-    key: "requests",
-    width: 90,
-    render: (row) => formatNumber(row.requests),
-  },
-  {
-    title: t("agentMetrics.sessions.tokens"),
-    key: "totalTokens",
-    width: 100,
-    render: (row) => formatTokenNumber(row.totalTokens),
-  },
-  {
-    title: t("agentMetrics.sessions.cost"),
-    key: "estimatedCost",
-    width: 100,
-    render: (row) => formatCost(row.estimatedCost),
-  },
-  {
-    title: t("agentMetrics.sessions.models"),
-    key: "models",
-    minWidth: 220,
-    render: renderModels,
-  },
-  {
-    title: t("agentMetrics.sessions.ip"),
-    key: "ip",
-    width: 130,
-    render: (row) => row.ip ?? "—",
-  },
-  {
-    title: t("agentMetrics.sessions.virtualKey"),
-    key: "virtualKeyId",
-    width: 170,
-    render: (row) =>
-      row.virtualKeyId
-        ? h("code", { class: "vk-code" }, row.virtualKeyId)
-        : "—",
-  },
+const sessionColumns = computed<MetricColumn<AgentSessionSummary>[]>(() => [
+  { field: "startedAt", header: t("agentMetrics.sessions.startedAt"), width: "150px", format: (row) => formatDateTime(row.startedAt) },
+  { field: "durationMs", header: t("agentMetrics.sessions.duration"), width: "100px", format: (row) => formatDurationMs(row.durationMs) },
+  { field: "requests", header: t("agentMetrics.sessions.requests"), width: "90px", format: (row) => formatNumber(row.requests) },
+  { field: "totalTokens", header: t("agentMetrics.sessions.tokens"), width: "100px", format: (row) => formatTokenNumber(row.totalTokens) },
+  { field: "estimatedCost", header: t("agentMetrics.sessions.cost"), width: "100px", format: (row) => formatCost(row.estimatedCost) },
 ]);
-
 
 const workerTotalsLine = computed(() => {
   const totals = workerOverview.value?.totals;
@@ -602,118 +494,43 @@ const workerTotalsLine = computed(() => {
   ];
 });
 
-const pluginColumns = computed<DataTableColumns<WorkerPluginRow>>(() => [
-  {
-    title: t("agentMetrics.worker.col.plugin"),
-    key: "pluginId",
-    minWidth: 210,
-    render: (row) =>
-      h("div", null, [
-        h("div", { style: "font-weight: 500" }, row.pluginId),
-        h("code", { class: "vk-code" }, `@v${row.version}`),
-      ]),
-  },
-  {
-    title: t("agentMetrics.worker.col.runs"),
-    key: "runs",
-    width: 90,
-    sorter: "default",
-    render: (row) => formatNumber(row.runs),
-  },
-  {
-    title: t("agentMetrics.worker.col.completed"),
-    key: "completed",
-    width: 90,
-    sorter: "default",
-    render: (row) => formatNumber(row.completed),
-  },
-  {
-    title: t("agentMetrics.worker.col.failed"),
-    key: "failed",
-    width: 90,
-    sorter: "default",
-    render: (row) => formatNumber(row.failed),
-  },
-  {
-    title: t("agentMetrics.worker.col.turns"),
-    key: "turns",
-    width: 90,
-    sorter: "default",
-    render: (row) => formatNumber(row.turns),
-  },
-  {
-    title: t("agentMetrics.worker.col.toolCalls"),
-    key: "toolCalls",
-    width: 100,
-    sorter: "default",
-    render: (row) => formatNumber(row.toolCalls),
-  },
-  {
-    title: t("agentMetrics.worker.col.tokens"),
-    key: "tokens",
-    width: 110,
-    sorter: "default",
-    render: (row) => formatTokenNumber(row.inputTokens + row.outputTokens),
-  },
-  {
-    title: t("agentMetrics.worker.col.cost"),
-    key: "cost",
-    width: 100,
-    sorter: "default",
-    render: (row) => formatCost(row.cost),
-  },
-  {
-    title: t("agentMetrics.worker.col.avgDuration"),
-    key: "avgDurationMs",
-    width: 110,
-    sorter: "default",
-    render: (row) => formatDurationMs(row.avgDurationMs),
-  },
+const pluginRows = computed<WorkerPluginRow[]>(() =>
+  (workerOverview.value?.byPlugin ?? []).map((row) => ({
+    ...row,
+    key: `${row.pluginId}@${row.version}`,
+    // PrimeVue sorts on the raw value of the column, not its formatted text.
+    tokens: row.inputTokens + row.outputTokens,
+  })),
+);
+
+const pluginColumns = computed<MetricColumn<WorkerPluginRow>[]>(() => [
+  { field: "runs", header: t("agentMetrics.worker.col.runs"), width: "90px", format: (row) => formatNumber(row.runs) },
+  { field: "completed", header: t("agentMetrics.worker.col.completed"), width: "90px", format: (row) => formatNumber(row.completed) },
+  { field: "failed", header: t("agentMetrics.worker.col.failed"), width: "90px", format: (row) => formatNumber(row.failed) },
+  { field: "turns", header: t("agentMetrics.worker.col.turns"), width: "90px", format: (row) => formatNumber(row.turns) },
+  { field: "toolCalls", header: t("agentMetrics.worker.col.toolCalls"), width: "100px", format: (row) => formatNumber(row.toolCalls) },
+  { field: "tokens", header: t("agentMetrics.worker.col.tokens"), width: "110px", format: (row) => formatTokenNumber(row.tokens) },
+  { field: "cost", header: t("agentMetrics.worker.col.cost"), width: "100px", format: (row) => formatCost(row.cost) },
+  { field: "avgDurationMs", header: t("agentMetrics.worker.col.avgDuration"), width: "110px", format: (row) => formatDurationMs(row.avgDurationMs) },
 ]);
 
-const profileColumns = computed<DataTableColumns<WorkerProfileRow>>(() => [
-  {
-    title: t("agentMetrics.worker.col.profile"),
-    key: "profile",
-    minWidth: 160,
-    ellipsis: { tooltip: true },
-  },
-  {
-    title: t("agentMetrics.worker.col.runs"),
-    key: "runs",
-    width: 80,
-    render: (row) => formatNumber(row.runs),
-  },
-  {
-    title: t("agentMetrics.worker.col.tokens"),
-    key: "tokens",
-    width: 90,
-    render: (row) => formatTokenNumber(row.tokens),
-  },
-  {
-    title: t("agentMetrics.worker.col.cost"),
-    key: "cost",
-    width: 90,
-    render: (row) => formatCost(row.cost),
-  },
+const profileColumns = computed<MetricColumn<WorkerProfileRow>[]>(() => [
+  { field: "runs", header: t("agentMetrics.worker.col.runs"), width: "80px", format: (row) => formatNumber(row.runs) },
+  { field: "tokens", header: t("agentMetrics.worker.col.tokens"), width: "90px", format: (row) => formatTokenNumber(row.tokens) },
+  { field: "cost", header: t("agentMetrics.worker.col.cost"), width: "90px", format: (row) => formatCost(row.cost) },
 ]);
 
-const statusTagTypes: Record<
-  string,
-  "default" | "info" | "success" | "warning" | "error"
-> = {
-  queued: "default",
-  running: "info",
-  completed: "success",
-  failed: "error",
-  cancelled: "warning",
-  timed_out: "error",
-  budget_exceeded: "warning",
-  expired: "default",
-};
+const statusTagSeverities = new Map<string, MetricTagSeverity>([
+  ["running", "info"],
+  ["completed", "success"],
+  ["failed", "danger"],
+  ["cancelled", "warn"],
+  ["timed_out", "danger"],
+  ["budget_exceeded", "warn"],
+]);
 
-function statusTagType(status: string) {
-  return statusTagTypes[status] ?? "default";
+function statusTagSeverity(status: string): MetricTagSeverity {
+  return statusTagSeverities.get(status) ?? "secondary";
 }
 
 // byStatus 的 status 是开放字符串，未知状态回落为原值展示
@@ -722,18 +539,14 @@ function statusLabel(status: string): string {
   return te(key) ? t(key) : status;
 }
 
-const categoryTagTypes: Record<
-  CodingAgentSummary["category"],
-  "default" | "info" | "success" | "warning" | "error"
-> = {
+const categoryTagSeverities: Record<CodingAgentSummary["category"], MetricTagSeverity> = {
   "coding-agent": "success",
   sdk: "info",
-  script: "warning",
+  script: "warn",
   browser: "info",
-  worker: "default",
-  unknown: "default",
+  worker: "secondary",
+  unknown: "secondary",
 };
-
 
 const hasTrendData = computed(() =>
   (workerOverview.value?.trend ?? []).some(
@@ -818,7 +631,6 @@ const trendChartOption = computed(() => {
   };
 });
 
-
 // estimatedCost === null 表示至少一个模型缺价，宁缺勿假
 function formatCost(value: number | null): string {
   if (value === null) return t("agentMetrics.costUnknown");
@@ -860,129 +672,169 @@ watch(
 <style scoped>
 .agent-metrics-panel {
   width: 100%;
+  min-width: 0;
 }
-
-/* 汇总行：hairline 扁平风（对齐 WorkerMonitoringView 的 stat-panel 观感） */
-.summary-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 28px;
-  padding: 10px 16px;
-  margin-bottom: 4px;
-  background: var(--color-neutral-0);
-  border: 1px solid var(--color-neutral-300);
-  border-radius: 10px;
+.summary-loading,
+.summary {
+  margin-bottom: var(--space-md);
+}
+.summary {
+  display: grid;
+  gap: var(--space-sm);
+}
+.coverage-warning {
+  justify-self: start;
 }
 .summary-item {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
 }
-.summary-label {
+.summary-item dt {
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
-.summary-value {
+.summary-item dd {
+  margin: 0;
   font-size: 18px;
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--color-ink);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.agent-metrics-panel :deep(.metrics-tab-panels) {
+  padding-inline: 0;
 }
 
-.section-error {
-  margin-bottom: 12px;
+:deep(.section-error) {
+  margin-bottom: var(--space-md);
+}
+:deep(.error-message-text) {
+  width: 100%;
 }
 .error-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-md);
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
-
+.loading-stack {
+  display: grid;
+  gap: var(--space-lg);
+}
+.session-loading {
+  gap: var(--space-sm);
+}
 .block-empty {
-  padding: 40px 0;
+  padding-block: 40px;
 }
-.block-empty.small {
-  padding: 16px 0;
+.section-empty {
+  padding-block: var(--space-lg);
 }
 
+.agent-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+}
+@media (min-width: 640px) {
+  .agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .agent-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .agent-card {
-  background: linear-gradient(135deg, var(--color-neutral-0) 0%, var(--color-neutral-50) 100%);
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 10px;
-  padding: 12px 14px;
-  height: 100%;
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  padding: var(--space-md) var(--space-lg);
+  text-align: start;
   cursor: pointer;
-  transition:
-    transform 0.2s,
-    box-shadow 0.2s;
 }
 .agent-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  background: var(--color-row-hover);
+}
+.agent-card:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 .agent-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
 }
-.agent-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
+.agent-label,
+.profile-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.agent-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.profile-name {
+  display: block;
+  max-width: 240px;
+}
 .agent-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-sm);
+  overflow-wrap: anywhere;
 }
-.agent-stat .stat-k {
+.stat-k {
   display: block;
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
-.agent-stat .stat-v {
+.stat-v {
   font-size: 15px;
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--color-ink);
   font-variant-numeric: tabular-nums;
 }
 .agent-foot {
-  margin-top: 10px;
+  display: block;
+  margin-top: var(--space-sm);
+  color: var(--color-muted);
   font-size: 12px;
 }
 
 .worker-totals {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
-  padding: 8px 12px;
-  margin: 4px 0 8px;
-  background: var(--color-neutral-50);
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 8px;
+  gap: var(--space-xs) var(--space-lg);
+  padding: var(--space-sm) var(--space-md);
+  margin: 0 0 var(--space-md);
+  background: var(--color-fog);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
-.totals-item strong {
-  margin-left: 4px;
+.totals-item {
+  display: flex;
+  gap: var(--space-xs);
+}
+.totals-item dd {
+  margin: 0;
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--color-ink);
   font-variant-numeric: tabular-nums;
 }
 .section-title {
-  margin: 18px 0 8px;
+  margin: var(--space-md) 0 var(--space-sm);
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--color-ink);
 }
 .trend-chart {
   width: 100%;
@@ -990,28 +842,33 @@ watch(
 }
 .breakdown-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 0 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+  gap: var(--space-md) var(--space-xl);
 }
-.tag-list {
+.breakdown-block {
+  min-width: 0;
+}
+.tag-list,
+.model-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-sm);
+}
+.tag-list {
+  overflow-wrap: anywhere;
 }
 
-.drawer-body {
-  display: block;
-}
 .ua-samples {
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  background: var(--color-neutral-50);
-  border-radius: 8px;
+  margin-bottom: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-fog);
+  border-radius: var(--radius-lg);
 }
 .ua-title {
-  margin-bottom: 4px;
+  margin: 0 0 var(--space-xs);
   font-size: 12px;
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
 }
 .ua-line {
   display: block;
@@ -1020,11 +877,15 @@ watch(
   word-break: break-all;
 }
 .model-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-xs);
+}
+.model-tags-more {
+  border: 1px dashed var(--color-edge);
+}
+.plugin-id {
+  font-weight: 500;
 }
 .vk-code {
-  font-size: 12px;
+  font: 12px var(--font-mono);
 }
 </style>

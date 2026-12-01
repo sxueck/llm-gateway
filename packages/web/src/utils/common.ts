@@ -1,6 +1,3 @@
-import { useMessage } from 'naive-ui';
-import i18n from '@/i18n';
-
 export function formatJson(data: any): string {
   try {
     if (typeof data === 'string') {
@@ -12,17 +9,8 @@ export function formatJson(data: any): string {
   }
 }
 
-export function copyToClipboard(text: string): Promise<void> {
-  const message = useMessage();
-  
-  const t = i18n.global.t;
-  return navigator.clipboard.writeText(text)
-    .then(() => {
-      message.success(t('messages.copied'));
-    })
-    .catch(() => {
-      message.error(t('messages.copyFailed'));
-    });
+export async function copyToClipboard(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
 }
 
 export function formatTimestamp(timestamp: number): string {

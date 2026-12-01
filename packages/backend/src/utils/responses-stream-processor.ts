@@ -7,6 +7,8 @@ import { EmptyOutputError } from '../errors/empty-output-error.js';
 import { StreamTruncatedError, withStreamIdleTimeout, writeWithBackpressure } from './stream-guards.js';
 import { createResumeGapRunner, STREAM_RESUME_MAX_CHARS } from './resume-gap.js';
 import { sanitizeUpstreamRequestId, UPSTREAM_REQUEST_ID_HEADER } from './upstream-request-id.js';
+import { getRetryAfterHeaders } from './retry-after-headers.js';
+import { classifyResponsesFailureStatus } from './responses-failure-status.js';
 // 复用 chat 处理器导出的续写契约（仅类型，不引入 chat 运行时依赖）。
 import type { ResumeStreamOutcome, StreamResumeRetryOptions } from './stream-processor.js';
 
@@ -55,6 +57,27 @@ export function classifyStreamErrorEvent(chunk: any): { statusCode: number; mess
     : errorType === 'invalid_request_error' ? 400
     : 500;
   return { statusCode, message: errorMessage };
+}
+
+interface ResponsesStreamFailure {
+  code: string;
+  message: string;
+  statusCode?: number;
+}
+
+function originalResponsesFailure(chunk: any): ResponsesStreamFailure {
+  const error = chunk.response?.error ?? chunk.error;
+  if (error && typeof error === 'object' && 'headers' in error) {
+    const retryHeaders = getRetryAfterHeaders(error.headers);
+    if (retryHeaders) error.headers = retryHeaders;
+    else delete error.headers;
+  }
+  const code = typeof error?.code === 'string' ? error.code : '';
+  return {
+    code: code || 'upstream_error',
+    message: typeof error?.message === 'string' && error.message ? error.message : 'Upstream returned response.failed',
+    statusCode: classifyResponsesFailureStatus(chunk, error),
+  };
 }
 
 function responsesEventHasAssistantContent(event: any): boolean {
@@ -144,9 +167,8 @@ interface AttemptResult {
   streamResumed?: boolean;
   streamResumeAttempts?: number;
   streamResumeChars?: number;
-  /** 非空 = 本次尝试以合成 response.failed 终态收尾：下游已收到显式失败
-   * （failed + [DONE]），但调用方不得将其审计为成功。 */
-  streamFailure?: { code: string; message: string };
+  /** 下游已收到显式失败终态，调用方不能因 HTTP 200 把它记作成功。 */
+  streamFailure?: ResponsesStreamFailure;
   /** 已交付给客户端的完整 output_text（原始段 + 续写段 + 还原器尾巴），
    * 即合成终态所用的 clientText 原文；仅在采纳了续写段（成功收尾或
    * 合成失败收尾）时上报。与磁带截断无关：续传计费直接对完整文本按
@@ -371,9 +393,8 @@ async function runStreamAttempt(
   let resumeContentIndexKnown = false;
   let resumeItemKnown = false;
   let resumeIneligibleReason: string | undefined;
-  // 合成 failed 终态（synthesizeResumeFailure）的审计信号：显式向调用方
-  // 表达失败，不得以 success:true 伪造成功（下游帧仍完整）。
-  let synthesizedFailure: { code: string; message: string } | undefined;
+  // 区分已交付的失败终态与处理器自身抛出的异常。
+  let streamFailure: ResponsesStreamFailure | undefined;
   // 合成终态实际下发的权威全文（原始段+续写段原文一次性还原；
   // 仅在采纳了续写段时赋值）。与增量累计值可能不同：间隙尾巴若把
   // 跨断点的占位符从中间切开，增量累计值将永远带着假掩码，而全文
@@ -785,7 +806,7 @@ async function runStreamAttempt(
       error.message = opts.fallbackMessage;
     }
     // 审计信号：调用方（路由/计费侧）必须看到明确失败。
-    synthesizedFailure = { code: String(error.code), message: String(error.message) };
+    streamFailure = { code: String(error.code), message: String(error.message) };
 
     const part = { type: 'output_text', text: finalText, annotations: [] };
     const outputIndex = resumeOutputIndex;
@@ -983,17 +1004,24 @@ async function runStreamAttempt(
             await writer.flush();
           }
 
-          // Error event: throw while still buffering (proper HTTP status),
-          // otherwise flush and bypass the empty-output guard.
-          const errorInfo = classifyStreamErrorEvent(chunk);
-          if (errorInfo) {
-            if (writer.isBuffering) {
-              const err: any = new Error(errorInfo.message);
-              err.status = errorInfo.statusCode;
-              throw err;
-            }
+          const isFailedTerminal = chunk?.type === 'response.failed';
+          if (isFailedTerminal) {
+            // A failed response is terminal even when it produced no output.
+            streamFailure = originalResponsesFailure(chunk);
             bypassEmptyGuard = true;
             await writer.flush();
+          } else {
+            // Other error events still become HTTP errors while buffering.
+            const errorInfo = classifyStreamErrorEvent(chunk);
+            if (errorInfo) {
+              if (writer.isBuffering) {
+                const err: any = new Error(errorInfo.message);
+                err.status = errorInfo.statusCode;
+                throw err;
+              }
+              bypassEmptyGuard = true;
+              await writer.flush();
+            }
           }
 
           // Builtin PII protection: restore masked values in stream.
@@ -1069,6 +1097,7 @@ async function runStreamAttempt(
             }
             if (typeof norm.cachedTokens === 'number' && norm.cachedTokens > 0) cachedTokens = norm.cachedTokens;
           }
+          if (isFailedTerminal) break;
         }
 
         // The SDK can end iteration silently after the client aborts.
@@ -1229,7 +1258,7 @@ async function runStreamAttempt(
     // 时上报 —— 失败路径保持原始错误终态，不带续写 metadata。
     streamResumeAttempts: resumeSegment ? resumeAttempts : undefined,
     streamResumeChars: resumeSegment ? resumeChars : undefined,
-    streamFailure: synthesizedFailure,
+    streamFailure,
     // 续传计费使用交付终态的完整文本，而非可能被截断的事件磁带。
     deliveredOutputText: resumeSegment ? (synthesizedOutputText ?? clientText) : undefined,
   };
@@ -1247,12 +1276,9 @@ export async function processOpenAIResponsesStreamToSseWithRetry(
   streamResumed?: boolean;
   streamResumeAttempts?: number;
   streamResumeChars?: number;
-  /** true = 流以合成 response.failed 终态收尾：下游已收到显式失败帧
-   * （含全部已交付文本与错误，随后 [DONE]），但该请求必须按失败审计，
-   * 不得因 HTTP 200 + 正常返回而记为成功。供审计/计费侧接线使用。 */
+  /** 下游已收到显式失败帧，不得因 HTTP 200 而记为成功。 */
   streamFailed?: boolean;
-  /** 合成失败终态携带的错误（code/message，来自上游或合成的 fallback）。 */
-  streamFailure?: { code: string; message: string };
+  streamFailure?: ResponsesStreamFailure;
   /** 已交付给客户端的完整 output_text（原始段 + 续写段 + 还原器尾巴），
    * 即处理器合成终态所用的 clientText 原文；仅采纳了续写段（成功或合成
    * 失败收尾）时上报。与磁带截断无关：续传计费直接对完整文本按真实
@@ -1314,7 +1340,7 @@ export async function processOpenAIResponsesStreamToSseWithRetry(
           streamResumed: result.streamResumed,
           streamResumeAttempts: result.streamResumeAttempts,
           streamResumeChars: result.streamResumeChars,
-          // 审计信号：合成 failed 终态显式表达失败，不伪造成功。
+          // Audit both upstream and synthesized terminal failures.
           streamFailed: result.streamFailure ? true : undefined,
           streamFailure: result.streamFailure,
           // 续传计费对完整终态文本计数。

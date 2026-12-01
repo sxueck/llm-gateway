@@ -6,10 +6,13 @@ import { upstreamFetch } from '../../utils/upstream-fetch.js';
 import { createUpstreamDeadline } from '../../utils/upstream-deadline.js';
 import { sanitizeCustomHeaders, filterForwardedHeaders } from '../../utils/header-sanitizer.js';
 import { sanitizeUpstreamRequestId, UPSTREAM_REQUEST_ID_HEADER } from '../../utils/upstream-request-id.js';
+import { getRetryAfterHeaders, type RetryAfterHeaders } from '../../utils/retry-after-headers.js';
 
 export interface HttpResponse {
   statusCode: number;
   headers: Record<string, string | string[]>;
+  /** Failed target's advice: only send it if this is the final response. */
+  retryHeaders?: RetryAfterHeaders;
   body: any;
 }
 
@@ -33,7 +36,7 @@ export interface StreamTokenUsage {
   streamFailed?: boolean;
   streamFailure?: { code?: string; message?: string; statusCode?: number };
   /** 上游续写请求创建次数（含 429 拒绝后的重试；初始请求不计）。仅采纳了
-   * 续写段（成功收尾）时上报。 */
+   * 续写段时上报，无论最终成功还是失败。 */
   streamResumeAttempts?: number;
   streamResumeChars?: number;
   /** 完整已交付文本，用于续传计费；streamChunks 可能被录制上限截断。 */
@@ -152,6 +155,7 @@ export async function makeHttpRequest(
     return {
       statusCode,
       headers: { 'content-type': 'application/json' },
+      retryHeaders: isResponsesRequest ? getRetryAfterHeaders(error?.headers) : undefined,
       body: errorResponse
     };
   }
@@ -300,9 +304,10 @@ export async function makeStreamHttpRequest(
         ? extractRawUpstreamError(error)
         : normalizeError(error);
     // 不直接向客户端写入错误，交由上层决定是否重试或返回
-    const enriched = new Error(errorResponse?.error?.message || 'Stream request failed');
-    (enriched as any).statusCode = statusCode;
-    (enriched as any).errorResponse = errorResponse;
-    throw enriched;
+    throw Object.assign(new Error(errorResponse?.error?.message || 'Stream request failed'), {
+      statusCode,
+      errorResponse,
+      retryHeaders: isResponsesRequest ? getRetryAfterHeaders(error?.headers) : undefined,
+    });
   }
 }

@@ -6,223 +6,222 @@
       :title="t('agentRunDetail.title')"
     >
       <template #prefix>
-        <n-button size="small" quaternary circle @click="goBack">
-          <template #icon><n-icon><ArrowBackOutline /></n-icon></template>
-        </n-button>
+        <Button size="small" variant="text" rounded :aria-label="t('agentRunDetail.backToList')" @click="goBack">
+          <ArrowLeft :size="16" aria-hidden="true" />
+        </Button>
       </template>
       <template #title-extra>
         <code class="run-id">{{ runId }}</code>
-        <n-tag v-if="run" size="small" :type="statusTypes[run.status]" :bordered="false">
-          {{ t(`workerMonitoring.status.${run.status}`) }}
-        </n-tag>
+        <Tag v-if="run" :severity="statusSeverity[run.status]" :value="t(`workerMonitoring.status.${run.status}`)" />
       </template>
       <template v-if="run" #subtitle>
         <code>{{ run.plugin.id }}@{{ run.plugin.version }}</code>
         · {{ run.model_profile }}
-        · {{ run.source.type === "snapshot" ? "snapshot" : "public git" }}
+        · {{ sourceLabel }}
       </template>
       <template #actions>
-        <span v-if="isActive" class="refresh-badge"
-          ><span class="refresh-dot" />{{ t("agentRunDetail.liveBadge") }}</span
-        >
-        <n-button size="small" :loading="loading" @click="load">
-          <template #icon
-            ><n-icon><RefreshOutline /></n-icon
-          ></template>
-          {{ t("common.refresh") }}
-        </n-button>
+        <span v-if="isActive" class="refresh-badge">
+          <span class="refresh-dot" />{{ t('agentRunDetail.liveBadge') }}
+        </span>
+        <Button size="small" severity="secondary" variant="outlined" :disabled="loading" @click="load()">
+          <LoaderCircle v-if="loading" :size="14" class="spin" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          {{ t('common.refresh') }}
+        </Button>
       </template>
     </PageHeader>
 
-    <n-alert
-      v-if="run?.error"
-      type="error"
-      :title="run.error.code"
-      class="error-alert"
-    >
-      {{ run.error.message || "—" }}
-    </n-alert>
+    <Message v-if="run?.error" severity="error" :closable="false" class="error-alert">
+      <strong>{{ run.error.code }}</strong>
+      <div>{{ run.error.message || '—' }}</div>
+    </Message>
 
     <div class="stat-panel">
       <div v-for="item in summaryItems" :key="item.label" class="stat-cell">
-        <div class="stat-label">
-          <span v-if="item.tone" class="stat-dot" :class="item.tone" />{{
-            item.label
-          }}
-        </div>
+        <div class="stat-label">{{ item.label }}</div>
         <div class="stat-value">{{ item.value }}</div>
       </div>
     </div>
 
     <div class="body-grid">
       <div class="side-column">
-        <n-card class="flat-card" :title="t('agentRunDetail.lifecycle')">
-          <n-timeline>
-            <n-timeline-item
-              v-for="step in lifecycleSteps"
-              :key="step.key"
-              :type="step.type"
-              :title="step.title"
-              :content="step.time"
-              :line-type="step.pending ? 'dashed' : 'default'"
-            />
-          </n-timeline>
-        </n-card>
+        <Panel :title="t('agentRunDetail.lifecycle')">
+          <Timeline v-if="lifecycleSteps.length" :value="lifecycleSteps" data-key="key" class="lifecycle">
+            <template #marker="{ item }">
+              <span class="lifecycle-marker" :class="[item.type, { pending: item.pending }]" aria-hidden="true" />
+            </template>
+            <template #connector="{ item }">
+              <span class="lifecycle-connector" :class="{ pending: item.pending }" aria-hidden="true" />
+            </template>
+            <template #content="{ item }">
+              <div class="lifecycle-step">
+                <strong>{{ item.title }}</strong>
+                <span class="num">{{ item.time }}</span>
+              </div>
+            </template>
+          </Timeline>
+        </Panel>
 
-        <n-card
-          v-if="run"
-          class="flat-card"
-          :title="t('agentRunDetail.meta')"
-        >
-          <n-descriptions label-placement="left" :column="1" size="small">
-            <n-descriptions-item
+        <Panel v-if="run" :title="t('agentRunDetail.meta')">
+          <DescriptionList single>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.plugin')"
             >
               <code>{{ run.plugin.id }}@{{ run.plugin.version }}</code>
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.digest')"
             >
               <code class="digest">{{ run.plugin.digest }}</code>
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.sourceType')"
             >
-              {{ run.source.type }}
-            </n-descriptions-item>
-            <n-descriptions-item
+              {{ sourceLabel }}
+            </DescriptionItem>
+            <DescriptionItem
               v-if="run.source.snapshot_id"
               :label="t('agentRunDetail.metaFields.snapshot')"
             >
               <code>{{ run.source.snapshot_id }}</code>
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               v-if="run.source.requested_ref"
               :label="t('agentRunDetail.metaFields.requestedRef')"
             >
               <code>{{ run.source.requested_ref }}</code>
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               v-if="run.source.commit"
               :label="t('agentRunDetail.metaFields.commit')"
             >
               <code>{{ run.source.commit }}</code>
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.modelProfile')"
             >
               <code>{{ run.model_profile }}</code>
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.user')"
             >
               {{ run.user_id }}
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.virtualKey')"
             >
               {{ run.virtual_key_id }}
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.createdAt')"
             >
               {{ formatTime(run.created_at) }}
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               v-if="run.started_at"
               :label="t('agentRunDetail.metaFields.startedAt')"
             >
               {{ formatTime(run.started_at) }}
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               v-if="run.completed_at"
               :label="t('agentRunDetail.metaFields.completedAt')"
             >
               {{ formatTime(run.completed_at) }}
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               v-if="run.cancellation_requested_at"
               :label="t('agentRunDetail.metaFields.cancelRequestedAt')"
             >
               {{ formatTime(run.cancellation_requested_at) }}
-            </n-descriptions-item>
-            <n-descriptions-item
+            </DescriptionItem>
+            <DescriptionItem
               :label="t('agentRunDetail.metaFields.expiresAt')"
             >
               {{ formatTime(run.expires_at) }}
-            </n-descriptions-item>
-          </n-descriptions>
-        </n-card>
+            </DescriptionItem>
+          </DescriptionList>
+        </Panel>
       </div>
 
-      <n-card class="flat-card events-card" :title="t('agentRunDetail.events')">
-        <template #header-extra>
-          <n-tag v-if="detail?.events_truncated" type="warning" :bordered="false">
-            {{
-              t("agentRunDetail.eventsTruncated", {
-                max: detail?.events.length ?? 0,
-              })
-            }}
-          </n-tag>
+      <Panel class="events-panel" :title="t('agentRunDetail.events')">
+        <template v-if="detail?.events_truncated" #actions>
+          <Tag severity="warn" :value="t('agentRunDetail.eventsTruncated', { max: detail.events.length })" />
         </template>
-        <Empty
-          v-if="detail && detail.events.length === 0"
-          :description="t('agentRunDetail.eventsEmpty')"
-          class="events-empty"
-        />
-        <AgentRunEventTrace v-else :events="detail?.events ?? []" />
-      </n-card>
+        <div class="events-body">
+          <Empty
+            v-if="detail && detail.events.length === 0"
+            :description="t('agentRunDetail.eventsEmpty')"
+            class="events-empty"
+          />
+          <AgentRunEventTrace v-else :events="detail?.events ?? []" />
+        </div>
+      </Panel>
     </div>
 
-    <n-card
-      class="flat-card related-card"
-      :title="t('agentRunDetail.relatedRequests')"
-    >
-      <template #header-extra>
-        <span class="related-count">{{ relatedTotal }}</span>
+    <Panel class="related-panel" :title="t('agentRunDetail.relatedRequests')" flush>
+      <template #actions>
+        <span class="num">{{ relatedTotal }}</span>
       </template>
       <Empty
         v-if="relatedRequests.length === 0 && !relatedLoading"
         :description="t('agentRunDetail.relatedRequestsEmpty')"
-        class="events-empty"
+        class="related-empty"
       />
-      <n-data-table
+      <DataTable
         v-else
-        size="small"
-        :columns="relatedColumns"
-        :data="relatedRequests"
+        :value="relatedRequests"
         :loading="relatedLoading"
-        :bordered="false"
-        :row-key="(row: ApiRequest) => row.id"
-      />
-    </n-card>
+        size="small"
+        data-key="id"
+        table-style="min-width: 830px"
+        :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('agentRunDetail.relatedRequests') } }"
+      >
+        <Column field="created_at" :header="t('agentRunDetail.relatedTable.time')">
+          <template #body="{ data }"><time class="num">{{ formatTime(data.created_at) }}</time></template>
+        </Column>
+        <Column field="model" :header="t('agentRunDetail.relatedTable.model')">
+          <template #body="{ data }"><code class="related-model" :title="data.model || undefined">{{ data.model || '—' }}</code></template>
+        </Column>
+        <Column field="status" :header="t('agentRunDetail.relatedTable.status')">
+          <template #body="{ data }">
+            <Tag :severity="data.status === 'success' ? 'success' : 'danger'" :value="t(data.status === 'success' ? 'common.success' : 'common.failed')" />
+          </template>
+        </Column>
+        <Column :header="t('agentRunDetail.relatedTable.tokens')">
+          <template #body="{ data }"><span class="num">{{ formatNumber(data.prompt_tokens) }} / {{ formatNumber(data.completion_tokens) }}</span></template>
+        </Column>
+        <Column field="response_time" :header="t('agentRunDetail.relatedTable.latency')">
+          <template #body="{ data }"><span class="num">{{ formatDuration(data.response_time) }}</span></template>
+        </Column>
+        <Column field="cache_hit" :header="t('agentRunDetail.relatedTable.cache')">
+          <template #body="{ data }">{{ data.cache_hit === 1 ? t('apiRequests.filterCacheHit') : '—' }}</template>
+        </Column>
+      </DataTable>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { DataTableColumns } from "naive-ui";
-import { Empty } from "@/components/ui/empty"
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NDataTable,
-  NDescriptions,
-  NDescriptionsItem,
-  NIcon,
-  NTag,
-  NTimeline,
-  NTimelineItem,
-  useMessage,
-} from "naive-ui";
-import AgentRunEventTrace from "./AgentRunEventTrace.vue";
-import { ArrowLeft as ArrowBackOutline, RefreshCw as RefreshOutline } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
+import Button from "primevue/button";
+import Column from "primevue/column";
+import DataTable from "primevue/datatable";
+import Message from "primevue/message";
+import Tag from "primevue/tag";
+import Timeline from "primevue/timeline";
+import { ArrowLeft, LoaderCircle, RefreshCw } from "lucide-vue-next";
+import AgentRunEventTrace from "./AgentRunEventTrace.vue";
+import PageHeader from "@/components/PageHeader.vue";
+import DescriptionItem from "@/components/ui/DescriptionItem.vue";
+import DescriptionList from "@/components/ui/DescriptionList.vue";
+import Panel from "@/components/ui/Panel.vue";
+import { Empty } from "@/components/ui/empty";
+import { useNotify } from "@/composables/useNotify";
 import { useAuthStore } from "@/stores/auth";
 import { streamSSE } from "@/utils/sse";
-import PageHeader from "@/components/PageHeader.vue";
 import {
   configApi,
   type AgentRunDetailResponse,
@@ -241,7 +240,7 @@ const TERMINAL_EVENT_TYPES = new Set(["run.completed", "run.failed", "run.cancel
 
 const route = useRoute();
 const router = useRouter();
-const message = useMessage();
+const notify = useNotify();
 const authStore = useAuthStore();
 const { t } = useI18n();
 
@@ -252,6 +251,8 @@ const relatedTotal = ref(0);
 const relatedLoading = ref(false);
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let streamAbort: AbortController | null = null;
+let latestRequest: symbol | undefined;
+let latestRelatedRequest: symbol | undefined;
 
 const runId = computed(() => String(route.params.id ?? ""));
 const run = computed(() => detail.value?.run ?? null);
@@ -259,24 +260,30 @@ const isActive = computed(
   () => run.value !== null && ACTIVE_STATUSES.includes(run.value.status),
 );
 
-const statusTypes: Record<
+const sourceLabel = computed(() => {
+  if (!run.value) return "";
+  return run.value.source.type === "snapshot"
+    ? t("agentRunDetail.sourceTypes.snapshot", "Snapshot")
+    : t("agentRunDetail.sourceTypes.publicGit", "Public Git");
+});
+
+const statusSeverity: Record<
   AgentRunStatus,
-  "default" | "info" | "success" | "warning" | "error"
+  "secondary" | "info" | "success" | "warn" | "danger"
 > = {
-  queued: "default",
+  queued: "secondary",
   running: "info",
   completed: "success",
-  failed: "error",
-  cancelled: "warning",
-  timed_out: "error",
-  budget_exceeded: "warning",
-  expired: "default",
+  failed: "danger",
+  cancelled: "warn",
+  timed_out: "danger",
+  budget_exceeded: "warn",
+  expired: "secondary",
 };
 
 interface StatItem {
   label: string;
   value: string;
-  tone?: "info" | "warning" | "success";
 }
 
 const summaryItems = computed<StatItem[]>(() => {
@@ -405,7 +412,7 @@ function formatTime(value: number): string {
 }
 
 function stopPolling() {
-  if (pollTimer) {
+  if (pollTimer !== undefined) {
     clearInterval(pollTimer);
     pollTimer = undefined;
   }
@@ -437,7 +444,7 @@ function mergeStreamEvent(incoming: AgentRunEvent) {
 function schedulePolling() {
   stopPolling();
   if (isActive.value) {
-    pollTimer = setInterval(load, POLL_INTERVAL_MS);
+    pollTimer = setInterval(() => load(), POLL_INTERVAL_MS);
   }
 }
 
@@ -453,7 +460,7 @@ function startLive() {
     lastEventId: String(maxEventSeq()),
     signal: controller.signal,
     onEvent: (sse) => {
-      if (!sse.data) return;
+      if (controller.signal.aborted || !sse.data) return;
       try {
         const parsed = JSON.parse(sse.data) as AgentRunEvent;
         mergeStreamEvent(parsed);
@@ -475,102 +482,63 @@ function startLive() {
     });
 }
 
-const relatedColumns = computed<DataTableColumns<ApiRequest>>(() => [
-  {
-    title: t("agentRunDetail.relatedTable.time"),
-    key: "created_at",
-    width: 190,
-    render: (row) => formatTime(row.created_at),
-  },
-  {
-    title: t("agentRunDetail.relatedTable.model"),
-    key: "model",
-    minWidth: 200,
-    ellipsis: { tooltip: true },
-    render: (row) => row.model || "—",
-  },
-  {
-    title: t("agentRunDetail.relatedTable.status"),
-    key: "status",
-    width: 100,
-    render: (row) =>
-      h(
-        NTag,
-        {
-          size: "small",
-          bordered: false,
-          type: row.status === "success" ? "success" : "error",
-        },
-        { default: () => row.status },
-      ),
-  },
-  {
-    title: t("agentRunDetail.relatedTable.tokens"),
-    key: "tokens",
-    width: 140,
-    render: (row) =>
-      `${formatNumber(row.prompt_tokens)} / ${formatNumber(row.completion_tokens)}`,
-  },
-  {
-    title: t("agentRunDetail.relatedTable.latency"),
-    key: "response_time",
-    width: 110,
-    render: (row) => formatDuration(row.response_time),
-  },
-  {
-    title: t("agentRunDetail.relatedTable.cache"),
-    key: "cache_hit",
-    width: 90,
-    render: (row) => (row.cache_hit === 1 ? "HIT" : "—"),
-  },
-]);
-
-async function loadRelated() {
-  if (!runId.value) return;
+async function loadRelated(id: string) {
+  const request = Symbol();
+  latestRelatedRequest = request;
   relatedLoading.value = true;
   try {
-    const result = await apiRequestApi.getAll({
-      runId: runId.value,
-      pageSize: 50,
-    });
+    const result = await apiRequestApi.getAll({ runId: id, pageSize: 50 });
+    if (latestRelatedRequest !== request || id !== runId.value) return;
     relatedRequests.value = result.data;
     relatedTotal.value = result.total;
   } catch {
-    message.error(t("agentRunDetail.relatedRequestsLoadFailed"));
+    if (latestRelatedRequest === request) notify.error(t("agentRunDetail.relatedRequestsLoadFailed"));
   } finally {
-    relatedLoading.value = false;
+    if (latestRelatedRequest === request) relatedLoading.value = false;
   }
 }
 
 async function load() {
-  if (loading.value || !runId.value) return;
+  const id = runId.value;
+  if (loading.value || !id) return;
+  const request = Symbol();
+  latestRequest = request;
   loading.value = true;
   try {
-    detail.value = await configApi.getAgentRunDetail(runId.value);
+    const result = await configApi.getAgentRunDetail(id);
+    if (latestRequest !== request || id !== runId.value) return;
+    detail.value = result;
     startLive();
-    void loadRelated();
+    void loadRelated(id);
   } catch (error: any) {
-    message.error(error?.message || t("agentRunDetail.loadFailed"));
+    if (latestRequest === request) notify.error(error?.message || t("agentRunDetail.loadFailed"));
   } finally {
-    loading.value = false;
+    if (latestRequest === request) loading.value = false;
   }
 }
 
 function goBack() {
-  router.push("/worker-monitoring");
+  router.push({ name: "WorkerMonitoring" });
 }
 
 watch(
   () => route.params.id,
   () => {
     stopLive();
+    latestRequest = latestRelatedRequest = undefined;
     detail.value = null;
-    load();
+    relatedRequests.value = [];
+    relatedTotal.value = 0;
+    loading.value = relatedLoading.value = false;
+    void load();
   },
 );
 
 onMounted(load);
-onBeforeUnmount(stopLive);
+onBeforeUnmount(() => {
+  latestRequest = latestRelatedRequest = undefined;
+  stopLive();
+});
 </script>
 
 <style scoped>
@@ -587,15 +555,6 @@ onBeforeUnmount(stopLive);
   color: var(--color-neutral-700);
   word-break: break-all;
 }
-.agent-run-detail-view :deep(.n-card) {
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 10px;
-  box-shadow: none;
-}
-.agent-run-detail-view :deep(.n-card:hover) {
-  box-shadow: none;
-}
-
 .refresh-badge {
   display: inline-flex;
   align-items: center;
@@ -637,24 +596,26 @@ onBeforeUnmount(stopLive);
 .stat-label {
   font-size: 12px;
   color: var(--color-neutral-700);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .stat-value {
   margin-top: 2px;
   font-size: 20px;
   font-weight: 600;
   color: var(--color-neutral-800);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 
 .body-grid {
   display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 .side-column {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .digest {
@@ -662,22 +623,73 @@ onBeforeUnmount(stopLive);
   word-break: break-all;
 }
 
-.events-card :deep(.n-card__content) {
+.body-grid :deep(.panel) {
+  margin-bottom: 0;
+}
+.lifecycle :deep(.p-timeline-event-opposite) {
+  display: none;
+}
+.lifecycle-marker {
+  --marker-color: var(--color-neutral-500);
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--marker-color);
+  border-radius: 50%;
+  background: var(--marker-color);
+}
+.lifecycle-marker.info { --marker-color: var(--color-info); }
+.lifecycle-marker.success { --marker-color: var(--color-success); }
+.lifecycle-marker.warning { --marker-color: var(--color-warning); }
+.lifecycle-marker.error { --marker-color: var(--color-error); }
+.lifecycle-marker.pending { background: transparent; }
+.lifecycle-connector {
+  flex: auto;
+  border-left: 1px solid var(--color-edge);
+}
+.lifecycle-connector.pending { border-left-style: dashed; }
+.lifecycle-step {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 14px;
+  font-size: 13px;
+}
+.lifecycle-step .num {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.events-panel :deep(.panel__head) {
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+.events-panel :deep(.p-tag-label) {
+  white-space: normal;
+}
+.events-body {
   max-height: calc(100vh - 220px);
-  overflow-y: auto;
+  overflow: auto;
 }
 .events-empty {
   padding: 48px 0;
 }
-.related-card {
+.related-panel {
   margin-top: 16px;
 }
-.related-card .events-empty {
-  padding: 24px 0;
+.related-empty {
+  padding: 24px 14px;
+}
+.related-model {
+  display: block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.num {
+  font-family: var(--font-mono);
 }
 @media (max-width: 1100px) {
   .body-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .stat-panel {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -688,5 +700,27 @@ onBeforeUnmount(stopLive);
   .stat-cell:nth-child(n + 5) {
     border-top: 1px solid var(--color-neutral-200);
   }
+}
+@media (max-width: 600px) {
+  .stat-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-cell:nth-child(odd) {
+    border-left: none;
+  }
+  .stat-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--color-neutral-200);
+  }
+  .events-body {
+    max-height: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 </style>

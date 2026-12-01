@@ -2,10 +2,10 @@ import { createSSRApp, h } from 'vue';
 import { fileURLToPath } from 'node:url';
 import { renderToString } from 'vue/server-renderer';
 import { createI18n } from 'vue-i18n';
-import { NConfigProvider, NMessageProvider } from 'naive-ui';
+import PrimeVue from 'primevue/config';
+import ToastService from 'primevue/toastservice';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveConfig } from 'vite';
-import { setup as setupCssSsr } from '@css-render/vue3-ssr';
 import TierModelCard from '../components/TierModelCard.vue';
 import SessionPolicyForm from '../components/SessionPolicyForm.vue';
 import RoutingLogTable from '../components/RoutingLogTable.vue';
@@ -15,18 +15,18 @@ import enUS from '../i18n/locales/en-US';
 
 vi.mock('@/utils/request', () => ({ default: { get: vi.fn() } }));
 
+// TierModelCard 已迁到 PrimeVue：SSR 需要装插件（unstyled 省掉主题样式注入），不再依赖 NConfigProvider。
 async function renderCard(locale = 'zh-CN', first = true, last = false) {
   const app = createSSRApp({
-    render: () => h(NConfigProvider, {}, {
-      default: () => h(TierModelCard, {
-        expert: { id: 'candidate-1', band: 'low', type: 'real', provider_id: 'provider', model: 'model' },
-        label: 'A long model name',
-        priority: 1,
-        first,
-        last,
-      }),
+    render: () => h(TierModelCard, {
+      expert: { id: 'candidate-1', band: 'low', type: 'real', provider_id: 'provider', model: 'model' },
+      label: 'A long model name',
+      priority: 1,
+      first,
+      last,
     }),
   });
+  app.use(PrimeVue, { unstyled: true });
   app.use(createI18n({ legacy: false, locale, messages: { 'zh-CN': zhCN, 'en-US': enUS } }));
   return renderToString(app);
 }
@@ -48,7 +48,8 @@ describe('tiered routing UI', () => {
     expect(html).toContain('Priority 1');
     expect(html).toContain('aria-label="Move up"');
     expect(html).toContain('aria-label="Move down"');
-    expect(html.match(/<button[^>]* disabled(?: |>|=)/g)).toHaveLength(2);
+    // PrimeVue 的 Button 在 SSR 里按 as="BUTTON" 原样输出大写标签名，匹配不区分大小写
+    expect(html.match(/<button[^>]* disabled(?: |>|=)/gi)).toHaveLength(2);
   });
 
   it('keeps the selected session mode description alongside its controls', async () => {
@@ -58,6 +59,7 @@ describe('tiered routing UI', () => {
       }),
     });
     app.use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } }));
+    app.use(PrimeVue, { unstyled: true });
     const html = await renderToString(app);
     expect(html).toContain('判决方式');
     expect(html).toContain('首个请求选定档位后绑定会话');
@@ -67,19 +69,17 @@ describe('tiered routing UI', () => {
 
   it.each([RoutingLogTable, ExpertRoutingStatistics])('renders one localized empty log state without pagination', async (component) => {
     const app = createSSRApp({
-      render: () => h(NConfigProvider, {}, {
-        default: () => h(NMessageProvider, {}, {
-          default: () => h(component, { configId: 'preview' }),
-        }),
-      }),
+      render: () => h(component, { configId: 'preview' }),
     });
     app.use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } }));
-    setupCssSsr(app);
+    // ExpertRoutingStatistics 已迁到 PrimeVue：SSR 需要装插件，ToastService 供 useNotify() 注入。
+    app.use(PrimeVue, { unstyled: true });
+    app.use(ToastService);
     const html = await renderToString(app);
     expect(html.match(/暂无路由日志/g)).toHaveLength(1);
     expect(html).not.toContain('expertRouting.band');
     expect(html).not.toContain('No Data');
-    expect(html).not.toMatch(/class="[^"]*\bn-pagination\b/);
+    expect(html).not.toMatch(/class="[^"]*\bp-paginator\b/);
   });
 
   it('resolves production assets from the root even on nested detail URLs', async () => {

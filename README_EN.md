@@ -31,6 +31,10 @@ cp .env.example .env
 
 In `.env`, set `JWT_SECRET` to a random value of at least 32 characters, set `MYSQL_PASSWORD`, and set `PUBLIC_URL` to the address clients will use (`http://localhost:13030` for local use).
 
+> **PrimeVue 5 License Notice**: The web console uses PrimeVue 5 (licensed under PrimeUI terms). To avoid embedding or redistributing personal license keys in this open-source repository or public Docker images, public images **do not** include a PrimeVue license key. Obtain your own free Community or Commercial key from [PrimeUI Licenses](https://primeui.dev/licenses) according to your eligibility, and set `PRIMEVUE_LICENSE` in `.env`:
+> - The key is injected at runtime by the backend, so to renew it, update `compose/.env` and run `docker compose up -d` from `compose/` to recreate the affected container. No image rebuild is needed; `docker compose restart` alone does not reload environment variables;
+> - Leaving it unset displays a PrimeUI license notice banner in the web console, without affecting `/v1` gateway API traffic.
+
 ```bash
 docker compose up -d
 ```
@@ -67,4 +71,4 @@ For OpenAI-compatible clients, set the base URL to `http://localhost:13030/v1` a
 
 ## Contributing and license
 
-[Issues](https://github.com/sxueck/llm-gateway/issues) and [pull requests](https://github.com/sxueck/llm-gateway/pulls) are welcome. The project is licensed under [MIT](LICENSE) and uses [Fastify](https://fastify.dev/) and [Naive UI](https://www.naiveui.com/).
+[Issues](https://github.com/sxueck/llm-gateway/issues) and [pull requests](https://github.com/sxueck/llm-gateway/pulls) are welcome. The project is licensed under [MIT](LICENSE) and uses [Fastify](https://fastify.dev/) and [PrimeVue 5](https://primevue.org/) (PrimeVue 5 is governed by PrimeUI Community/Commercial license terms; self-hosters must configure their own `PRIMEVUE_LICENSE`).

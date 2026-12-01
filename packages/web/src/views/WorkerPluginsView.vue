@@ -1,24 +1,17 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DataTableColumns } from "naive-ui";
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NDataTable,
-  NDescriptions,
-  NDescriptionsItem,
-  NDrawer,
-  NDrawerContent,
-  NInput,
-  NModal,
-  NPopconfirm,
-  NSpace,
-  NSwitch,
-  NTag,
-  useMessage,
-} from "naive-ui";
+import Button from "primevue/button";
+import Column from "primevue/column";
+import DataTable from "primevue/datatable";
+import Dialog from "primevue/dialog";
+import Drawer from "primevue/drawer";
+import Message from "primevue/message";
+import Tag from "primevue/tag";
+import Textarea from "primevue/textarea";
+import ToggleSwitch from "primevue/toggleswitch";
+import { useConfirm } from "primevue/useconfirm";
+import { Info, LoaderCircle, Plus, RefreshCw } from "lucide-vue-next";
 import {
   workerPluginApi,
   type PluginEnrollment,
@@ -27,10 +20,17 @@ import {
 } from "@/api/worker-plugin";
 import { formatTimestamp } from "@/utils/common";
 import PageHeader from "@/components/PageHeader.vue";
+import DescriptionItem from "@/components/ui/DescriptionItem.vue";
+import DescriptionList from "@/components/ui/DescriptionList.vue";
+import Panel from "@/components/ui/Panel.vue";
 import { Divider } from "@/components/ui/divider";
+import { useNotify } from "@/composables/useNotify";
 
-const message = useMessage();
-const { t } = useI18n();
+const notify = useNotify();
+const confirm = useConfirm();
+const { t, tm } = useI18n();
+// The localized example contains literal JSON braces, not i18n interpolation.
+const bundlePlaceholder = computed(() => tm("workerPlugins.bundlePlaceholder") as string);
 const loading = ref(false);
 const plugins = ref<WorkerPluginVersion[]>([]);
 const enrollments = ref<PluginEnrollment[]>([]);
@@ -39,6 +39,8 @@ const showDetails = ref(false);
 const showPublishModal = ref(false);
 const publishBundleText = ref("");
 const publishing = ref(false);
+const confirmationOpen = ref(false);
+const pendingToggles = ref(new Map<string, { version: string; enabled: boolean }>());
 
 const enrollmentByPlugin = computed(() => {
   const map = new Map<string, PluginEnrollment>();
@@ -70,20 +72,20 @@ async function load() {
       if (!selectedPlugin.value) showDetails.value = false;
     }
   } catch (error: any) {
-    message.error(error?.message || t("workerPlugins.loadFailed"));
+    notify.error(error?.message || t("workerPlugins.loadFailed"));
   } finally {
     loading.value = false;
   }
 }
 
-const statusTagType: Record<
+const statusSeverity: Record<
   WorkerPluginVersion["status"],
-  "success" | "warning" | "error" | "default"
+  "success" | "warn" | "danger" | "secondary"
 > = {
   published: "success",
-  deprecated: "warning",
-  revoked: "error",
-  draft: "default",
+  deprecated: "warn",
+  revoked: "danger",
+  draft: "secondary",
 };
 
 const statusLabel = computed(() => ({
@@ -93,15 +95,16 @@ const statusLabel = computed(() => ({
   draft: t("workerPlugins.status.draft"),
 }));
 
-function enrollmentState(row: WorkerPluginVersion) {
+function isEnabled(row: WorkerPluginVersion) {
+  const pending = pendingToggles.value.get(row.id);
+  if (pending?.version === row.version) return pending.enabled;
   const enrollment = enrollmentByPlugin.value.get(row.id);
-  const isCurrent = enrollment?.version === row.version;
-  return {
-    enrollment,
-    isCurrent,
-    enabled:
-      enrollment === undefined || (enrollment.enabled && isCurrent),
-  };
+  return !enrollment || (enrollment.enabled && enrollment.version === row.version);
+}
+
+function isDefaultVersion(row: WorkerPluginVersion) {
+  const enrollment = enrollmentByPlugin.value.get(row.id);
+  return enrollment?.is_default && enrollment.version === row.version;
 }
 
 function openDetails(row: WorkerPluginVersion) {
@@ -110,7 +113,9 @@ function openDetails(row: WorkerPluginVersion) {
 }
 
 async function toggleEnabled(row: WorkerPluginVersion, enabled: boolean) {
+  if (pendingToggles.value.has(row.id)) return;
   const current = enrollmentByPlugin.value.get(row.id);
+  pendingToggles.value.set(row.id, { version: row.version, enabled });
   try {
     await workerPluginApi.enroll(row.id, {
       version: row.version,
@@ -119,7 +124,9 @@ async function toggleEnabled(row: WorkerPluginVersion, enabled: boolean) {
     });
     await load();
   } catch (error: any) {
-    message.error(error?.message || t("workerPlugins.enrollFailed"));
+    notify.error(error?.message || t("workerPlugins.enrollFailed"));
+  } finally {
+    pendingToggles.value.delete(row.id);
   }
 }
 
@@ -132,7 +139,7 @@ async function setDefault(row: WorkerPluginVersion) {
     });
     await load();
   } catch (error: any) {
-    message.error(error?.message || t("workerPlugins.setDefaultFailed"));
+    notify.error(error?.message || t("workerPlugins.setDefaultFailed"));
   }
 }
 
@@ -142,10 +149,10 @@ async function transition(
 ) {
   try {
     await workerPluginApi[action](row.id, row.version);
-    message.success(t("workerPlugins.statusUpdated", { id: row.id, version: row.version }));
+    notify.success(t("workerPlugins.statusUpdated", { id: row.id, version: row.version }));
     await load();
   } catch (error: any) {
-    message.error(error?.message || t("workerPlugins.statusUpdateFailed"));
+    notify.error(error?.message || t("workerPlugins.statusUpdateFailed"));
   }
 }
 
@@ -156,7 +163,7 @@ function errorText(error: unknown, fallback: string): string {
 async function removeVersion(row: WorkerPluginVersion) {
   try {
     await workerPluginApi.remove(row.id, row.version);
-    message.success(t("workerPlugins.deleted", { id: row.id, version: row.version }));
+    notify.success(t("workerPlugins.deleted", { id: row.id, version: row.version }));
     if (
       selectedPlugin.value?.id === row.id &&
       selectedPlugin.value?.version === row.version
@@ -166,41 +173,42 @@ async function removeVersion(row: WorkerPluginVersion) {
     }
     await load();
   } catch (error: any) {
-    message.error(errorText(error, t("workerPlugins.deleteFailed")));
+    notify.error(errorText(error, t("workerPlugins.deleteFailed")));
   }
 }
 
 async function unenroll(row: WorkerPluginVersion) {
   try {
     await workerPluginApi.unenroll(row.id);
-    message.success(t("workerPlugins.unenrolled", { id: row.id }));
+    notify.success(t("workerPlugins.unenrolled", { id: row.id }));
     await load();
   } catch (error: any) {
-    message.error(errorText(error, t("workerPlugins.unenrollFailed")));
+    notify.error(errorText(error, t("workerPlugins.unenrollFailed")));
   }
 }
 
 async function submitPublish() {
+  if (publishing.value) return;
   let payload: PublishPluginPayload;
   try {
     payload = JSON.parse(publishBundleText.value);
   } catch {
-    message.error(t("workerPlugins.bundleInvalid"));
+    notify.error(t("workerPlugins.bundleInvalid"));
     return;
   }
   if (!payload?.manifest || !payload?.files) {
-    message.error(t("workerPlugins.bundleFields"));
+    notify.error(t("workerPlugins.bundleFields"));
     return;
   }
   publishing.value = true;
   try {
     const res = await workerPluginApi.publish(payload);
-    message.success(t("workerPlugins.published", { id: res.id, version: res.version }));
+    notify.success(t("workerPlugins.published", { id: res.id, version: res.version }));
     showPublishModal.value = false;
     publishBundleText.value = "";
     await load();
   } catch (error: any) {
-    message.error(error?.message || t("workerPlugins.publishFailed"));
+    notify.error(error?.message || t("workerPlugins.publishFailed"));
   } finally {
     publishing.value = false;
   }
@@ -231,94 +239,50 @@ function rowClassName(row: WorkerPluginVersion) {
   return row.status === "revoked" ? "plugin-row-revoked" : "";
 }
 
-const columns = computed<DataTableColumns<WorkerPluginVersion>>(() => [
-  {
-    title: t("workerPlugins.colVersion"),
-    key: "name",
-    minWidth: 230,
-    render: (row) => {
-      const isLatest =
-        latestVersionByPlugin.value.get(row.id) === row.version &&
-        row.status !== "revoked";
-      return h("div", { class: "plugin-identity" }, [
-        h("div", { class: "plugin-identity-main" }, [
-          h("strong", null, row.name),
-          h(NTag, { size: "small", bordered: false }, { default: () => `v${row.version}` }),
-          ...(isLatest
-            ? [h(NTag, { size: "small", type: "primary", bordered: false }, { default: () => t("workerPlugins.latest") })]
-            : []),
-        ]),
-        h("code", { class: "plugin-identity-id" }, row.id),
-      ]);
+function pluginKey(row: WorkerPluginVersion) {
+  return `${row.id}@${row.version}`;
+}
+
+function confirmVersionAction(
+  row: WorkerPluginVersion,
+  action: "unenroll" | "revoke" | "deleteVersion",
+  target: HTMLElement,
+) {
+  const label = action === "unenroll"
+    ? t("workerPlugins.unenroll")
+    : action === "revoke"
+      ? t("workerPlugins.revoke")
+      : t("workerPlugins.deleteVersion");
+  const message = action === "unenroll"
+    ? t("workerPlugins.unenrollConfirm")
+    : action === "revoke"
+      ? t("workerPlugins.revokeConfirm")
+      : t("workerPlugins.deleteConfirm", { id: row.id, version: row.version });
+  const dismiss = () => { confirmationOpen.value = false; };
+  confirmationOpen.value = true;
+  confirm.require({
+    target,
+    header: label,
+    message,
+    acceptLabel: label,
+    rejectLabel: t("common.cancel"),
+    acceptProps: { severity: "danger" },
+    defaultFocus: "reject",
+    onHide: dismiss,
+    reject: dismiss,
+    accept: () => {
+      dismiss();
+      if (action === "unenroll") void unenroll(row);
+      else if (action === "revoke") void transition(row, "revoke");
+      else void removeVersion(row);
     },
-  },
-  {
-    title: t("common.status"),
-    key: "status",
-    width: 100,
-    render: (row) =>
-      h(
-        NTag,
-        { type: statusTagType[row.status], size: "small" },
-        { default: () => statusLabel.value[row.status] },
-      ),
-  },
-  {
-    title: t("workerPlugins.colRuntime"),
-    key: "configuration",
-    minWidth: 190,
-    render: (row) =>
-      h("div", { class: "configuration-summary" }, [
-        h("code", { class: "configuration-profile" }, row.model_profile),
-        h("span", null, t("workerPlugins.toolCount", { count: row.tools.length })),
-        h("span", null, t("workerPlugins.turnBudget", { turns: row.max_turns, seconds: row.timeout_seconds })),
-      ]),
-  },
-  {
-    title: t("workerPlugins.colMine"),
-    key: "enrollment",
-    width: 180,
-    render: (row) => {
-      if (row.status === "revoked") return h("span", { class: "muted-value" }, t("workerPlugins.unavailable"));
-      const state = enrollmentState(row);
-      return h(NSpace, { size: 8, align: "center", wrap: false }, {
-        default: () => [
-          h(NSwitch, {
-            size: "small",
-            value: state.enabled,
-            onUpdateValue: (value: boolean) => toggleEnabled(row, value),
-          }),
-          state.enrollment?.is_default && state.isCurrent
-            ? h(NTag, { size: "small", type: "info", bordered: false }, { default: () => t("common.default") })
-            : h(
-                NButton,
-                {
-                  size: "tiny",
-                  quaternary: true,
-                  disabled: row.status === "draft",
-                  onClick: () => setDefault(row),
-                },
-                { default: () => t("workerPlugins.setDefault") },
-              ),
-        ],
-      });
-    },
-  },
-  {
-    title: "",
-    key: "details",
-    width: 96,
-    align: "right",
-    render: (row) =>
-      h(
-        NButton,
-        { size: "small", tertiary: true, onClick: () => openDetails(row) },
-        { default: () => t("workerPlugins.details") },
-      ),
-  },
-]);
+  });
+}
 
 onMounted(load);
+onBeforeUnmount(() => {
+  if (confirmationOpen.value) confirm.close();
+});
 </script>
 
 <template>
@@ -329,174 +293,240 @@ onMounted(load);
       :subtitle="t('workerPlugins.subtitle')"
     >
       <template #actions>
-        <NButton size="small" @click="load" :loading="loading">{{ t('common.refresh') }}</NButton>
-        <NButton size="small" type="primary" @click="showPublishModal = true">
+        <Button size="small" severity="secondary" variant="outlined" :disabled="loading" @click="load">
+          <LoaderCircle v-if="loading" :size="14" class="spin" aria-hidden="true" />
+          <RefreshCw v-else :size="14" aria-hidden="true" />
+          {{ t('common.refresh') }}
+        </Button>
+        <Button size="small" @click="showPublishModal = true">
+          <Plus :size="14" aria-hidden="true" />
           {{ t('workerPlugins.publish') }}
-        </NButton>
+        </Button>
       </template>
     </PageHeader>
 
-    <NCard class="plugin-center-card" :bordered="false">
-      <NAlert type="info" class="plugin-notice" :show-icon="true">
+    <Panel class="plugin-panel">
+      <Message severity="info" :closable="false" class="plugin-notice">
+        <template #icon="{ class: iconClass }"><Info :class="iconClass" :size="16" aria-hidden="true" /></template>
         {{ t('workerPlugins.immutableHint') }}
-      </NAlert>
+      </Message>
 
-      <NDataTable
-        class="plugin-overview-table"
-        :columns="columns"
-        :data="plugins"
+      <DataTable
+        :value="plugins"
         :loading="loading"
-        :bordered="false"
-        :single-line="false"
         size="small"
-        :row-class-name="rowClassName"
-        :row-key="(row: WorkerPluginVersion) => `${row.id}@${row.version}`"
-      />
-    </NCard>
-
-    <NDrawer v-model:show="showDetails" placement="right" :width="480">
-      <NDrawerContent v-if="selectedPlugin" closable>
-        <template #header>
-          <div class="drawer-title">
-            <span>{{ selectedPlugin.name }}</span>
-            <NTag size="small" :type="statusTagType[selectedPlugin.status]">
-              {{ statusLabel[selectedPlugin.status] }}
-            </NTag>
-            <NButton size="small" tertiary @click="load" :loading="loading">{{ t('common.refresh') }}</NButton>
-          </div>
-        </template>
-
-        <div class="drawer-body">
-          <code class="plugin-id">{{ selectedPlugin.id }}@{{ selectedPlugin.version }}</code>
-          <p class="plugin-description">{{ selectedPlugin.description || t('workerPlugins.noDescription') }}</p>
-
-          <NDescriptions label-placement="left" :column="1" bordered size="small">
-            <NDescriptionsItem :label="t('workerPlugins.modelProfile')">
-              {{ selectedPlugin.model_profile }}
-            </NDescriptionsItem>
-            <NDescriptionsItem :label="t('workerPlugins.budget')">
-              {{ t('workerPlugins.budgetValue', { turns: selectedPlugin.max_turns, seconds: selectedPlugin.timeout_seconds }) }}
-            </NDescriptionsItem>
-            <NDescriptionsItem :label="t('workerPlugins.publishedAt')">
-              {{ selectedPlugin.published_at ? formatTimestamp(selectedPlugin.published_at) : "—" }}
-            </NDescriptionsItem>
-            <NDescriptionsItem label="Digest">
-              <code class="digest-value">{{ selectedPlugin.digest }}</code>
-            </NDescriptionsItem>
-          </NDescriptions>
-
-          <section class="detail-section">
-            <span class="section-label">{{ t('workerPlugins.allowedTools') }}</span>
-            <NSpace size="small" wrap>
-              <NTag v-for="tool in selectedPlugin.tools" :key="tool" size="small" :bordered="false">
-                {{ tool }}
-              </NTag>
-            </NSpace>
-          </section>
-
-          <section
-            v-if="selectedPlugin.status !== 'revoked' || selectedEnrollment"
-            class="detail-section enrollment-section"
-          >
-            <div>
-              <span class="section-label">{{ t('workerPlugins.enrollment') }}</span>
-              <p v-if="selectedPlugin.status === 'revoked'">{{ t('workerPlugins.revokedHint') }}</p>
-              <p v-else>{{ enrollmentState(selectedPlugin).enabled ? t('workerPlugins.enrollmentEnabled') : t('workerPlugins.enrollmentDisabled') }}</p>
+        :row-class="rowClassName"
+        :data-key="pluginKey"
+        table-style="min-width: 795px"
+        :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('workerPlugins.title') } }"
+      >
+        <Column field="name" :header="t('workerPlugins.colVersion')" style="min-width: 230px">
+          <template #body="{ data: row }">
+            <div class="plugin-identity">
+              <div class="inline-controls">
+                <strong>{{ row.name }}</strong>
+                <Tag :value="`v${row.version}`" severity="secondary" />
+                <Tag v-if="latestVersionByPlugin.get(row.id) === row.version && row.status !== 'revoked'" severity="success" :value="t('workerPlugins.latest')" />
+              </div>
+              <code class="plugin-identity-id">{{ row.id }}</code>
             </div>
-            <NSpace align="center">
-              <NSwitch
-                v-if="selectedPlugin.status !== 'revoked'"
-                :value="enrollmentState(selectedPlugin).enabled"
-                @update:value="(value: boolean) => toggleEnabled(selectedPlugin!, value)"
+          </template>
+        </Column>
+        <Column field="status" :header="t('common.status')">
+          <template #body="{ data: row }">
+            <Tag :severity="statusSeverity[row.status as WorkerPluginVersion['status']]" :value="statusLabel[row.status as WorkerPluginVersion['status']]" />
+          </template>
+        </Column>
+        <Column :header="t('workerPlugins.colRuntime')" style="min-width: 190px">
+          <template #body="{ data: row }">
+            <div class="configuration-summary">
+              <code class="configuration-profile">{{ row.model_profile }}</code>
+              <span>{{ t('workerPlugins.toolCount', { count: row.tools.length }) }}</span>
+              <span>{{ t('workerPlugins.turnBudget', { turns: row.max_turns, seconds: row.timeout_seconds }) }}</span>
+            </div>
+          </template>
+        </Column>
+        <Column :header="t('workerPlugins.colMine')" style="min-width: 170px">
+          <template #body="{ data: row }">
+            <span v-if="row.status === 'revoked'" class="muted-value">{{ t('workerPlugins.unavailable') }}</span>
+            <div v-else class="inline-controls">
+              <ToggleSwitch
+                :model-value="isEnabled(row)"
+                :disabled="pendingToggles.has(row.id)"
+                :aria-label="`${t('workerPlugins.enrollment')}: ${row.name} v${row.version}`"
+                @update:model-value="toggleEnabled(row, $event)"
               />
-              <NPopconfirm
-                v-if="selectedEnrollment"
-                @positive-click="unenroll(selectedPlugin)"
-              >
-                <template #trigger>
-                  <NButton size="small" quaternary>{{ t('workerPlugins.unenroll') }}</NButton>
-                </template>
-                {{ t('workerPlugins.unenrollConfirm') }}
-              </NPopconfirm>
-            </NSpace>
-          </section>
+              <Tag v-if="isDefaultVersion(row)" severity="info" :value="t('common.default')" />
+              <Button v-else size="small" variant="text" :disabled="row.status === 'draft' || pendingToggles.has(row.id)" @click="setDefault(row)">
+                {{ t('workerPlugins.setDefault') }}
+              </Button>
+            </div>
+          </template>
+        </Column>
+        <Column body-class="plugin-detail-cell">
+          <template #body="{ data: row }">
+            <Button size="small" severity="secondary" variant="outlined" @click="openDetails(row)">{{ t('workerPlugins.details') }}</Button>
+          </template>
+        </Column>
+        <template #empty><div class="table-empty">{{ t('common.noData') }}</div></template>
+      </DataTable>
+    </Panel>
 
-          <NButton
-            v-if="selectedPlugin.status !== 'revoked' && !(selectedEnrollment?.is_default && selectedEnrollment.version === selectedPlugin.version)"
-            block
-            secondary
-            type="info"
-            @click="setDefault(selectedPlugin)"
-          >
-            {{ t('workerPlugins.setDefaultVersion') }}
-          </NButton>
-
-          <Divider />
-
-          <section class="detail-section">
-            <span class="section-label danger-label">{{ t('workerPlugins.versionStatus') }}</span>
-            <p>{{ t('workerPlugins.statusHint') }}</p>
-            <NSpace>
-              <NButton
-                v-if="selectedPlugin.status === 'published'"
-                size="small"
-                @click="transition(selectedPlugin, 'deprecate')"
-              >
-                {{ t('workerPlugins.markDeprecated') }}
-              </NButton>
-              <NButton
-                v-if="selectedPlugin.status === 'deprecated'"
-                size="small"
-                type="primary"
-                secondary
-                @click="transition(selectedPlugin, 'republish')"
-              >
-                {{ t('workerPlugins.republish') }}
-              </NButton>
-              <NPopconfirm
-                v-if="selectedPlugin.status === 'published' || selectedPlugin.status === 'deprecated'"
-                @positive-click="transition(selectedPlugin, 'revoke')"
-              >
-                <template #trigger>
-                  <NButton size="small" type="error" secondary>{{ t('workerPlugins.revoke') }}</NButton>
-                </template>
-                {{ t('workerPlugins.revokeConfirm') }}
-              </NPopconfirm>
-              <NPopconfirm @positive-click="removeVersion(selectedPlugin)">
-                <template #trigger>
-                  <NButton size="small" type="error">{{ t('workerPlugins.deleteVersion') }}</NButton>
-                </template>
-                {{ t('workerPlugins.deleteConfirm', { id: selectedPlugin.id, version: selectedPlugin.version }) }}
-              </NPopconfirm>
-            </NSpace>
-          </section>
-        </div>
-      </NDrawerContent>
-    </NDrawer>
-
-    <NModal
-      v-model:show="showPublishModal"
-      preset="card"
-      :title="t('workerPlugins.publishTitle')"
-      :style="{ width: '720px', maxWidth: '92vw' }"
+    <Drawer
+      v-model:visible="showDetails"
+      position="right"
+      style="width: min(480px, 100vw)"
+      :close-on-escape="!confirmationOpen"
+      :aria-label="selectedPlugin?.name ?? t('workerPlugins.details')"
+      :close-button-props="{ 'aria-label': t('common.close') }"
     >
-      <NSpace vertical size="large">
-        <NAlert type="warning" :show-icon="true">
+      <template #header>
+        <div v-if="selectedPlugin" class="drawer-title">
+          <strong>{{ selectedPlugin.name }}</strong>
+          <Tag :severity="statusSeverity[selectedPlugin.status]" :value="statusLabel[selectedPlugin.status]" />
+          <Button size="small" severity="secondary" variant="text" :disabled="loading" @click="load">
+            <LoaderCircle v-if="loading" :size="14" class="spin" aria-hidden="true" />
+            {{ t('common.refresh') }}
+          </Button>
+        </div>
+      </template>
+
+      <div v-if="selectedPlugin" class="drawer-body">
+        <code class="plugin-id">{{ selectedPlugin.id }}@{{ selectedPlugin.version }}</code>
+        <p class="plugin-description">{{ selectedPlugin.description || t('workerPlugins.noDescription') }}</p>
+
+        <DescriptionList single>
+          <DescriptionItem :label="t('workerPlugins.modelProfile')">
+            {{ selectedPlugin.model_profile }}
+          </DescriptionItem>
+          <DescriptionItem :label="t('workerPlugins.budget')">
+            {{ t('workerPlugins.budgetValue', { turns: selectedPlugin.max_turns, seconds: selectedPlugin.timeout_seconds }) }}
+          </DescriptionItem>
+          <DescriptionItem :label="t('workerPlugins.publishedAt')">
+            {{ selectedPlugin.published_at ? formatTimestamp(selectedPlugin.published_at) : "—" }}
+          </DescriptionItem>
+          <DescriptionItem :label="t('agentRunDetail.metaFields.digest')">
+            <code class="digest-value">{{ selectedPlugin.digest }}</code>
+          </DescriptionItem>
+        </DescriptionList>
+
+        <section class="detail-section">
+          <span class="section-label">{{ t('workerPlugins.allowedTools') }}</span>
+          <div class="inline-controls">
+            <Tag v-for="tool in selectedPlugin.tools" :key="tool" :value="tool" severity="secondary" />
+          </div>
+        </section>
+
+        <section
+          v-if="selectedPlugin.status !== 'revoked' || selectedEnrollment"
+          class="detail-section enrollment-section"
+        >
+          <div>
+            <span class="section-label">{{ t('workerPlugins.enrollment') }}</span>
+            <p v-if="selectedPlugin.status === 'revoked'">{{ t('workerPlugins.revokedHint') }}</p>
+            <p v-else>{{ isEnabled(selectedPlugin) ? t('workerPlugins.enrollmentEnabled') : t('workerPlugins.enrollmentDisabled') }}</p>
+          </div>
+          <div class="inline-controls">
+            <ToggleSwitch
+              v-if="selectedPlugin.status !== 'revoked'"
+              :model-value="isEnabled(selectedPlugin)"
+              :disabled="pendingToggles.has(selectedPlugin.id)"
+              :aria-label="t('workerPlugins.enrollment')"
+              @update:model-value="toggleEnabled(selectedPlugin!, $event)"
+            />
+            <Button
+              v-if="selectedEnrollment"
+              size="small"
+              variant="text"
+              :disabled="pendingToggles.has(selectedPlugin.id)"
+              @click="confirmVersionAction(selectedPlugin, 'unenroll', $event.currentTarget as HTMLElement)"
+            >
+              {{ t('workerPlugins.unenroll') }}
+            </Button>
+          </div>
+        </section>
+
+        <Button
+          v-if="selectedPlugin.status !== 'revoked' && !isDefaultVersion(selectedPlugin)"
+          fluid
+          severity="info"
+          variant="outlined"
+          :disabled="pendingToggles.has(selectedPlugin.id)"
+          @click="setDefault(selectedPlugin)"
+        >
+          {{ t('workerPlugins.setDefaultVersion') }}
+        </Button>
+
+        <Divider />
+
+        <section class="detail-section">
+          <span class="section-label danger-label">{{ t('workerPlugins.versionStatus') }}</span>
+          <p>{{ t('workerPlugins.statusHint') }}</p>
+          <div class="inline-controls">
+            <Button
+              v-if="selectedPlugin.status === 'published'"
+              size="small"
+              @click="transition(selectedPlugin, 'deprecate')"
+            >
+              {{ t('workerPlugins.markDeprecated') }}
+            </Button>
+            <Button
+              v-if="selectedPlugin.status === 'deprecated'"
+              size="small"
+              variant="outlined"
+              @click="transition(selectedPlugin, 'republish')"
+            >
+              {{ t('workerPlugins.republish') }}
+            </Button>
+            <Button
+              v-if="selectedPlugin.status === 'published' || selectedPlugin.status === 'deprecated'"
+              size="small"
+              severity="danger"
+              variant="outlined"
+              @click="confirmVersionAction(selectedPlugin, 'revoke', $event.currentTarget as HTMLElement)"
+            >
+              {{ t('workerPlugins.revoke') }}
+            </Button>
+            <Button
+              size="small"
+              severity="danger"
+              @click="confirmVersionAction(selectedPlugin, 'deleteVersion', $event.currentTarget as HTMLElement)"
+            >
+              {{ t('workerPlugins.deleteVersion') }}
+            </Button>
+          </div>
+        </section>
+      </div>
+    </Drawer>
+
+    <Dialog
+      v-model:visible="showPublishModal"
+      modal
+      :draggable="false"
+      :header="t('workerPlugins.publishTitle')"
+      :close-button-props="{ 'aria-label': t('common.close') }"
+      style="width: min(720px, 92vw)"
+    >
+      <div class="publish-body">
+        <Message severity="warn" :closable="false">
           {{ t('workerPlugins.publishHint') }}
-        </NAlert>
-        <NInput
-          v-model:value="publishBundleText"
-          type="textarea"
-          :placeholder="t('workerPlugins.bundlePlaceholder')"
+        </Message>
+        <Textarea
+          v-model="publishBundleText"
+          :aria-label="t('workerPlugins.bundleLabel', 'Plugin bundle JSON')"
+          :placeholder="bundlePlaceholder"
           :rows="14"
-          style="font-family: monospace"
+          class="bundle-input"
         />
-        <NSpace justify="end">
-          <NButton @click="showPublishModal = false">{{ t('common.cancel') }}</NButton>
-          <NButton type="primary" :loading="publishing" @click="submitPublish">{{ t('workerPlugins.publishAction') }}</NButton>
-        </NSpace>
-      </NSpace>
-    </NModal>
+      </div>
+      <template #footer>
+        <Button severity="secondary" variant="outlined" @click="showPublishModal = false">{{ t('common.cancel') }}</Button>
+        <Button :disabled="publishing" @click="submitPublish">
+          <LoaderCircle v-if="publishing" :size="14" class="spin" aria-hidden="true" />
+          {{ t('workerPlugins.publishAction') }}
+        </Button>
+      </template>
+    </Dialog>
   </div>
 </template>
 
@@ -506,12 +536,12 @@ onMounted(load);
   margin: 0 auto;
 }
 
-.plugin-center-card {
-  overflow: hidden;
+.plugin-panel {
+  padding-top: 14px;
 }
 
 .section-label {
-  color: var(--n-text-color-3);
+  color: var(--color-muted);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -521,7 +551,7 @@ onMounted(load);
 .plugin-description,
 .detail-section p {
   margin: 0;
-  color: var(--n-text-color-3);
+  color: var(--color-muted);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -532,23 +562,22 @@ onMounted(load);
 
 .plugin-id,
 .digest-value {
-  color: var(--n-text-color-3);
+  color: var(--color-muted);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
 .drawer-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.drawer-title span {
-  overflow: hidden;
+.drawer-title strong {
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .drawer-body {
@@ -560,7 +589,7 @@ onMounted(load);
   display: block;
   padding: 8px 10px;
   border-radius: 6px;
-  background: var(--n-code-color);
+  background: var(--color-neutral-50);
 }
 
 .detail-section {
@@ -574,74 +603,100 @@ onMounted(load);
   justify-content: space-between;
   gap: 16px;
   padding: 12px;
-  border: 1px solid var(--n-border-color);
+  border: 1px solid var(--color-edge);
   border-radius: 8px;
 }
 
 .danger-label {
-  color: var(--n-error-color);
+  color: var(--color-error);
 }
-</style>
-
-<style>
-/*
- * 列 render 函数（h()）生成的单元格 DOM 不携带本组件的 scoped data-v attribute，
- * 表格内样式必须全局作用域；全部挂在 .worker-plugins-view 下避免泄漏。
- */
-.worker-plugins-view .plugin-identity {
+.plugin-identity {
   display: grid;
   gap: 2px;
 }
 
-.worker-plugins-view .plugin-identity-main {
+.inline-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
 
-.worker-plugins-view .plugin-identity-main strong {
-  color: var(--n-text-color-1);
+.plugin-identity strong {
+  color: var(--color-ink);
   font-weight: 600;
 }
 
-.worker-plugins-view .plugin-identity-id {
-  color: var(--n-text-color-3);
+.plugin-identity-id {
+  color: var(--color-muted);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.worker-plugins-view .configuration-summary {
+.configuration-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  color: var(--n-text-color-3);
+  color: var(--color-muted);
   font-size: 12px;
 }
 
-.worker-plugins-view .configuration-summary > :not(:last-child)::after {
+.configuration-summary > :not(:last-child)::after {
   margin-left: 8px;
-  color: var(--n-divider-color);
+  color: var(--color-neutral-500);
   content: "·";
 }
 
-.worker-plugins-view .configuration-profile {
+.configuration-profile {
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--n-code-color);
+  background: var(--color-neutral-50);
   font-size: 12px;
 }
 
-.worker-plugins-view .muted-value {
-  color: var(--n-text-color-disabled);
+.muted-value {
+  color: var(--color-text-muted);
 }
 
-.worker-plugins-view .plugin-row-revoked {
+.plugin-panel :deep(.plugin-row-revoked) {
   opacity: 0.55;
 }
 
-.worker-plugins-view .plugin-row-revoked:hover {
+.plugin-panel :deep(.plugin-row-revoked):hover {
   opacity: 0.8;
+}
+.plugin-panel :deep(.plugin-detail-cell) {
+  text-align: right;
+}
+.table-empty {
+  padding: 24px 0;
+  color: var(--color-muted);
+  text-align: center;
+}
+.publish-body {
+  display: grid;
+  gap: 16px;
+}
+.bundle-input {
+  width: 100%;
+  max-height: 45vh;
+  font-family: var(--font-mono);
+  resize: vertical;
+}
+@media (max-width: 450px) {
+  .enrollment-section {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 </style>

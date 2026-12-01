@@ -81,140 +81,128 @@ const router = createRouter({
           component: () => import('@/views/VirtualModelsView.vue'),
           meta: { requiresAdmin: true },
         },
+        // 导航已拍平（见 composables/useNavigation.ts）：每个页面直接注册，
+        // 路径不变以保住书签与深链接；详情页用 meta.title 供面包屑显示。
         {
-          // 监控中心：三个监控页是同一件事的分支，由 SectionShell 的 tab 切换。
-          path: 'monitoring',
-          component: () => import('@/components/SectionShell.vue'),
+          path: 'monitoring/worker-monitoring',
+          name: 'WorkerMonitoring',
+          component: () => import('@/views/WorkerMonitoringView.vue'),
           meta: { requiresAdmin: true },
-          children: [
-            {
-              path: '',
-              redirect: '/monitoring/worker-monitoring',
-            },
-            {
-              path: 'worker-monitoring',
-              name: 'WorkerMonitoring',
-              component: () => import('@/views/WorkerMonitoringView.vue'),
-            },
-            {
-              path: 'worker-monitoring/runs/:id',
-              name: 'AgentRunDetail',
-              component: () => import('@/views/AgentRunDetailView.vue'),
-              meta: { hideSectionTabs: true },
-            },
-            {
-              path: 'operations-monitoring',
-              name: 'OperationsMonitoring',
-              component: () => import('@/views/OperationsMonitoringView.vue'),
-            },
-            {
-              path: 'traffic-analysis',
-              name: 'TrafficAnalysis',
-              component: () => import('@/views/TrafficAnalysisView.vue'),
-            },
-          ],
+        },
+        {
+          path: 'monitoring/worker-monitoring/runs/:id',
+          name: 'AgentRunDetail',
+          component: () => import('@/views/AgentRunDetailView.vue'),
+          meta: { requiresAdmin: true, title: 'layout.pageTitle.agentRunDetail' },
+        },
+        {
+          path: 'monitoring/operations-monitoring',
+          name: 'OperationsMonitoring',
+          component: () => import('@/views/OperationsMonitoringView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'monitoring/traffic-analysis',
+          name: 'TrafficAnalysis',
+          component: () => import('@/views/TrafficAnalysisView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'monitoring',
+          redirect: '/monitoring/operations-monitoring',
+        },
+        {
+          path: 'experimental/expert-routing',
+          name: 'ExpertRouting',
+          component: () => import('@/views/ExpertRoutingView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'experimental/expert-routing/:id',
+          name: 'ExpertRoutingDetail',
+          component: () => import('@/views/ExpertRoutingDetailView.vue'),
+          meta: { requiresAdmin: true, title: 'layout.pageTitle.expertRoutingDetail' },
+        },
+        {
+          path: 'experimental/worker-plugins',
+          name: 'WorkerPlugins',
+          component: () => import('@/views/WorkerPluginsView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'experimental/cost-analysis',
+          name: 'CostAnalysis',
+          component: () => import('@/views/CostAnalysisView.vue'),
+          meta: { requiresAdmin: true },
         },
         {
           path: 'experimental',
-          component: () => import('@/components/SectionShell.vue'),
+          redirect: '/experimental/expert-routing',
+        },
+        {
+          path: 'tools/playground',
+          name: 'Playground',
+          component: () => import('@/views/PlaygroundView.vue'),
           meta: { requiresAdmin: true },
-          children: [
-            {
-              path: '',
-              redirect: '/experimental/expert-routing',
-            },
-            {
-              path: 'expert-routing',
-              name: 'ExpertRouting',
-              component: () => import('@/views/ExpertRoutingView.vue'),
-            },
-            {
-              path: 'expert-routing/:id',
-              name: 'ExpertRoutingDetail',
-              component: () => import('@/views/ExpertRoutingDetailView.vue'),
-              meta: { hideSectionTabs: true },
-            },
-            {
-              path: 'worker-plugins',
-              name: 'WorkerPlugins',
-              component: () => import('@/views/WorkerPluginsView.vue'),
-            },
-            {
-              path: 'cost-analysis',
-              name: 'CostAnalysis',
-              component: () => import('@/views/CostAnalysisView.vue'),
-            },
-          ],
+        },
+        {
+          path: 'tools/logs',
+          name: 'Logs',
+          component: () => import('@/views/LogsView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'tools/api-requests',
+          name: 'ApiRequests',
+          component: () => import('@/views/ApiRequestsView.vue'),
+          meta: { requiresAdmin: true },
         },
         {
           path: 'tools',
-          component: () => import('@/components/SectionShell.vue'),
+          redirect: '/tools/playground',
+        },
+        {
+          path: 'settings/general',
+          name: 'Settings',
+          component: () => import('@/views/SettingsView.vue'),
           meta: { requiresAdmin: true },
-          children: [
-            {
-              path: '',
-              redirect: '/tools/playground',
-            },
-            {
-              path: 'playground',
-              name: 'Playground',
-              component: () => import('@/views/PlaygroundView.vue'),
-            },
-            {
-              path: 'logs',
-              name: 'Logs',
-              component: () => import('@/views/LogsView.vue'),
-            },
-            {
-              path: 'api-requests',
-              name: 'ApiRequests',
-              component: () => import('@/views/ApiRequestsView.vue'),
-            },
-          ],
+        },
+        {
+          path: 'settings/security-settings',
+          name: 'SecuritySettings',
+          component: () => import('@/views/SecuritySettingsView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'settings/user-access',
+          name: 'UserAccess',
+          component: () => import('@/views/UserAccessView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'settings/backup',
+          name: 'Backup',
+          component: () => import('@/views/BackupView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'settings/developer-settings',
+          name: 'DeveloperSettings',
+          component: () => import('@/views/DeveloperSettingsView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'settings/db-maintenance',
+          name: 'DatabaseMaintenance',
+          component: () => import('@/views/DatabaseMaintenanceView.vue'),
+          meta: { requiresAdmin: true },
         },
         {
           path: 'settings',
-          component: () => import('@/components/SectionShell.vue'),
-          meta: { requiresAdmin: true },
-          children: [
-            {
-              path: '',
-              redirect: '/settings/general',
-            },
-            {
-              path: 'general',
-              name: 'Settings',
-              component: () => import('@/views/SettingsView.vue'),
-            },
-            {
-              path: 'security-settings',
-              name: 'SecuritySettings',
-              component: () => import('@/views/SecuritySettingsView.vue'),
-            },
-            {
-              path: 'user-access',
-              name: 'UserAccess',
-              component: () => import('@/views/UserAccessView.vue'),
-            },
-            {
-              path: 'backup',
-              name: 'Backup',
-              component: () => import('@/views/BackupView.vue'),
-            },
-            {
-              path: 'developer-settings',
-              name: 'DeveloperSettings',
-              component: () => import('@/views/DeveloperSettingsView.vue'),
-            },
-            {
-              path: 'db-maintenance',
-              name: 'DatabaseMaintenance',
-              component: () => import('@/views/DatabaseMaintenanceView.vue'),
-            },
-          ],
+          redirect: '/settings/general',
         },
 
-        // ---- 旧地址兼容（书签、外部链接、页面内硬编码跳转）----
+        // ---- 旧地址兼容（书签和外部链接）----
         { path: 'worker-monitoring', redirect: legacy('/monitoring/worker-monitoring') },
         {
           path: 'worker-monitoring/runs/:id',

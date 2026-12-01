@@ -1,19 +1,31 @@
-/*
- * shadcn-vue Tailwind 试点样式。
- * 仅引入 theme + utilities 两层，刻意跳过 preflight（base 层的全局 reset），
- * 以免破坏 Naive UI 的默认样式。
- */
-@layer theme, base, components, utilities;
+@layer theme, base, primevue, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
+/* PrimeVue 主题变量的 Tailwind 映射（bg-primary / text-muted-color / surface-* 等） */
+@import "tailwindcss-primeui";
 
 @theme inline {
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-primary-subtle-border: var(--primary-subtle-border);
+  --color-canvas: var(--color-bg-canvas);
+  --color-surface: var(--color-bg-surface);
+  --color-subtle: var(--color-bg-subtle);
+  --color-default: var(--color-border-default);
+  --color-strong: var(--color-border-strong);
+  --color-heading: var(--color-text-primary);
+  --color-body: var(--color-text-secondary);
+  --color-caption: var(--color-text-muted);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -62,17 +74,21 @@
  * 此处不再出现裸 hex。--radius 为尺寸而非颜色，保留字面量。
  */
 :root {
-  --radius: 0.5rem;
-  --background: var(--color-neutral-0);
+  --radius: 0.375rem;
+  --background: var(--color-bg-canvas);
   --foreground: var(--color-neutral-900);
   --card: var(--color-neutral-0);
   --card-foreground: var(--color-neutral-900);
   --primary: var(--color-brand-600);
+  --primary-hover: var(--color-brand-500);
+  --primary-active: var(--color-brand-700);
   --primary-foreground: var(--color-neutral-0);
+  --primary-subtle: var(--color-brand-50);
+  --primary-subtle-border: var(--color-brand-200);
   --secondary: var(--color-neutral-100);
   --secondary-foreground: var(--color-neutral-900);
-  --muted: var(--color-neutral-50);
-  --muted-foreground: var(--color-neutral-700);
+  --muted: var(--color-bg-subtle);
+  --muted-foreground: var(--color-text-secondary);
   --accent: var(--color-neutral-100);
   --accent-foreground: var(--color-neutral-900);
   --destructive: var(--color-error);

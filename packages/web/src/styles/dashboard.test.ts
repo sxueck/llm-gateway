@@ -1,18 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { brandScale, contrastRatio, neutralScale } from './color-tokens';
 
 const css = readFileSync(new URL('./dashboard.css', import.meta.url), 'utf8');
+const strip = readFileSync(new URL('../components/ui/StatsStrip.vue', import.meta.url), 'utf8');
 
 describe('dashboard visual hierarchy', () => {
-  it('uses a dark brand surface with readable primary-card text', () => {
-    expect(css).toMatch(/\.dashboard-primary \.n-card\.stat-card-primary\s*\{[^}]*background:\s*var\(--color-brand-700\)/);
-    expect(css).toMatch(/\.stat-card-primary \.stat-detail-value\s*\{[^}]*color:\s*var\(--color-neutral-0\)/);
-    expect(contrastRatio(brandScale[700], neutralScale[0])).toBeGreaterThanOrEqual(4.5);
+  it('uses a bordered KPI strip with shared surface and number tokens', () => {
+    expect(strip).toMatch(/\.stats-strip\s*\{[^}]*border:\s*1px solid var\(--color-edge\)/);
+    expect(strip).toMatch(/:slotted\(\*\)\s*\{[^}]*background:\s*var\(--color-surface\)/);
+    expect(css).toMatch(/\.dashboard-kpi__value,[^{}]*\{[^}]*font-family:\s*var\(--font-mono\)/);
   });
 
-  it('aligns dashboard actions right on wide layouts and left after stacking', () => {
-    expect(css).toMatch(/\.dashboard-view :deep\(\.page-heading__actions\)\s*\{\s*justify-content:\s*flex-end/);
-    expect(css).toMatch(/@media \(max-width: 700px\)\s*\{\s*\.dashboard-view :deep\(\.page-heading__actions\)\s*\{\s*justify-content:\s*flex-start/);
+  it('stacks the chart and routing panels on narrow screens', () => {
+    expect(css).toMatch(/\.dashboard-board\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1\.9fr\) minmax\(0, 1fr\)/);
+    expect(css).toMatch(/@media \(max-width: 980px\)\s*\{\s*\.dashboard-board\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   });
 });

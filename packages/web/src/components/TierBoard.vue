@@ -1,44 +1,43 @@
 <template>
-  <div class="tier-board" :style="{ '--tier-border': themeVars.borderColor, '--tier-surface': themeVars.actionColor, '--tier-card': themeVars.cardColor, '--tier-muted': themeVars.textColor3 }">
+  <div class="tier-board">
     <div class="board-toolbar">
-      <n-text depth="3" class="board-hint">
+      <span class="board-hint">
         {{ t('expertRouting.tierBoardHint') }}
-      </n-text>
-      <n-space :size="8">
-        <n-button size="small" type="primary" @click="openAddModal">
-          <template #icon>
-            <n-icon><AddOutline /></n-icon>
-          </template>
-          {{ t('expertRouting.addFromLibrary') }}
-        </n-button>
-        <n-button
+      </span>
+      <div class="board-actions">
+        <Button size="small" @click="openAddModal">
+          <Plus :size="14" aria-hidden="true" />
+          <span>{{ t('expertRouting.addFromLibrary') }}</span>
+        </Button>
+        <Button
           size="small"
-          :loading="autoAssigning"
-          :disabled="experts.length === 0"
+          severity="secondary"
+          variant="outlined"
+          :disabled="experts.length === 0 || autoAssigning"
           @click="handleAutoAssign"
         >
-          <template #icon>
-            <n-icon><SwapHorizontalOutline /></n-icon>
-          </template>
-          {{ t('expertRouting.autoAssignBands') }}
-        </n-button>
-      </n-space>
+          <LoaderCircle v-if="autoAssigning" :size="14" class="spin" aria-hidden="true" />
+          <ArrowLeftRight v-else :size="14" aria-hidden="true" />
+          <span>{{ t('expertRouting.autoAssignBands') }}</span>
+        </Button>
+      </div>
     </div>
 
-    <n-alert
+    <Message
       v-for="warning in warnings"
       :key="warning"
-      type="warning"
-      :show-icon="true"
+      severity="warn"
+      :closable="false"
+      class="board-warning"
     >
       {{ warning }}
-    </n-alert>
+    </Message>
 
     <Empty
       v-if="experts.length === 0"
       :description="t('expertRouting.noExperts')"
       :show-icon="false"
-      style="padding: 40px 0"
+      class="board-empty"
     />
 
     <div v-else class="tier-columns">
@@ -50,9 +49,9 @@
       >
         <div class="tier-column-header">
           <span>{{ t(`expertRouting.band.${band}`) }}</span>
-          <n-tag size="small" :type="band === 'low' ? 'success' : band === 'medium' ? 'warning' : 'error'" :bordered="false">
+          <Tag :severity="BAND_SEVERITY[band]" class="tier-column-count">
             {{ columns[band].length }}
-          </n-tag>
+          </Tag>
         </div>
         <div class="tier-column-desc">{{ t(`expertRouting.band.${band}Desc`) }}</div>
         <div class="tier-column-body">
@@ -68,34 +67,38 @@
             @move-down="moveExpert(band, index, 1)"
             @remove="removeExpert(expert.id)"
           />
-          <n-text
+          <span
             v-if="columns[band].length === 0"
-            depth="3"
             class="tier-column-empty"
           >
             {{ t('expertRouting.noExperts') }}
-          </n-text>
+          </span>
         </div>
       </div>
     </div>
 
-    <n-modal
-      v-model:show="showAddModal"
-      preset="card"
-      :title="t('expertRouting.addCandidateTitle')"
+    <Dialog
+      v-model:visible="showAddModal"
+      modal
+      :header="t('expertRouting.addCandidateTitle')"
       :style="{ width: '560px', maxWidth: '92vw' }"
-      :segmented="{ footer: 'soft' }"
+      :draggable="false"
     >
-      <n-form label-placement="top" size="small">
-        <n-form-item :label="t('expertRouting.targetBand')">
-          <n-radio-group v-model:value="addBand">
-            <n-space>
-              <n-radio v-for="band in BANDS" :key="band" :value="band">
-                {{ t(`expertRouting.band.${band}`) }}
-              </n-radio>
-            </n-space>
-          </n-radio-group>
-        </n-form-item>
+      <div class="add-form">
+        <div class="add-field">
+          <span class="add-field__label">{{ t('expertRouting.targetBand') }}</span>
+          <RadioButtonGroup
+            v-model="addBand"
+            class="band-options"
+            role="radiogroup"
+            :aria-label="t('expertRouting.targetBand')"
+          >
+            <label v-for="band in BANDS" :key="band" class="band-option">
+              <RadioButton :value="band" />
+              <span>{{ t(`expertRouting.band.${band}`) }}</span>
+            </label>
+          </RadioButtonGroup>
+        </div>
         <ModelSelector
           v-model:type="addType"
           v-model:model-id="addModelId"
@@ -104,41 +107,30 @@
           :provider-options="providerOptions"
           :virtual-model-options="virtualModelOptions"
         />
-      </n-form>
+      </div>
       <template #footer>
-        <n-space justify="end" :size="8">
-          <n-button size="small" @click="showAddModal = false">
-            {{ t('common.cancel') }}
-          </n-button>
-          <n-button size="small" type="primary" :disabled="!canAdd" @click="handleAdd">
-            {{ t('expertRouting.add') }}
-          </n-button>
-        </n-space>
+        <Button severity="secondary" variant="outlined" @click="showAddModal = false">
+          {{ t('common.cancel') }}
+        </Button>
+        <Button :disabled="!canAdd" @click="handleAdd">
+          {{ t('expertRouting.add') }}
+        </Button>
       </template>
-    </n-modal>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useMessage } from 'naive-ui';
+import Button from 'primevue/button';
+import Dialog from 'primevue/dialog';
+import Message from 'primevue/message';
+import RadioButton from 'primevue/radiobutton';
+import RadioButtonGroup from 'primevue/radiobuttongroup';
+import Tag from 'primevue/tag';
+import { ArrowLeftRight, LoaderCircle, Plus } from 'lucide-vue-next';
 import { Empty } from '@/components/ui/empty'
-import {
-  NAlert,
-  NButton,
-  NForm,
-  NFormItem,
-  NIcon,
-  NModal,
-  NRadio,
-  NRadioGroup,
-  NSpace,
-  NTag,
-  NText,
-  useThemeVars,
-} from 'naive-ui';
-import { Plus as AddOutline, ArrowLeftRight as SwapHorizontalOutline } from 'lucide-vue-next';
 import {
   expertRoutingApi,
   type Band,
@@ -147,10 +139,18 @@ import {
 } from '@/api/expert-routing';
 import ModelSelector from '@/components/ModelSelector.vue';
 import TierModelCard from '@/components/TierModelCard.vue';
+import { useNotify } from '@/composables/useNotify';
 import { useProviderStore } from '@/stores/provider';
 import { useModelStore } from '@/stores/model';
 
 const BANDS: Band[] = ['low', 'medium', 'high'];
+
+// 档位计数标签：低档绿、中档琥珀、高档红，沿用迁移前的语义色。
+const BAND_SEVERITY: Record<Band, 'success' | 'warn' | 'danger'> = {
+  low: 'success',
+  medium: 'warn',
+  high: 'danger',
+};
 
 interface Props {
   experts: ExpertTarget[];
@@ -164,8 +164,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const message = useMessage();
-const themeVars = useThemeVars();
+const notify = useNotify();
 const providerStore = useProviderStore();
 const modelStore = useModelStore();
 
@@ -298,9 +297,9 @@ async function handleAutoAssign() {
         band: response.assignment[expert.id] ?? expert.band,
       })),
     );
-    message.success(t('expertRouting.autoAssignSuccess'));
+    notify.success(t('expertRouting.autoAssignSuccess'));
   } catch (error: any) {
-    message.error(error.message || t('messages.operationFailed'));
+    notify.error(error.message || t('messages.operationFailed'));
   } finally {
     autoAssigning.value = false;
   }
@@ -372,6 +371,22 @@ onBeforeUnmount(() => {
 
 .board-hint {
   font-size: 12px;
+  color: var(--color-muted);
+}
+
+.board-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.board-warning {
+  margin-bottom: 12px;
+}
+
+.board-empty {
+  padding: 40px 0;
 }
 
 .tier-columns {
@@ -381,9 +396,9 @@ onBeforeUnmount(() => {
 }
 
 .tier-column {
-  border: 1px solid var(--tier-border);
-  border-radius: 10px;
-  background: var(--tier-surface);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-fog);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -397,7 +412,8 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   font-size: 13px;
   font-weight: 600;
-  background: var(--tier-card);
+  color: var(--color-ink);
+  background: var(--color-surface);
 }
 
 .tier-column-desc {
@@ -405,9 +421,9 @@ onBeforeUnmount(() => {
   min-height: 48px;
   line-height: 1.6;
   font-size: 12px;
-  color: var(--tier-muted);
-  border-bottom: 1px solid var(--tier-border);
-  background: var(--tier-card);
+  color: var(--color-muted);
+  border-bottom: 1px solid var(--color-edge);
+  background: var(--color-surface);
 }
 
 .tier-column-body {
@@ -423,10 +439,45 @@ onBeforeUnmount(() => {
   font-size: 12px;
   text-align: center;
   padding: 32px 0;
+  color: var(--color-muted);
 }
 
-.tier-board > :deep(.n-alert) {
-  margin-bottom: 12px;
+/* ---- 添加候选模型弹窗 ---- */
+.add-form {
+  display: grid;
+  gap: 16px;
+}
+
+.add-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-neutral-600);
+}
+
+.band-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.band-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 700px) {
@@ -436,6 +487,10 @@ onBeforeUnmount(() => {
 
   .board-toolbar {
     align-items: flex-start;
+  }
+
+  .board-actions {
+    width: 100%;
   }
 }
 </style>

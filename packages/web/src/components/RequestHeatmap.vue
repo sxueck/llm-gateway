@@ -159,7 +159,7 @@ onUnmounted(() => {
 .heatmap-months span { white-space: nowrap; padding: 0 2px; background: var(--color-neutral-0); }
 .heatmap-months span:last-child:not(:first-child) { justify-self: end; }
 .heatmap-grid { grid-auto-flow: column; grid-template-rows: repeat(7, auto); row-gap: 3px; }
-.heatmap-cell { width: 100%; aspect-ratio: 1; max-height: 18px; padding: 0; border: 0; border-radius: 3px; background: var(--color-brand-100); }
+.heatmap-cell { width: 100%; aspect-ratio: 1; max-height: 18px; padding: 0; border: 0; border-radius: 3px; background: var(--color-neutral-100); }
 button.heatmap-cell { cursor: pointer; }
 button.heatmap-cell:focus-visible, button.heatmap-cell.selected { outline: 2px solid var(--color-brand-800); outline-offset: 2px; position: relative; z-index: 1; }
 .heatmap-cell.empty { visibility: hidden; }

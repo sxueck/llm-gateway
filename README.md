@@ -31,6 +31,10 @@ cp .env.example .env
 
 编辑 `.env`，为 `JWT_SECRET` 设置至少 32 个字符的随机值，设置 `MYSQL_PASSWORD`，并添加 `PUBLIC_URL`（本机使用 `http://localhost:13030`，服务器使用实际访问地址）。
 
+> **PrimeVue 5 许可说明**：Web 控制台使用 PrimeVue 5（遵循 PrimeUI 许可协议）。为避免在开源仓库和公开 Docker 镜像中暴露或转授个人密钥，公开镜像**不包含** PrimeVue 许可 key。请根据自身或组织的使用条件前往 [PrimeUI Licenses](https://primeui.dev/licenses) 自行申请免费的社区版或商业版 key，并写入 `.env` 的 `PRIMEVUE_LICENSE` 中：
+> - 该变量通过后端运行时注入前端，续期时更新 `compose/.env`，在 `compose/` 目录执行 `docker compose up -d` 以重建配置已变更的容器；无需重建镜像。仅执行 `docker compose restart` 不会加载新的环境变量；
+> - 若暂不配置，控制台页面会显示 PrimeUI 许可提示横幅，但不影响 `/v1` 网关 API 服务本身。
+
 ```bash
 docker compose up -d
 ```
@@ -67,4 +71,4 @@ OpenAI 兼容客户端的 Base URL 填 `http://localhost:13030/v1`，API Key 填
 
 ## 贡献与许可证
 
-欢迎提交 [Issue](https://github.com/sxueck/llm-gateway/issues) 和 [Pull Request](https://github.com/sxueck/llm-gateway/pulls)。项目采用 [MIT 许可证](LICENSE)，使用 [Fastify](https://fastify.dev/) 和 [Naive UI](https://www.naiveui.com/)。
+欢迎提交 [Issue](https://github.com/sxueck/llm-gateway/issues) 和 [Pull Request](https://github.com/sxueck/llm-gateway/pulls)。项目采用 [MIT 许可证](LICENSE)，使用 [Fastify](https://fastify.dev/) 和 [PrimeVue 5](https://primevue.org/)（PrimeVue 5 受 PrimeUI 社区/商业许可条款约束，自部署需自行配置 `PRIMEVUE_LICENSE`）。

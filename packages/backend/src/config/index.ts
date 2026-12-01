@@ -41,6 +41,7 @@ const envSchema = z.object({
   // 逗号分隔的 CIDR 或裸 IP，解析规则见 services/login-lockout.ts。
   LOGIN_LOCKOUT_TRUSTED_PROXIES: z.string().default(""),
   LOGIN_LOCKOUT_EXEMPT_NETWORKS: z.string().default(""),
+  PRIMEVUE_LICENSE: z.string().optional(),
 });
 
 const env = envSchema.parse(process.env);
@@ -75,6 +76,7 @@ export const appConfig = {
     trustedProxies: parseIpCidrList(env.LOGIN_LOCKOUT_TRUSTED_PROXIES),
     exemptNetworks: parseIpCidrList(env.LOGIN_LOCKOUT_EXEMPT_NETWORKS),
   },
+  primeVueLicense: env.PRIMEVUE_LICENSE?.trim() || undefined,
   mysql: {
     host: env.MYSQL_HOST,
     port: parseInt(env.MYSQL_PORT, 10),

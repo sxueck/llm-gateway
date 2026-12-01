@@ -142,6 +142,13 @@ Important:
 
 - For reasoning models, if the response contains reasoning items alongside tool calls, those items must be passed back as part of the running input when submitting tool outputs.
 
+### Upstream failures (HTTP/SSE)
+
+These rules apply when the gateway uses an HTTP upstream for `/v1/responses`.
+
+- On an upstream HTTP error, the gateway forwards valid `Retry-After` and `retry-after-ms` headers from the target whose error it returns. A successful fallback does not inherit those headers.
+- A `response.failed` event ends the stream even if no output was produced. Inspect `response.error.code`, `response.error.message`, and optional `response.error.headers` for retry timing; HTTP 200 only means the SSE stream opened, not that the request succeeded.
+
 ---
 
 ## 3) Anthropic Claude Messages API (`/v1/messages`)

@@ -1,306 +1,265 @@
 <template>
-  <n-modal
-    :show="show"
-    preset="card"
+  <Dialog
+    :visible="show"
+    modal
+    :draggable="false"
+    :dismissable-mask="!submitting"
+    :close-on-escape="!submitting && !showModelPicker"
+    :close-button-props="{ severity: 'secondary', text: true, rounded: true, 'aria-label': t('common.close'), disabled: submitting }"
     class="provider-dialog"
-    :auto-focus="false"
-    :closable="false"
-    :mask-closable="!submitting"
-    :style="{ width: '860px', maxWidth: '94vw' }"
-    :segmented="{ content: true, footer: true }"
-    @update:show="handleShowChange"
+    :style="{ width: 'min(760px, 94vw)' }"
+    @update:visible="handleShowChange"
   >
-    <template #header>
+    <template #header="{ headerId }">
       <div class="dialog-header">
-        <h2 class="dialog-title">{{ isEdit ? t('providers.editProvider') : t('providers.addProvider') }}</h2>
+        <h2 :id="headerId" class="dialog-title">{{ isEdit ? t('providers.editProvider') : t('providers.addProvider') }}</h2>
         <p class="dialog-subtitle">{{ isEdit ? form.id : t('providers.form.dialogSubtitle') }}</p>
       </div>
     </template>
-    <template #header-extra>
-      <n-button
-        quaternary
-        circle
-        size="small"
-        :aria-label="t('common.cancel')"
-        :disabled="submitting"
-        @click="handleShowChange(false)"
-      >
-        <template #icon><n-icon :component="CloseOutline" /></template>
-      </n-button>
-    </template>
 
-    <div class="dialog-body">
-      <n-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-placement="top"
-        size="medium"
-        class="dialog-form"
-        @submit.prevent
-      >
-        <section class="dialog-section">
-          <header class="section-head">
-            <h3>{{ t('providers.form.basic') }}</h3>
-            <p>{{ t('providers.form.basicHint') }}</p>
-          </header>
+    <form :id="formId" novalidate class="dialog-form" @submit.prevent>
+      <section class="dialog-section">
+        <header class="section-head">
+          <h3>{{ t('providers.form.basic') }}</h3>
+          <p>{{ t('providers.form.basicHint') }}</p>
+        </header>
 
-          <div class="field-row">
-            <n-form-item :label="t('providers.form.displayName')" path="name" class="field">
-              <n-input v-model:value="form.name" :placeholder="t('providers.form.displayNamePlaceholder')" />
-            </n-form-item>
+        <div class="field-row">
+          <div class="field">
+            <label :for="`${formId}-name`">{{ t('providers.form.displayName') }}</label>
+            <InputText
+              :id="`${formId}-name`" v-model="form.name" required fluid autofocus
+              :placeholder="t('providers.form.displayNamePlaceholder')"
+              :invalid="!!visibleError('name')" :aria-describedby="errorId('name')"
+              @input="markDirty('name')" @blur="handleBlur('name')"
+            />
+            <small v-if="visibleError('name')" :id="errorId('name')" class="field-error">{{ visibleError('name') }}</small>
+          </div>
 
-            <n-form-item :label="t('providers.form.providerId')" path="id" class="field">
-              <n-input
-                v-model:value="form.id"
+          <div class="field">
+            <label :for="`${formId}-id`">{{ t('providers.form.providerId') }}</label>
+            <div class="validated-input">
+              <InputText
+                :id="`${formId}-id`" v-model="form.id" required fluid
                 :disabled="isEdit"
                 :placeholder="t('providers.form.providerIdPlaceholder')"
-                :status="idStatus"
-              >
-                <template #suffix>
-                  <n-icon v-if="idOk" :component="CheckmarkCircle" class="field-ok" />
-                </template>
-              </n-input>
-            </n-form-item>
+                :invalid="!!visibleError('id')" :aria-describedby="errorId('id')"
+                @input="markDirty('id')" @blur="handleBlur('id')"
+              />
+              <CircleCheck v-if="idOk" class="field-ok" :size="16" aria-hidden="true" />
+            </div>
+            <small v-if="visibleError('id')" :id="errorId('id')" class="field-error">{{ visibleError('id') }}</small>
           </div>
+        </div>
 
-          <n-form-item :label="t('common.description')" path="description">
-            <n-input
-              v-model:value="form.description"
-              type="textarea"
-              :autosize="{ minRows: 1, maxRows: 3 }"
-              :placeholder="t('providers.form.descriptionPlaceholder')"
+        <div class="field">
+          <label :for="`${formId}-description`">{{ t('common.description') }}</label>
+          <Textarea
+            :id="`${formId}-description`" v-model="form.description" rows="2" fluid
+            :placeholder="t('providers.form.descriptionPlaceholder')"
+          />
+        </div>
+        <p v-if="isEdit" class="field-note">{{ t('providers.form.idLockedHint') }}</p>
+      </section>
+
+      <section class="dialog-section">
+        <header class="section-head section-head--aside">
+          <div>
+            <h3 :id="`${formId}-connection`">{{ t('providers.form.sectionConnection') }}</h3>
+            <p>{{ t('providers.form.connectionHint') }}</p>
+          </div>
+          <SelectButton
+            v-model="form.protocolMode"
+            :options="protocolModes"
+            option-label="label" option-value="value"
+            :allow-empty="false"
+            :aria-labelledby="`${formId}-connection`"
+            size="small"
+          />
+        </header>
+
+        <div v-if="form.protocolMode === 'single'" class="field">
+          <label :for="`${formId}-base-url`">{{ t('providers.apiBase') }}</label>
+          <div class="validated-input">
+            <InputText
+              :id="`${formId}-base-url`" v-model="form.baseUrl" required fluid inputmode="url"
+              placeholder="https://api.example.com/v1" :invalid="!!visibleError('baseUrl')"
+              :aria-describedby="errorId('baseUrl')" @input="markDirty('baseUrl')" @blur="handleBlur('baseUrl')"
             />
-          </n-form-item>
-
-          <p v-if="isEdit" class="field-note">{{ t('providers.form.idLockedHint') }}</p>
-        </section>
-
-        <section class="dialog-section">
-          <header class="section-head section-head--aside">
-            <div>
-              <h3>{{ t('providers.form.sectionConnection') }}</h3>
-              <p>{{ t('providers.form.connectionHint') }}</p>
-            </div>
-            <n-radio-group v-model:value="form.protocolMode" size="small" name="provider-protocol-mode">
-              <n-radio-button value="single">{{ t('providers.form.protocolSingle') }}</n-radio-button>
-              <n-radio-button value="multi">{{ t('providers.form.protocolMulti') }}</n-radio-button>
-            </n-radio-group>
-          </header>
-
-          <n-form-item v-if="form.protocolMode === 'single'" label="Base URL" path="baseUrl" class="connection-url">
-            <n-input v-model:value="form.baseUrl" placeholder="https://api.example.com/v1" :status="baseUrlStatus">
-              <template #suffix>
-                <n-icon v-if="baseUrlOk" :component="CheckmarkCircle" class="field-ok" />
-              </template>
-            </n-input>
-          </n-form-item>
-
-          <n-form-item v-else :label="t('providers.form.protocolUrls')" path="protocolUrls" class="connection-url">
-            <div class="protocol-grid">
-              <div v-for="protocol in PROTOCOLS" :key="protocol.key" class="protocol-field">
-                <span class="protocol-name">{{ protocol.label }}</span>
-                <n-input
-                  v-model:value="form.protocolUrls[protocol.key]"
-                  :placeholder="protocol.placeholder"
-                  size="small"
-                  :status="protocolStatus(protocol.key)"
-                  @blur="touchProtocol(protocol.key)"
-                />
-              </div>
-              <p class="field-note">{{ t('providers.form.protocolMultiHint') }}</p>
-            </div>
-          </n-form-item>
-
-          <n-form-item label="API Key" path="apiKey">
-            <n-input-group>
-              <n-input
-                v-model:value="form.apiKey"
-                class="api-key-input"
-                :disabled="loadingKey"
-                type="password"
-                show-password-on="click"
-                :placeholder="isEdit ? t('providers.form.apiKeyKeep') : t('providers.form.apiKeyRequired')"
-                :status="apiKeyStatus"
-              >
-                <template #suffix>
-                  <n-icon v-if="apiKeyOk" :component="CheckmarkCircle" class="field-ok" />
-                </template>
-              </n-input>
-              <n-button :aria-label="t('providers.form.paste')" :disabled="loadingKey" @click="pasteApiKey">
-                <template #icon><n-icon :component="ClipboardOutline" /></template>
-              </n-button>
-            </n-input-group>
-          </n-form-item>
-          <p v-if="keyNote" class="field-note">{{ keyNote }}</p>
-        </section>
-
-        <section class="dialog-section">
-          <header class="section-head section-head--aside">
-            <div>
-              <h3>{{ t('providers.form.selectModels') }}</h3>
-              <p>{{ t('providers.form.modelsDescription') }}</p>
-            </div>
-            <Transition name="model-action" mode="out-in">
-            <span v-if="fetchedOnce && discovered.length" key="choose" class="model-action">
-            <n-popover trigger="click" placement="bottom-end" :style="{ width: 'min(520px, 90vw)' }">
-              <template #trigger>
-                <n-button size="tiny" type="primary" secondary>{{ t('providers.form.chooseModels') }}</n-button>
-              </template>
-            <div class="model-picker">
-            <div class="model-toolbar">
-              <n-button text type="primary" size="small" :loading="fetching" :disabled="!canFetchModels" @click="fetchModels">
-                {{ t('providers.form.refreshModels') }}
-              </n-button>
-              <n-input
-                v-model:value="modelSearch"
-                size="small"
-                clearable
-                :placeholder="t('providers.form.searchModels')"
-                :aria-label="t('providers.form.searchModels')"
-                class="model-search"
-              >
-                <template #prefix><n-icon :component="SearchOutline" /></template>
-              </n-input>
-              <n-button text type="primary" size="small" @click="toggleVisibleModels">
-                {{ allVisibleSelected ? t('providers.form.clearVisible') : t('providers.form.selectVisible') }}
-              </n-button>
-            </div>
-
-            <div class="model-list" role="group" :aria-label="t('providers.form.selectModels')">
-              <div
-                v-for="model in filteredModels"
-                :key="model.id"
-                class="model-row"
-                :class="{ 'model-row--existing': isExistingModel(model.id), 'model-row--on': isSelectedModel(model.id) }"
-                @click="toggleModel(model.id)"
-              >
-                <n-checkbox
-                  :checked="isSelectedModel(model.id)"
-                  :disabled="isExistingModel(model.id)"
-                  :aria-label="model.name || model.id"
-                  @update:checked="toggleModel(model.id)"
-                  @click.stop
-                />
-                <span class="model-text">
-                  <span class="model-name">{{ model.name || model.id }}</span>
-                  <code v-if="model.name && model.name !== model.id" class="model-id">{{ model.id }}</code>
-                </span>
-                <span v-if="isExistingModel(model.id)" class="model-badge">
-                  {{ t('providers.form.modelAlreadyAdded') }}
-                </span>
-              </div>
-              <p v-if="!filteredModels.length" class="model-empty">{{ t('providers.form.noMatchingModels') }}</p>
-            </div>
-
-            </div>
-            </n-popover>
-            </span>
-            <span v-else key="fetch" class="model-action">
-            <n-button
-              size="tiny"
-              type="primary"
-              secondary
-              :loading="fetching"
-              :disabled="!canFetchModels"
-              @click="fetchModels"
-            >
-              <template #icon><n-icon :component="CloudDownloadOutline" /></template>
-              {{ fetchedOnce ? t('providers.form.refreshModels') : t('providers.form.fetchModels') }}
-            </n-button>
-            </span>
-            </Transition>
-          </header>
-
-          <div class="model-state">
-          <p v-if="!canFetchModels && !fetching && !loadingKey && !(isEdit && !form.apiKey.trim())" class="field-note">{{ fetchBlockedNote }}</p>
-          <div v-if="fetching" class="model-loading">
-            <n-skeleton height="34px" :sharp="false" />
+            <CircleCheck v-if="baseUrlOk" class="field-ok" :size="16" aria-hidden="true" />
           </div>
+          <small v-if="visibleError('baseUrl')" :id="errorId('baseUrl')" class="field-error">{{ visibleError('baseUrl') }}</small>
+        </div>
 
+        <fieldset v-else class="field protocol-fields" :aria-describedby="errorId('protocolUrls')">
+          <legend>{{ t('providers.form.protocolUrls') }}</legend>
+          <div v-for="protocol in PROTOCOLS" :key="protocol.key" class="protocol-field">
+            <label :for="`${formId}-${protocol.key}`">{{ protocol.label }}</label>
+            <InputText
+              :id="`${formId}-${protocol.key}`" v-model="form.protocolUrls[protocol.key]"
+              :placeholder="protocol.placeholder" size="small" fluid inputmode="url"
+              :invalid="!!visibleError(protocol.key)" :aria-describedby="errorId(protocol.key)"
+              @input="markDirty(protocol.key)" @blur="handleBlur(protocol.key)"
+            />
+            <small v-if="visibleError(protocol.key)" :id="errorId(protocol.key)" class="field-error">{{ visibleError(protocol.key) }}</small>
+          </div>
+          <small v-if="visibleError('protocolUrls')" :id="errorId('protocolUrls')" class="field-error">{{ visibleError('protocolUrls') }}</small>
+          <p class="field-note">{{ t('providers.form.protocolMultiHint') }}</p>
+        </fieldset>
+
+        <div class="field">
+          <label :for="`${formId}-api-key`">{{ t('providers.apiKey') }}</label>
+          <div class="key-controls">
+            <div class="validated-input key-input">
+              <InputText
+                :id="`${formId}-api-key`" v-model="form.apiKey" fluid
+                :disabled="loadingKey" :required="!isEdit"
+                :type="showApiKey ? 'text' : 'password'" autocomplete="off" :spellcheck="false" autocapitalize="off"
+                :placeholder="isEdit ? t('providers.form.apiKeyKeep') : t('providers.form.apiKeyRequired')"
+                :invalid="!!visibleError('apiKey')" :aria-describedby="errorId('apiKey')"
+                @input="markDirty('apiKey')" @blur="handleBlur('apiKey')"
+              />
+              <CircleCheck v-if="apiKeyOk" class="field-ok" :size="16" aria-hidden="true" />
+            </div>
+            <Button type="button" variant="outlined" severity="secondary" :disabled="loadingKey" :aria-pressed="showApiKey"
+              :aria-label="t('providers.form.showApiKey', 'Show API key')" @click="showApiKey = !showApiKey">
+              <EyeOff v-if="showApiKey" :size="16" aria-hidden="true" />
+              <Eye v-else :size="16" aria-hidden="true" />
+            </Button>
+            <Button type="button" variant="outlined" severity="secondary" :aria-label="t('providers.form.paste')" :disabled="loadingKey" @click="pasteApiKey">
+              <Clipboard :size="16" aria-hidden="true" />
+            </Button>
+          </div>
+          <small v-if="visibleError('apiKey')" :id="errorId('apiKey')" class="field-error">{{ visibleError('apiKey') }}</small>
+        </div>
+        <p v-if="keyNote" class="field-note">{{ keyNote }}</p>
+      </section>
+
+      <section class="dialog-section dialog-section--models">
+        <header class="section-head section-head--aside">
+          <div>
+            <h3>{{ t('providers.form.selectModels') }}</h3>
+            <p :id="`${formId}-models-hint`">{{ !canFetchModels && !loadingKey ? fetchBlockedNote : t('providers.form.modelsDescription') }}</p>
+          </div>
+          <Button v-if="fetchedOnce && discovered.length" type="button" size="small" variant="outlined" severity="secondary" aria-haspopup="dialog" @click="showModelPicker = true">
+            {{ t('providers.form.chooseModels') }}
+          </Button>
+          <Button v-else type="button" size="small" variant="outlined" severity="secondary"
+            :disabled="!canFetchModels || fetching" :aria-describedby="`${formId}-models-hint`" @click="fetchModels">
+            <LoaderCircle v-if="fetching" class="spin" :size="16" aria-hidden="true" />
+            <CloudDownload v-else :size="16" aria-hidden="true" />
+            {{ fetchedOnce ? t('providers.form.refreshModels') : t('providers.form.fetchModels') }}
+          </Button>
+        </header>
+
+        <div class="model-state" :aria-busy="fetching">
+          <Skeleton v-if="fetching" height="34px" />
           <div v-else-if="fetchError" class="model-error" role="alert">
-            <n-icon :component="AlertCircleOutline" class="model-error__icon" />
+            <CircleAlert :size="17" aria-hidden="true" />
             <div>
               <p class="model-error__title">{{ fetchError }}</p>
               <p class="model-error__desc">{{ t('providers.form.fetchModelsFailedHint') }}</p>
             </div>
           </div>
+          <div v-else-if="!fetchedOnce || !discovered.length" class="model-idle">
+            <Box :size="16" aria-hidden="true" />
+            <span>{{ fetchedOnce ? t('providers.form.noAvailableModels') : t('providers.form.modelsIdleHint') }}</span>
+          </div>
+          <p v-else class="model-summary" aria-live="polite">
+            {{ t('providers.form.modelSummary', { found: discovered.length, added: existingCount, selected: toAddCount }) }}
+          </p>
+        </div>
+      </section>
 
-          <div v-else-if="!fetchedOnce" class="model-idle">
-            <n-icon :component="CubeOutline" />
-            <span>{{ t('providers.form.modelsIdleHint') }}</span>
-          </div>
-
-          <div v-else-if="!discovered.length" class="model-idle">
-            <n-icon :component="CubeOutline" />
-            <span>{{ t('providers.form.noAvailableModels') }}</span>
-          </div>
-
-          <div v-else class="model-picker-summary">
-            <p class="model-summary">
-              {{ t('providers.form.modelSummary', {
-                found: discovered.length,
-                added: existingCount,
-                selected: toAddCount,
-              }) }}
-            </p>
-          </div>
-          </div>
-        </section>
-
-        <section class="dialog-section dialog-section--switch">
-          <div>
-            <h3>{{ t('providers.form.enableNow') }}</h3>
-            <p>{{ t('providers.form.enableHint') }}</p>
-          </div>
-          <n-switch v-model:value="form.enabled" size="medium" />
-        </section>
-      </n-form>
-    </div>
+      <section class="dialog-section dialog-section--switch">
+        <div>
+          <h3><label :for="`${formId}-enabled`">{{ t('providers.form.enableNow') }}</label></h3>
+          <p>{{ t('providers.form.enableHint') }}</p>
+        </div>
+        <ToggleSwitch :input-id="`${formId}-enabled`" v-model="form.enabled" />
+      </section>
+    </form>
 
     <template #footer>
       <div class="dialog-footer">
         <p class="footer-summary" aria-live="polite">{{ footerSummary }}</p>
         <div class="footer-actions">
-          <n-button :disabled="submitting" @click="handleShowChange(false)">{{ t('common.cancel') }}</n-button>
-          <n-button type="primary" :loading="submitting" :disabled="loadingKey" @click="submit">
+          <Button variant="outlined" severity="secondary" :disabled="submitting" @click="handleShowChange(false)">{{ t('common.cancel') }}</Button>
+          <Button type="button" :disabled="loadingKey || submitting" @click="submit">
+            <LoaderCircle v-if="submitting" class="spin" :size="16" aria-hidden="true" />
             {{ isEdit ? t('common.update') : t('common.create') }}
-          </n-button>
+          </Button>
         </div>
       </div>
     </template>
-  </n-modal>
+  </Dialog>
+
+  <Dialog
+    v-model:visible="showModelPicker"
+    :header="t('providers.form.chooseModels')"
+    class="provider-model-picker" :style="{ width: 'min(560px, 94vw)' }" modal dismissable-mask :closable="false" :draggable="false"
+  >
+    <div class="model-toolbar">
+      <Button variant="text" size="small" :disabled="!canFetchModels || fetching" @click="fetchModels">
+        <LoaderCircle v-if="fetching" class="spin" :size="14" aria-hidden="true" />
+        {{ t('providers.form.refreshModels') }}
+      </Button>
+      <div class="model-search">
+        <Search :size="14" aria-hidden="true" />
+        <InputText v-model="modelSearch" size="small" autofocus :placeholder="t('providers.form.searchModels')" :aria-label="t('providers.form.searchModels')" />
+        <Button v-if="modelSearch" variant="text" size="small" :aria-label="t('common.clear')" @click="clearModelSearch">
+          <X :size="14" aria-hidden="true" />
+        </Button>
+      </div>
+      <Button variant="text" size="small" @click="toggleVisibleModels">
+        {{ allVisibleSelected ? t('providers.form.clearVisible') : t('providers.form.selectVisible') }}
+      </Button>
+    </div>
+
+    <p v-if="fetchError" class="model-error" role="alert">{{ fetchError }}</p>
+    <div class="model-list" role="group" :aria-label="t('providers.form.selectModels')" :aria-busy="fetching">
+      <label
+        v-for="(model, index) in filteredModels" :key="model.id"
+        :for="`${formId}-model-${index}`"
+        class="model-row"
+        :class="{ 'model-row--existing': isExistingModel(model.id), 'model-row--on': isSelectedModel(model.id) }"
+      >
+        <Checkbox
+          :input-id="`${formId}-model-${index}`" binary
+          :model-value="isSelectedModel(model.id)" :disabled="isExistingModel(model.id)"
+          :aria-label="model.name || model.id" @update:model-value="toggleModel(model.id)"
+        />
+        <span class="model-text">
+          <span class="model-name">{{ model.name || model.id }}</span>
+          <code v-if="model.name && model.name !== model.id" class="model-id">{{ model.id }}</code>
+        </span>
+        <Tag v-if="isExistingModel(model.id)" class="model-badge" severity="secondary">{{ t('providers.form.modelAlreadyAdded') }}</Tag>
+      </label>
+      <p v-if="!filteredModels.length" class="model-empty">
+        {{ discovered.length ? t('providers.form.noMatchingModels') : t('providers.form.noAvailableModels') }}
+      </p>
+    </div>
+    <template #footer>
+      <Button @click="showModelPicker = false">{{ t('common.close') }}</Button>
+    </template>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  NButton,
-  NCheckbox,
-  NForm,
-  NFormItem,
-  NIcon,
-  NInputGroup,
-  NInput,
-  NModal,
-  NPopover,
-  NRadioButton,
-  NRadioGroup,
-  NSkeleton,
-  NSwitch,
-  useDialog,
-  useMessage,
-} from 'naive-ui'
-import {
-  CircleAlert as AlertCircleOutline,
-  CircleCheck as CheckmarkCircle,
-  Clipboard as ClipboardOutline,
-  X as CloseOutline,
-  CloudDownload as CloudDownloadOutline,
-  Box as CubeOutline,
-  Search as SearchOutline,
-} from 'lucide-vue-next'
+import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
+import Dialog from 'primevue/dialog'
+import InputText from 'primevue/inputtext'
+import SelectButton from 'primevue/selectbutton'
+import Skeleton from 'primevue/skeleton'
+import Tag from 'primevue/tag'
+import Textarea from 'primevue/textarea'
+import ToggleSwitch from 'primevue/toggleswitch'
+import { useConfirm } from 'primevue/useconfirm'
+import { Box, CircleAlert, CircleCheck, Clipboard, CloudDownload, Eye, EyeOff, LoaderCircle, Search, X } from 'lucide-vue-next'
+import { useNotify } from '@/composables/useNotify'
 import { modelApi } from '@/api/model'
 import { extractModelAttributes, providerApi, type ModelInfo } from '@/api/provider'
 import { useModelStore } from '@/stores/model'
@@ -316,7 +275,6 @@ import {
   resolveApiKeyPayload,
   resolveConnection,
   splitProtocolMappings,
-  type ConnectionResult,
   type EmptyProtocolUrls,
   type ProtocolKey,
   type ProtocolMode,
@@ -333,8 +291,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const message = useMessage()
-const dialogApi = useDialog()
+const message = useNotify()
+const confirm = useConfirm()
 const modelStore = useModelStore()
 
 const PROTOCOLS: Array<{ key: ProtocolKey; label: string; placeholder: string }> = [
@@ -343,7 +301,13 @@ const PROTOCOLS: Array<{ key: ProtocolKey; label: string; placeholder: string }>
   { key: 'google', label: 'Google', placeholder: 'https://generativelanguage.googleapis.com/v1' },
 ]
 
-const formRef = ref()
+const formId = useId()
+const protocolModes = computed(() => [
+  { label: t('providers.form.protocolSingle'), value: 'single' },
+  { label: t('providers.form.protocolMulti'), value: 'multi' },
+])
+const showApiKey = ref(false)
+const showModelPicker = ref(false)
 const submitting = ref(false)
 const loadingKey = ref(false)
 const originalApiKey = ref('')
@@ -354,7 +318,10 @@ const fetchedOnce = ref(false)
 const discovered = ref<ModelInfo[]>([])
 const selectedModels = ref<string[]>([])
 const modelSearch = ref('')
-const touchedProtocols = ref<Set<ProtocolKey>>(new Set())
+type Field = 'name' | 'id' | 'baseUrl' | 'apiKey' | 'protocolUrls' | ProtocolKey
+const dirty = reactive(new Set<Field>())
+const touched = reactive(new Set<Field>())
+const validationAttempted = ref(false)
 let fetchVersion = 0
 
 const isEdit = computed(() => !!props.provider)
@@ -395,6 +362,9 @@ watch(
     const version = ++keyLoadVersion
     loadingKey.value = false
     originalApiKey.value = ''
+    showApiKey.value = false
+    showModelPicker.value = false
+    fetchVersion++
     if (!visible) {
       form.value.apiKey = ''
       return
@@ -409,14 +379,15 @@ watch(
       form.value.baseUrl = provider.baseUrl
       form.value.enabled = provider.enabled
     }
-    touchedProtocols.value = new Set()
+    dirty.clear()
+    touched.clear()
+    validationAttempted.value = false
     discovered.value = []
     selectedModels.value = []
     modelSearch.value = ''
     fetchError.value = ''
     fetchedOnce.value = false
     fetching.value = false
-    fetchVersion++
     if (provider) {
       loadingKey.value = true
       try {
@@ -430,85 +401,56 @@ watch(
         if (version === keyLoadVersion) loadingKey.value = false
       }
     }
-  }
+  },
+  { immediate: true }
 )
 
+onBeforeUnmount(() => {
+  keyLoadVersion++
+  fetchVersion++
+  originalApiKey.value = ''
+  form.value.apiKey = ''
+})
+
 const idOk = computed(() => !!form.value.id && validateProviderId(form.value.id).isValid)
-const idStatus = computed(() => (form.value.id && !idOk.value ? 'error' : undefined))
 const baseUrlOk = computed(() => !!form.value.baseUrl && validateBaseUrl(form.value.baseUrl).isValid)
-const baseUrlStatus = computed(() => (form.value.baseUrl && !baseUrlOk.value ? 'error' : undefined))
 const apiKeyOk = computed(() => !!form.value.apiKey && validateApiKey(form.value.apiKey).isValid)
-const apiKeyStatus = computed(() => (form.value.apiKey && !apiKeyOk.value ? 'error' : undefined))
 
-function protocolStatus(key: ProtocolKey) {
-  const url = form.value.protocolUrls[key].trim()
-  if (!url || !touchedProtocols.value.has(key)) return undefined
-  return validateBaseUrl(url).isValid ? undefined : 'error'
+const errors = computed<Partial<Record<Field, string>>>(() => {
+  const { name, id, protocolMode, baseUrl, protocolUrls, apiKey } = form.value
+  const result: Partial<Record<Field, string>> = {
+    name: name.trim() ? undefined : t('providers.form.nameRequired'),
+    id: id.trim() ? validateProviderId(id).message : t('providers.form.idRule'),
+    apiKey: apiKey.trim() ? validateApiKey(apiKey).message : isEdit.value ? undefined : t('providers.form.apiKeyRequired'),
+  }
+  if (protocolMode === 'single') {
+    result.baseUrl = validateBaseUrl(baseUrl).message
+  } else {
+    const filled = PROTOCOL_KEYS.filter(key => protocolUrls[key].trim())
+    if (!filled.length) result.protocolUrls = t('providers.form.protocolAtLeastOne')
+    for (const key of filled) result[key] = validateBaseUrl(protocolUrls[key].trim()).message
+  }
+  return result
+})
+
+function markDirty(field: Field) {
+  dirty.add(field)
 }
 
-function touchProtocol(key: ProtocolKey) {
-  const next = new Set(touchedProtocols.value)
-  next.add(key)
-  touchedProtocols.value = next
+function handleBlur(field: Field) {
+  if (dirty.has(field)) touched.add(field)
 }
 
-const rules = computed(() => ({
-  name: [
-    {
-      validator: (_rule: unknown, value: string) =>
-        value?.trim() ? true : new Error(t('providers.form.nameRequired')),
-      trigger: ['input', 'blur'],
-    },
-  ],
-  id: [
-    {
-      validator: (_rule: unknown, value: string) => {
-        if (!value?.trim()) return new Error(t('providers.form.idRule'))
-        const result = validateProviderId(value)
-        return result.isValid ? true : new Error(result.message)
-      },
-      trigger: ['input', 'blur'],
-    },
-  ],
-  baseUrl: [
-    {
-      validator: (_rule: unknown, value: string) => {
-        if (form.value.protocolMode === 'multi') return true
-        if (!value?.trim()) return new Error(t('providers.baseUrlEmpty'))
-        const result = validateBaseUrl(value)
-        return result.isValid ? true : new Error(result.message)
-      },
-      trigger: ['input', 'blur'],
-    },
-  ],
-  protocolUrls: [
-    {
-      validator: () => {
-        if (form.value.protocolMode !== 'multi') return true
-        const filled = PROTOCOL_KEYS.map(key => form.value.protocolUrls[key].trim()).filter(Boolean)
-        if (!filled.length) return new Error(t('providers.form.protocolAtLeastOne'))
-        for (const url of filled) {
-          const result = validateBaseUrl(url)
-          if (!result.isValid) return new Error(result.message)
-        }
-        return true
-      },
-      trigger: ['input', 'blur'],
-    },
-  ],
-  apiKey: [
-    {
-      validator: (_rule: unknown, value: string) => {
-        if (!value?.trim()) {
-          return isEdit.value ? true : new Error(t('providers.form.apiKeyRequired'))
-        }
-        const result = validateApiKey(value)
-        return result.isValid ? true : new Error(result.message)
-      },
-      trigger: ['input', 'blur'],
-    },
-  ],
-}))
+function visibleError(field: Field) {
+  const eager = (field === 'id' && form.value.id) ||
+    (field === 'baseUrl' && form.value.baseUrl) ||
+    (field === 'apiKey' && form.value.apiKey)
+  return validationAttempted.value || eager || touched.has(field) ? errors.value[field] : undefined
+}
+
+function errorId(field: Field) {
+  return visibleError(field) ? `${formId}-${field}-error` : undefined
+}
 
 const existingIdentifiers = computed(() =>
   isEdit.value
@@ -548,6 +490,7 @@ const canFetchModels = computed(() => !!activeUrl.value && !!form.value.apiKey.t
 // closing the dialog (and losing the typed form) could unstick the section.
 watch(activeUrl, (url, previous) => {
   if (!previous || url === previous) return
+  showModelPicker.value = false
   discovered.value = []
   selectedModels.value = []
   fetchedOnce.value = false
@@ -556,11 +499,10 @@ watch(activeUrl, (url, previous) => {
   fetchVersion++
 })
 
-const fetchBlockedNote = computed(() =>
-  isEdit.value && !form.value.apiKey.trim()
-    ? t('providers.form.fetchNeedsKey')
-    : t('providers.form.needUrlAndKey')
-)
+const fetchBlockedNote = computed(() => {
+  if (activeUrl.value) return t('providers.form.fetchNeedsKey')
+  return t(form.value.protocolMode === 'multi' ? 'providers.form.fetchNeedsProtocolUrl' : 'providers.form.fetchNeedsBaseUrl')
+})
 
 const keyNote = computed(() =>
   // Edit mode has nothing to add: the key placeholder already says the stored key is kept.
@@ -604,27 +546,27 @@ function handleShowChange(value: boolean) {
   emit('update:show', value)
 }
 
+function clearModelSearch(event: MouseEvent) {
+  const button = event.currentTarget as HTMLElement
+  button.parentElement?.querySelector('input')?.focus()
+  modelSearch.value = ''
+}
+
 async function pasteApiKey() {
+  const version = keyLoadVersion
   try {
     const text = await navigator.clipboard.readText()
-    if (!text) return
+    if (!text || version !== keyLoadVersion) return
     form.value.apiKey = text.trim()
+    markDirty('apiKey')
     message.success(t('providers.form.pasted'))
   } catch {
-    message.error(t('providers.form.clipboardDenied'))
+    if (version === keyLoadVersion) message.error(t('providers.form.clipboardDenied'))
   }
 }
 
-function connectionMessage(result: Exclude<ConnectionResult, { ok: true }>) {
-  if (result.issue === 'emptyProtocols') return t('providers.form.protocolAtLeastOne')
-  if (result.issue === 'emptyBaseUrl') return t('providers.baseUrlEmpty')
-  const validation = validateBaseUrl(
-    result.field === 'baseUrl' ? form.value.baseUrl : form.value.protocolUrls[result.field]
-  )
-  return validation.message || t('providers.form.baseUrlInvalid')
-}
-
 async function fetchModels() {
+  if (fetching.value) return
   if (!canFetchModels.value) {
     message.warning(fetchBlockedNote.value)
     return
@@ -655,41 +597,37 @@ async function fetchModels() {
 
 function confirmKeyReplacement() {
   return new Promise<boolean>(resolve => {
-    dialogApi.warning({
-      title: t('providers.apiKeyChangedTitle'),
-      content: t('providers.apiKeyChangedContent'),
-      positiveText: t('providers.confirmSave'),
-      negativeText: t('common.cancel'),
-      onPositiveClick: () => resolve(true),
-      onNegativeClick: () => resolve(false),
-      onClose: () => resolve(false),
+    confirm.require({
+      header: t('providers.apiKeyChangedTitle'),
+      message: t('providers.apiKeyChangedContent'),
+      acceptLabel: t('providers.confirmSave'),
+      rejectLabel: t('common.cancel'),
+      rejectProps: { variant: 'outlined' },
+      defaultFocus: 'reject',
+      accept: () => resolve(true),
+      reject: () => resolve(false),
+      onHide: () => resolve(false),
     })
   })
 }
 
 async function submit() {
-  try {
-    await formRef.value?.validate()
-  } catch {
-    message.warning(t('providers.form.validationFailed'))
-    return
-  }
-
+  if (loadingKey.value || submitting.value) return
+  validationAttempted.value = true
   const connection = resolveConnection(form.value, url => validateBaseUrl(url).isValid)
-  if (!connection.ok) {
-    message.error(connectionMessage(connection))
+  if (!connection.ok || Object.values(errors.value).some(Boolean)) {
+    message.warning(t('providers.form.validationFailed'))
     return
   }
 
   const apiKey = isEdit.value && form.value.apiKey.trim() === originalApiKey.value
     ? undefined
     : resolveApiKeyPayload(isEdit.value, form.value.apiKey)
-  if (isEdit.value && apiKey !== undefined && !(await confirmKeyReplacement())) {
-    return
-  }
-
+  const version = keyLoadVersion
   submitting.value = true
   try {
+    if (isEdit.value && apiKey !== undefined && !(await confirmKeyReplacement())) return
+    if (!props.show || version !== keyLoadVersion) return
     const providerId = isEdit.value ? props.provider!.id : form.value.id.trim()
     const toCreate = modelsToCreate(discovered.value, selectedSet.value, existingSet.value)
 
@@ -775,25 +713,8 @@ async function submit() {
   font-variant-numeric: tabular-nums;
 }
 
-.provider-dialog :deep(.n-card-header) {
-  padding: 18px 22px 14px;
-  border-bottom: 1px solid var(--color-neutral-200);
-}
-
-.provider-dialog :deep(.n-card__content) {
-  padding: 0;
-  max-height: min(62vh, 620px);
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.provider-dialog :deep(.n-card__footer) {
-  padding: 12px 22px;
-  border-top: 1px solid var(--color-neutral-200);
-}
-
-.dialog-body {
-  padding: 4px 22px 18px;
+.dialog-form textarea {
+  resize: vertical;
 }
 
 .dialog-section + .dialog-section {
@@ -801,9 +722,8 @@ async function submit() {
   padding-top: 18px;
 }
 
-/* The enable row trails the flow; whitespace separates it, no rule line. */
-.dialog-section + .dialog-section:not(.dialog-section--switch) {
-  border-top: 1px solid var(--color-neutral-50);
+.dialog-section--models {
+  border-top: 1px solid var(--color-neutral-200);
 }
 
 .section-head {
@@ -836,19 +756,43 @@ async function submit() {
   column-gap: 14px;
 }
 
-.dialog-form :deep(.n-form-item) {
-  margin-bottom: 4px;
+.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin-bottom: 10px;
 }
 
-.field-row :deep(.n-form-item-feedback-wrapper),
-.connection-url :deep(.n-form-item-feedback-wrapper) {
-  min-height: 12px;
-}
-
-.dialog-form :deep(.n-form-item-label) {
+.field label,
+.field legend {
   font-size: 12px;
-  color: var(--color-neutral-700);
-  padding-top: 0;
+  color: var(--color-muted);
+}
+
+.field-error {
+  color: var(--color-error);
+}
+
+.validated-input {
+  position: relative;
+  min-width: 0;
+}
+
+.validated-input:has(.field-ok) :deep(input) {
+  padding-inline-end: 36px;
+}
+
+.key-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.key-controls :deep(.p-button) {
+  flex-shrink: 0;
+}
+
+.key-input {
+  flex: 1;
 }
 
 .field-note {
@@ -858,20 +802,23 @@ async function submit() {
   color: var(--color-neutral-700);
 }
 
-.api-key-input :deep(input[type='password']:not(:placeholder-shown)) {
-  letter-spacing: -0.12em;
-}
-
 .field-ok {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--color-primary);
-  font-size: 15px;
+  pointer-events: none;
 }
 
-.protocol-grid {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.protocol-fields {
+  padding: 0;
+  border: 0;
+}
+
+.protocol-fields legend {
+  margin-bottom: 6px;
+  padding: 0;
 }
 
 .protocol-field {
@@ -881,59 +828,18 @@ async function submit() {
   gap: 10px;
 }
 
-.protocol-name {
-  font-size: 12px;
-  color: var(--color-neutral-700);
+.protocol-field .field-error {
+  grid-column: 2;
 }
 
-.protocol-field .field-note {
-  margin: 0;
-}
-
-.model-loading,
 .model-idle,
 .model-empty {
-  color: var(--color-neutral-700);
+  color: var(--color-muted);
   font-size: 12px;
-}
-
-.model-action {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.model-action-enter-active,
-.model-action-leave-active {
-  transition: opacity 140ms ease, transform 140ms ease;
-}
-
-.model-action-enter-from,
-.model-action-leave-to {
-  opacity: 0;
-  transform: translateY(3px);
 }
 
 .model-state {
-  height: 68px;
-  overflow-y: auto;
-}
-
-.model-picker-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 52px;
-}
-
-.model-picker-summary .model-summary {
-  margin: 0;
-}
-
-.model-loading {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  min-height: 48px;
 }
 
 .model-idle {
@@ -956,8 +862,8 @@ async function submit() {
   color: var(--color-warning);
 }
 
-.model-error__icon {
-  font-size: 17px;
+.model-error svg,
+.model-idle svg {
   margin-top: 1px;
   flex-shrink: 0;
 }
@@ -983,19 +889,33 @@ async function submit() {
 }
 
 .model-search {
-  flex: 1;
-  min-width: 120px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--color-muted);
+}
+
+.model-search input {
+  min-width: 0;
+  width: 100%;
+}
+
+.model-search svg {
+  flex-shrink: 0;
 }
 
 .model-summary {
-  margin: 0 0 6px;
-  font-size: 11px;
+  margin: 0;
+  padding-block: 12px;
+  font-size: 12px;
   color: var(--color-neutral-700);
   font-variant-numeric: tabular-nums;
 }
 
 .model-list {
-  max-height: 320px;
+  max-height: min(320px, 45vh);
   overflow-y: auto;
   border: 1px solid var(--color-neutral-200);
   border-radius: var(--radius-sm);
@@ -1008,7 +928,6 @@ async function submit() {
   gap: 10px;
   padding: 7px 10px;
   cursor: pointer;
-  transition: background-color 140ms ease;
 }
 
 .model-row + .model-row {
@@ -1019,13 +938,13 @@ async function submit() {
   background: var(--color-neutral-50);
 }
 
-.model-row:focus-visible {
+.model-row:focus-within {
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
 
 .model-row--on {
-  background: rgba(15, 107, 74, 0.05);
+  background: var(--color-brand-100);
 }
 
 .model-row--existing {
@@ -1053,13 +972,8 @@ async function submit() {
 }
 
 .model-badge {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex-shrink: 0;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: rgba(15, 107, 40, 0.08);
-  color: var(--color-primary);
-  font-size: 11px;
 }
 
 .model-empty {
@@ -1091,6 +1005,9 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-neutral-200);
   gap: 14px;
   flex-wrap: wrap;
 }
@@ -1102,7 +1019,7 @@ async function submit() {
 }
 
 .footer-actions {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: flex;
   gap: 8px;
 }
@@ -1121,16 +1038,18 @@ async function submit() {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+
+  .protocol-field .field-error {
+    grid-column: 1;
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .model-action-enter-active,
-  .model-action-leave-active {
-    transition: none;
-  }
+@media (prefers-reduced-motion: no-preference) {
+  .spin { animation: spin 0.9s linear infinite; }
+  .model-row { transition: background-color 140ms ease; }
+}
 
-  .model-row {
-    transition: none;
-  }
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 </style>

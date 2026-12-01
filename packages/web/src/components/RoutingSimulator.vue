@@ -1,186 +1,155 @@
 <template>
   <div class="routing-simulator">
-    <n-space vertical :size="12">
-      <n-card size="small" :title="t('expertRouting.simulatorTitle')">
-        <template #header-extra>
-          <n-text depth="3" class="simulator-hint">
-            {{ t('expertRouting.simulatorHint') }}
-          </n-text>
-        </template>
-        <n-space vertical :size="12">
-          <n-alert v-if="draft" type="info" :show-icon="true">
-            {{ t('expertRouting.draftHint') }}
-          </n-alert>
-          <n-form label-placement="top" size="small">
-            <n-form-item :label="t('expertRouting.prompt')">
-              <n-input
-                v-model:value="prompt"
-                type="textarea"
-                :rows="4"
-                :placeholder="t('expertRouting.promptPlaceholder')"
-              />
-            </n-form-item>
-            <n-form-item :label="t('expertRouting.pasteMessages')">
-              <n-switch v-model:value="useMessages" />
-            </n-form-item>
-            <n-form-item v-if="useMessages" :show-label="false">
-              <n-input
-                v-model:value="messagesJson"
-                type="textarea"
-                :rows="5"
-                :placeholder="t('expertRouting.messagesPlaceholder')"
-              />
-            </n-form-item>
-          </n-form>
-          <n-space justify="end">
-            <n-button
-              type="primary"
-              size="small"
-              :loading="loading"
-              :disabled="!canRun"
-              @click="handleSimulate"
-            >
-              <template #icon>
-                <n-icon><PlayOutline /></n-icon>
-              </template>
-              {{ t('expertRouting.runSimulate') }}
-            </n-button>
-          </n-space>
-        </n-space>
-      </n-card>
-
-      <n-alert v-if="errorMessage" type="error" :show-icon="true">
-        {{ errorMessage }}
-      </n-alert>
-
-      <template v-if="result">
-        <n-card size="small" :title="t('expertRouting.simulationResult')">
-          <n-space vertical :size="12">
-            <n-grid :cols="'1 640:3'" responsive="screen" :x-gap="12">
-              <n-gi>
-                <n-statistic :label="t('expertRouting.difficulty')">
-                  <n-tag :type="difficultyTagType" size="small">
-                    {{ t(`expertRouting.band.${result.difficulty}`) }}
-                  </n-tag>
-                </n-statistic>
-              </n-gi>
-              <n-gi>
-                <n-statistic
-                  :label="t('expertRouting.confidence')"
-                  :value="Math.round(result.confidence * 100) + '%'"
-                />
-              </n-gi>
-              <n-gi>
-                <n-statistic
-                  :label="t('expertRouting.classificationTime')"
-                  :value="result.classifierTimeMs"
-                >
-                  <template #suffix>ms</template>
-                </n-statistic>
-              </n-gi>
-            </n-grid>
-
-            <div>
-              <n-text depth="3" class="section-label">
-                {{ t('expertRouting.confidence') }}
-              </n-text>
-              <n-progress
-                type="line"
-                :percentage="Math.round(result.confidence * 100)"
-                :height="12"
-              />
-            </div>
-
-            <div>
-              <n-text depth="3" class="section-label">
-                {{ t('expertRouting.intentText') }}
-              </n-text>
-              <n-code :code="result.intentText || '—'" word-wrap class="intent-code" />
-              <n-text depth="3" class="token-stats">
-                {{ tokenStatsText }}
-              </n-text>
-            </div>
-
-            <div>
-              <n-text depth="3" class="section-label">
-                {{ t('expertRouting.rankedProbabilities') }}
-              </n-text>
-              <n-space vertical :size="6">
-                <div
-                  v-for="item in result.ranked"
-                  :key="item.expertId"
-                  class="ranked-row"
-                >
-                  <span class="ranked-label">{{ labelOf(item.expertId) }}</span>
-                  <n-progress
-                    type="line"
-                    :percentage="Math.round(item.probability * 100)"
-                    :show-indicator="false"
-                    class="ranked-progress"
-                  />
-                  <span class="ranked-value">
-                    {{ (item.probability * 100).toFixed(1) }}%
-                  </span>
-                </div>
-              </n-space>
-            </div>
-
-            <div>
-              <n-text depth="3" class="section-label">
-                {{ t('expertRouting.candidateOrder') }}
-              </n-text>
-              <n-space :size="6">
-                <n-tag
-                  v-for="candidate in result.candidates"
-                  :key="candidate.id"
-                  size="small"
-                  :type="bandTagType(candidate.band)"
-                  :class="{ 'would-hit': candidate.id === result.wouldHit }"
-                >
-                  {{ labelOf(candidate.id)
-                  }}{{ candidate.id === result.wouldHit ? ' ✓' : '' }}
-                </n-tag>
-                <n-text v-if="!result.wouldHit" depth="3" class="no-hit">
-                  {{ t('expertRouting.noWouldHit') }}
-                </n-text>
-              </n-space>
-            </div>
-
-            <n-text depth="3" class="classifier-line">
-              {{ t('expertRouting.classifierModel') }}: {{ result.classifierModel }}
-            </n-text>
-          </n-space>
-        </n-card>
+    <Panel class="simulator-panel">
+      <template #title>
+        <span class="simulator-title">
+          {{ t('expertRouting.simulatorTitle') }}
+          <span class="simulator-hint">{{ t('expertRouting.simulatorHint') }}</span>
+        </span>
       </template>
-    </n-space>
+      <div class="simulator-body">
+        <Message v-if="draft" severity="info" :closable="false">
+          {{ t('expertRouting.draftHint') }}
+        </Message>
+        <form class="simulator-form" @submit.prevent="handleSimulate">
+          <div class="form-row">
+            <label class="form-label" for="simulator-prompt">{{ t('expertRouting.prompt') }}</label>
+            <Textarea
+              id="simulator-prompt"
+              v-model="prompt"
+              rows="4"
+              auto-resize
+              :placeholder="t('expertRouting.promptPlaceholder')"
+            />
+          </div>
+          <div class="form-row form-row--inline">
+            <ToggleSwitch v-model="useMessages" input-id="simulator-use-messages" />
+            <label class="form-label" for="simulator-use-messages">
+              {{ t('expertRouting.pasteMessages') }}
+            </label>
+          </div>
+          <div v-if="useMessages" class="form-row">
+            <Textarea
+              id="simulator-messages"
+              v-model="messagesJson"
+              rows="5"
+              auto-resize
+              :placeholder="t('expertRouting.messagesPlaceholder')"
+              :aria-invalid="!!messagesError"
+            />
+            <p v-if="messagesError" class="form-error" role="alert">{{ messagesError }}</p>
+          </div>
+          <div class="form-actions">
+            <Button
+              type="submit"
+              size="small"
+              :disabled="(loading) || (!canRun)">
+              <span v-if="loading" class="ui-button-spinner" aria-hidden="true" />
+              <template v-else><PlayOutline aria-hidden="true" :size="14" /></template>
+              {{ t('expertRouting.runSimulate') }}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </Panel>
+
+    <Message v-if="errorMessage" severity="error" :closable="false">
+      {{ errorMessage }}
+    </Message>
+
+    <Panel v-if="result" :title="t('expertRouting.simulationResult')">
+      <div class="result-body">
+        <div class="result-stats">
+          <div class="result-stat">
+            <span>{{ t('expertRouting.difficulty') }}</span>
+            <span class="result-stat__value">
+              <Tag
+                :value="t(`expertRouting.band.${result.difficulty}`)"
+                :severity="bandSeverity(result.difficulty)"
+              />
+            </span>
+          </div>
+          <div class="result-stat">
+            <span>{{ t('expertRouting.confidence') }}</span>
+            <span class="result-stat__value">{{ percent(result.confidence) }}%</span>
+          </div>
+          <div class="result-stat">
+            <span>{{ t('expertRouting.classificationTime') }}</span>
+            <span class="result-stat__value">{{ result.classifierTimeMs }}ms</span>
+          </div>
+        </div>
+
+        <div>
+          <span class="section-label">{{ t('expertRouting.confidence') }}</span>
+          <ProgressBar :value="percent(result.confidence)" style="height: 12px" />
+        </div>
+
+        <div>
+          <span class="section-label">{{ t('expertRouting.intentText') }}</span>
+          <CodeBlock :code="result.intentText || '—'" language="text" wrap class="intent-code" />
+          <span class="token-stats">{{ tokenStatsText }}</span>
+        </div>
+
+        <div>
+          <span class="section-label">{{ t('expertRouting.rankedProbabilities') }}</span>
+          <div class="ranked-list">
+            <div
+              v-for="item in result.ranked"
+              :key="item.expertId"
+              class="ranked-row"
+            >
+              <span class="ranked-label">{{ labelOf(item.expertId) }}</span>
+              <ProgressBar
+                :value="percent(item.probability)"
+                :show-value="false"
+                class="ranked-progress"
+                style="height: 6px"
+              />
+              <span class="ranked-value">
+                {{ (item.probability * 100).toFixed(1) }}%
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <span class="section-label">{{ t('expertRouting.candidateOrder') }}</span>
+          <div class="candidate-list">
+            <Tag
+              v-for="candidate in result.candidates"
+              :key="candidate.id"
+              :value="`${labelOf(candidate.id)}${candidate.id === result.wouldHit ? ' ✓' : ''}`"
+              :severity="bandSeverity(candidate.band)"
+              :class="{ 'would-hit': candidate.id === result.wouldHit }"
+            />
+            <span v-if="!result.wouldHit" class="no-hit">
+              {{ t('expertRouting.noWouldHit') }}
+            </span>
+          </div>
+        </div>
+
+        <span class="classifier-line">
+          {{ t('expertRouting.classifierModel') }}: {{ result.classifierModel }}
+        </span>
+      </div>
+    </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NCode,
-  NForm,
-  NFormItem,
-  NGi,
-  NGrid,
-  NIcon,
-  NInput,
-  NProgress,
-  NSpace,
-  NStatistic,
-  NSwitch,
-  NTag,
-  NText,
-} from 'naive-ui';
+import Button from 'primevue/button';
+import Message from 'primevue/message';
+import ProgressBar from 'primevue/progressbar';
+import Tag from 'primevue/tag';
+import Textarea from 'primevue/textarea';
+import ToggleSwitch from 'primevue/toggleswitch';
 import { Play as PlayOutline } from 'lucide-vue-next';
+import Panel from '@/components/ui/Panel.vue';
+import CodeBlock from '@/components/ui/CodeBlock.vue';
 import {
   expertRoutingApi,
-  type Band,
   type ExpertTarget,
   type PreprocessingConfig,
   type RoutingSimulation,
@@ -206,18 +175,36 @@ const loading = ref(false);
 const errorMessage = ref('');
 const result = ref<RoutingSimulation | null>(null);
 
-const canRun = computed(() =>
-  useMessages.value ? !!messagesJson.value.trim() : !!prompt.value.trim(),
+/** 手动表单校验（无 PrimeVue Form 包）：消息 JSON 必须是数组。 */
+const messagesError = computed(() => {
+  if (!useMessages.value || !messagesJson.value.trim()) return '';
+  try {
+    return Array.isArray(JSON.parse(messagesJson.value))
+      ? ''
+      : t('expertRouting.messagesJsonError', { error: 'not an array' });
+  } catch (error: any) {
+    return t('expertRouting.messagesJsonError', {
+      error: error?.message || error,
+    });
+  }
+});
+
+const canRun = computed(
+  () =>
+    !loading.value &&
+    (useMessages.value ? !!messagesJson.value.trim() : !!prompt.value.trim()) &&
+    !messagesError.value,
 );
 
-const difficultyTagType = computed(() => {
-  const map: Record<string, 'success' | 'warning' | 'error'> = {
+/** PrimeVue Tag severity：低→success，中→warn，高→danger。 */
+function bandSeverity(band?: string | null): 'success' | 'warn' | 'danger' | 'secondary' {
+  const map: Record<string, 'success' | 'warn' | 'danger'> = {
     low: 'success',
-    medium: 'warning',
-    high: 'error',
+    medium: 'warn',
+    high: 'danger',
   };
-  return result.value ? map[result.value.difficulty] ?? 'default' : 'default';
-});
+  return band ? map[band] ?? 'secondary' : 'secondary';
+}
 
 const tokenStatsText = computed(() => {
   const stats = result.value?.stats;
@@ -234,13 +221,8 @@ const tokenStatsText = computed(() => {
   return parts.join(' · ');
 });
 
-function bandTagType(band: Band): 'success' | 'warning' | 'error' | 'default' {
-  const map: Record<Band, 'success' | 'warning' | 'error'> = {
-    low: 'success',
-    medium: 'warning',
-    high: 'error',
-  };
-  return map[band] ?? 'default';
+function percent(value: number | null | undefined): number {
+  return Math.round(Number(value || 0) * 100);
 }
 
 function labelOf(expertId: string): string {
@@ -255,22 +237,11 @@ async function handleSimulate() {
 
   let input: { prompt?: string; messages?: any[] };
   if (useMessages.value) {
-    let parsed: any;
-    try {
-      parsed = JSON.parse(messagesJson.value);
-    } catch (error: any) {
-      errorMessage.value = t('expertRouting.messagesJsonError', {
-        error: error?.message || error,
-      });
+    if (messagesError.value) {
+      errorMessage.value = messagesError.value;
       return;
     }
-    if (!Array.isArray(parsed)) {
-      errorMessage.value = t('expertRouting.messagesJsonError', {
-        error: 'not an array',
-      });
-      return;
-    }
-    input = { messages: parsed };
+    input = { messages: JSON.parse(messagesJson.value) };
   } else {
     input = { prompt: prompt.value };
   }
@@ -292,8 +263,17 @@ async function handleSimulate() {
 </script>
 
 <style scoped>
+.simulator-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .simulator-hint {
   font-size: 12px;
+  color: var(--color-neutral-600);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -306,26 +286,83 @@ async function handleSimulate() {
   }
 }
 
+.simulator-body,
+.simulator-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-row--inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.form-label {
+  font-size: 13px;
+}
+
+.form-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-error);
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.result-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.result-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-neutral-700);
+}
+
+.result-stat__value {
+  font-size: 18px;
+  color: inherit;
+}
+
 .section-label {
   display: block;
   margin-bottom: 6px;
   font-size: 12px;
-}
-
-.intent-code {
-  font-size: 12px;
-  max-width: 100%;
-}
-
-.intent-code :deep(pre) {
-  white-space: pre-wrap;
-  word-break: break-word;
+  color: var(--color-neutral-700);
 }
 
 .token-stats {
   display: block;
   margin-top: 6px;
   font-size: 12px;
+  color: var(--color-neutral-600);
+}
+
+.ranked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .ranked-row {
@@ -345,7 +382,7 @@ async function handleSimulate() {
   white-space: nowrap;
 }
 
-.ranked-row .n-progress {
+.ranked-row .ranked-progress {
   flex: 1 1 auto;
   min-width: 60px;
 }
@@ -357,6 +394,13 @@ async function handleSimulate() {
   text-align: right;
 }
 
+.candidate-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
 .would-hit {
   font-weight: 600;
   box-shadow: 0 0 0 1px currentcolor inset;
@@ -364,9 +408,11 @@ async function handleSimulate() {
 
 .no-hit {
   font-size: 12px;
+  color: var(--color-neutral-600);
 }
 
 .classifier-line {
   font-size: 12px;
+  color: var(--color-neutral-600);
 }
 </style>

@@ -5,9 +5,6 @@ import { describe, expect, it } from 'vitest';
 import Empty from './Empty.vue';
 import { Empty as EmptyFromIndex, emptyVariants } from './index';
 
-// 覆盖迁移前 NEmpty 在本仓库的全部用法形态：
-// 裸用法（description + 默认图标）、show-icon=false、size="small"、
-// class 透传、内联 style、#extra 插槽、默认插槽覆盖描述、#icon 插槽覆盖图标。
 function renderEmpty(
   props: Record<string, unknown> = {},
   slots: { default?: () => unknown; icon?: () => unknown; extra?: () => unknown } = {},
@@ -18,25 +15,23 @@ function renderEmpty(
   return renderToString(app);
 }
 
-describe('ui Empty (NEmpty replacement)', () => {
+describe('ui Empty', () => {
   it('exports from index and exposes cva variants', () => {
     expect(EmptyFromIndex).toBe(Empty);
     expect(emptyVariants({ size: 'small' })).toContain('flex');
     expect(emptyVariants()).toContain('text-sm'); // medium 默认
   });
 
-  it('renders description with default icon (accessible decorative icon)', async () => {
+  it('renders the description without a default icon', async () => {
     const html = await renderEmpty({ description: '暂无数据' });
-    expect(html).toContain('data-slot="empty"');
-    expect(html).toContain('data-slot="empty-icon"');
-    expect(html).toContain('aria-hidden="true"'); // 装饰图标对读屏隐藏
     expect(html).toContain('data-slot="empty-description"');
     expect(html).toContain('暂无数据');
-    expect(html).toContain('data-slot="empty"');
+    expect(html).not.toContain('data-slot="empty-icon"');
   });
 
-  it('hides the icon when show-icon is false (DashboardView 用法)', async () => {
-    const html = await renderEmpty({ description: 'no data', showIcon: false });
+  it('hides a supplied icon when show-icon is false', async () => {
+    const html = await renderEmpty({ description: 'no data', showIcon: false }, { icon: () => h('svg') });
+    expect(html).not.toContain('<svg');
     expect(html).not.toContain('data-slot="empty-icon"');
     expect(html).toContain('data-slot="empty-description"');
   });
@@ -55,7 +50,7 @@ describe('ui Empty (NEmpty replacement)', () => {
     );
   });
 
-  it('supports the default slot overriding the description (NEmpty 语义)', async () => {
+  it('supports the default slot overriding the description', async () => {
     const html = await renderEmpty(
       { description: 'prop-desc' },
       { default: () => 'slot-desc' },
@@ -70,6 +65,7 @@ describe('ui Empty (NEmpty replacement)', () => {
       { icon: () => h('span', ' ICON ') },
     );
     expect(html).toContain('data-slot="empty-icon"');
+    expect(html).toContain('aria-hidden="true"');
     expect(html).toContain('ICON');
   });
 
@@ -94,7 +90,7 @@ describe('ui Empty (NEmpty replacement)', () => {
 
   it('renders nothing for description when neither prop nor slot given', async () => {
     const html = await renderEmpty();
-    expect(html).toContain('data-slot="empty-icon"');
+    expect(html).not.toContain('data-slot="empty-icon"');
     expect(html).not.toContain('data-slot="empty-description"');
     expect(html).not.toContain('data-slot="empty-extra"');
   });

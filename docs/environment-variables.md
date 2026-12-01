@@ -58,6 +58,10 @@ LLM Gateway 的运行时配置只有两个真实来源：**环境变量**（部�
 | `JWT_SECRET`     | JWT 签名密钥，**至少 32 个字符**。同时用于 Provider API 密钥加密与备份文件加密——修改后已保存的 Provider 密钥将无法解密（需重新录入），历史备份也无法恢复。 |
 | `MYSQL_PASSWORD` | MySQL 密码（无默认值）。                                                                                                                                   |
 
+## Web 控制台许可
+
+后端从 `PRIMEVUE_LICENSE` 读取可选许可并通过 `/api/public/runtime-config.js` 下发给浏览器。使用 Compose 时在 `compose/.env` 设置，在 `compose/` 执行 `docker compose up -d` 应用变更；无需重建镜像。单独开发前端时可在 `packages/web/.env.local` 设置构建期回退值 `VITE_PRIMEVUE_LICENSE`。
+
 ## 基础配置
 
 | 变量                             | 默认值                    | 说明                                                                                                                             |

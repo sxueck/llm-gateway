@@ -1,59 +1,58 @@
 <template>
-  <div class="tier-model-card" :style="{ borderColor: themeVars.borderColor, background: themeVars.cardColor, '--model-muted': themeVars.textColor3 }">
+  <div class="tier-model-card">
     <div class="card-main">
       <div class="card-title-row">
-        <n-text class="card-name" :title="label">{{ label }}</n-text>
+        <span class="card-name" :title="label">{{ label }}</span>
         <div class="card-meta">
-          <n-tag size="tiny" :bordered="false" type="info">
+          <Tag severity="info">
             {{
               expert.type === 'virtual'
                 ? t('expertRouting.virtualModel')
                 : t('expertRouting.realModel')
             }}
-          </n-tag>
+          </Tag>
         </div>
       </div>
       <div class="card-sub" :title="subtitle">{{ subtitle }}</div>
     </div>
     <div class="card-footer">
-      <n-text depth="3" class="card-priority">{{ t('expertRouting.ui.priority', { order: priority }) }}</n-text>
+      <span class="card-priority">{{ t('expertRouting.ui.priority', { order: priority }) }}</span>
       <div class="card-actions">
-      <n-button
-        size="tiny"
-        quaternary
-        :disabled="first"
-        :aria-label="t('expertRouting.moveUp')"
-        :title="t('expertRouting.moveUp')"
-        @click="emit('moveUp')"
-      >
-        <template #icon>
-          <n-icon><ArrowUpOutline /></n-icon>
-        </template>
-      </n-button>
-      <n-button
-        size="tiny"
-        quaternary
-        :disabled="last"
-        :aria-label="t('expertRouting.moveDown')"
-        :title="t('expertRouting.moveDown')"
-        @click="emit('moveDown')"
-      >
-        <template #icon>
-          <n-icon><ArrowDownOutline /></n-icon>
-        </template>
-      </n-button>
-      <n-button
-        size="tiny"
-        quaternary
-        type="error"
-        :aria-label="t('expertRouting.remove')"
-        :title="t('expertRouting.remove')"
-        @click="emit('remove')"
-      >
-        <template #icon>
-          <n-icon><CloseOutline /></n-icon>
-        </template>
-      </n-button>
+        <Button
+          size="small"
+          icon-only
+          variant="text"
+          severity="secondary"
+          :disabled="first"
+          :aria-label="t('expertRouting.moveUp')"
+          :title="t('expertRouting.moveUp')"
+          @click="emit('moveUp')"
+        >
+          <ArrowUp :size="14" aria-hidden="true" />
+        </Button>
+        <Button
+          size="small"
+          icon-only
+          variant="text"
+          severity="secondary"
+          :disabled="last"
+          :aria-label="t('expertRouting.moveDown')"
+          :title="t('expertRouting.moveDown')"
+          @click="emit('moveDown')"
+        >
+          <ArrowDown :size="14" aria-hidden="true" />
+        </Button>
+        <Button
+          size="small"
+          icon-only
+          variant="text"
+          severity="danger"
+          :aria-label="t('expertRouting.remove')"
+          :title="t('expertRouting.remove')"
+          @click="emit('remove')"
+        >
+          <X :size="14" aria-hidden="true" />
+        </Button>
       </div>
     </div>
   </div>
@@ -62,12 +61,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { NButton, NIcon, NTag, NText, useThemeVars } from 'naive-ui';
-import {
-  ArrowDown as ArrowDownOutline,
-  ArrowUp as ArrowUpOutline,
-  X as CloseOutline,
-} from 'lucide-vue-next';
+import Button from 'primevue/button';
+import Tag from 'primevue/tag';
+import { ArrowDown, ArrowUp, X } from 'lucide-vue-next';
 import type { ExpertTarget } from '@/api/expert-routing';
 
 interface Props {
@@ -91,8 +87,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const themeVars = useThemeVars();
-
 // 简单兜底：虚拟模型显示 model_id，实际模型显示 provider / model。
 const subtitle = computed(() => {
   const e = props.expert;
@@ -107,8 +101,10 @@ const subtitle = computed(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid;
-  border-radius: 8px;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
   transition: box-shadow 0.2s ease;
 }
 
@@ -131,6 +127,7 @@ const subtitle = computed(() => {
 .card-name {
   font-size: 13px;
   font-weight: 500;
+  color: var(--color-ink);
   overflow-wrap: anywhere;
 }
 
@@ -141,7 +138,7 @@ const subtitle = computed(() => {
 .card-sub {
   margin-top: 2px;
   font-size: 12px;
-  color: var(--model-muted);
+  color: var(--color-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -156,12 +153,13 @@ const subtitle = computed(() => {
 
 .card-priority {
   font-size: 12px;
+  color: var(--color-muted);
 }
 
 .card-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   justify-content: flex-end;
   align-self: flex-end;
 }

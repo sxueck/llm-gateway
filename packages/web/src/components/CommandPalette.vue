@@ -11,24 +11,25 @@
         class="palette"
         role="dialog"
         aria-modal="true"
+        :aria-label="t('commandPalette.open')"
         @keydown="handlePaletteKey"
       >
-        <div class="palette-search">
-          <n-input
+        <IconField class="palette-search">
+          <InputIcon>
+            <NavIcon name="search" :size="17" />
+          </InputIcon>
+          <InputText
             ref="inputRef"
-            v-model:value="query"
+            v-model="query"
             size="large"
-            :bordered="false"
+            class="palette-input"
             :placeholder="t('commandPalette.placeholder')"
+            :aria-label="t('commandPalette.placeholder')"
             @keydown.down.prevent="move(1)"
             @keydown.up.prevent="move(-1)"
             @keydown.enter.prevent="runActive"
-          >
-            <template #prefix>
-              <NavIcon name="search" :size="17" class="palette-search-icon" />
-            </template>
-          </n-input>
-        </div>
+          />
+        </IconField>
 
         <div ref="listRef" class="palette-list">
           <div
@@ -67,7 +68,9 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { NInput } from 'naive-ui';
+import InputText from 'primevue/inputtext';
+import IconField from 'primevue/iconfield';
+import InputIcon from 'primevue/inputicon';
 import NavIcon from '@/components/NavIcon.vue';
 import type { NavIconName } from '@/components/nav-icons';
 import { useNavigation } from '@/composables/useNavigation';
@@ -93,7 +96,8 @@ const activeIndex = ref(0);
 // 面板弹出时鼠标可能正停在某一行上，mouseenter 会把键盘选中项抢走；
 // 真正移动过鼠标之后才让 hover 接管。
 const pointerMoved = ref(false);
-const inputRef = ref<{ focus: () => void } | null>(null);
+// PrimeVue InputText 不暴露 focus()：ref 拿到的是组件实例，根元素就是 <input>
+const inputRef = ref<{ $el?: HTMLInputElement } | null>(null);
 const listRef = ref<HTMLElement | null>(null);
 const highlightStyle = ref({
   opacity: 0,
@@ -106,7 +110,7 @@ const pageEntries = computed<PaletteEntry[]>(() =>
   pages.value.map((page) => ({
     id: page.path,
     label: page.label,
-    hint: page.hubLabel ?? page.groupLabel ?? '',
+    hint: page.groupLabel,
     iconName: page.iconName,
     run: () => {
       close();
@@ -211,7 +215,7 @@ function open() {
   previouslyFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   visible.value = true;
   document.body.style.overflow = 'hidden';
-  nextTick(() => inputRef.value?.focus());
+  nextTick(() => inputRef.value?.$el?.focus());
 }
 
 function close() {
@@ -257,7 +261,7 @@ defineExpose({ open, close });
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 16px 16px;
-  background: rgba(17, 24, 39, 0.3);
+  background: color-mix(in srgb, var(--color-neutral-950) 30%, transparent);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
 }
@@ -267,9 +271,12 @@ defineExpose({ open, close });
   display: flex;
   flex-direction: column;
   max-height: 60vh;
-  border-radius: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   background: var(--color-neutral-0);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.18), 0 2px 10px rgba(0, 0, 0, 0.08);
+  box-shadow:
+    0 20px 60px color-mix(in srgb, var(--color-neutral-950) 18%, transparent),
+    0 2px 10px color-mix(in srgb, var(--color-neutral-950) 8%, transparent);
   overflow: hidden;
   animation: palette-in 0.12s ease-out;
 }
@@ -286,12 +293,27 @@ defineExpose({ open, close });
 }
 
 .palette-search {
-  padding: 6px 6px 6px 10px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--color-line);
 }
 
-.palette-search-icon {
-  color: var(--color-neutral-700);
+/* 对话框里的搜索框去掉边框，靠底部细线与列表分隔 */
+.palette-input {
+  width: 100%;
+  padding: 8px 10px 8px 34px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.palette-input:enabled:hover,
+.palette-input:enabled:focus {
+  border-color: transparent;
+  background: transparent;
+}
+
+.palette-search :deep(.p-inputicon) {
+  inset-inline-start: 12px;
+  color: var(--color-neutral-500);
 }
 
 .palette-list {
@@ -307,8 +329,8 @@ defineExpose({ open, close });
   left: 6px;
   right: 6px;
   z-index: 0;
-  border-radius: 8px;
-  background: rgba(15, 107, 74, 0.08);
+  border-radius: 6px;
+  background: var(--color-brand-50);
   pointer-events: none;
   transition:
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -378,9 +400,19 @@ defineExpose({ open, close });
 
 .palette-footer {
   padding: 8px 12px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  border-top: 1px solid var(--color-line);
   font-size: 11px;
   color: var(--color-neutral-700);
+}
+
+@media (max-width: 480px) {
+  .palette-overlay {
+    padding: 8vh 10px 10px;
+  }
+
+  .palette {
+    max-height: 72vh;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

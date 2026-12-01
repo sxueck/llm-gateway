@@ -4,44 +4,46 @@
       <div class="editor-sidebar">
         <div class="sidebar-section">
           <div class="section-title">{{ t('wizard.basicConfig') }}</div>
-          <n-form-item :label="t('wizard.routeName')" :show-feedback="false" class="mb-4">
-            <n-input 
-              v-model:value="localFormValue.virtualModelName" 
-              :placeholder="t('wizard.routeNamePlaceholder')" 
+          <div class="editor-field mb-4">
+            <label :for="`${editorId}-name`">{{ t('wizard.routeName') }}</label>
+            <InputText
+              :id="`${editorId}-name`"
+              v-model="localFormValue.virtualModelName"
+              :placeholder="t('wizard.routeNamePlaceholder')"
             />
-          </n-form-item>
-          <n-form-item :label="t('wizard.descriptionOptional')" :show-feedback="false">
-            <n-input 
-              v-model:value="localFormValue.description" 
-              type="textarea" 
-              :placeholder="t('wizard.strategyPlaceholder')" 
+          </div>
+          <div class="editor-field">
+            <label :for="`${editorId}-description`">{{ t('wizard.descriptionOptional') }}</label>
+            <Textarea
+              :id="`${editorId}-description`"
+              v-model="localFormValue.description"
+              :placeholder="t('wizard.strategyPlaceholder')"
               :rows="2"
             />
-          </n-form-item>
+          </div>
         </div>
 
-        <Divider class="my-4" />
+        <Divider style="margin: 0" />
 
         <div class="sidebar-section">
-          <div class="section-title">{{ t('wizard.routingStrategy') }}</div>
-          <n-radio-group v-model:value="localConfigType" class="strategy-selector">
-            <n-grid :cols="1" :y-gap="8">
-              <n-grid-item v-for="type in strategyTypes" :key="type.value">
-                <div 
-                  class="strategy-option" 
-                  :class="{ active: localConfigType === type.value }"
-                  @click="localConfigType = type.value"
-                >
-                  <n-icon class="strategy-icon" :component="type.icon" />
-                  <div class="strategy-info">
-                    <div class="strategy-label">{{ type.label }}</div>
-                    <div class="strategy-desc">{{ type.desc }}</div>
-                  </div>
-                  <n-icon v-if="localConfigType === type.value" class="check-icon" :component="CheckmarkCircle" />
-                </div>
-              </n-grid-item>
-            </n-grid>
-          </n-radio-group>
+          <div :id="`${editorId}-strategy`" class="section-title">{{ t('wizard.routingStrategy') }}</div>
+          <RadioButtonGroup v-model="localConfigType" :name="`${editorId}-strategy`" :aria-labelledby="`${editorId}-strategy`" class="strategy-selector">
+            <label
+              v-for="type in strategyTypes"
+              :key="type.value"
+              :for="`${editorId}-${type.value}`"
+              class="strategy-option"
+              :class="{ active: localConfigType === type.value }"
+            >
+              <RadioButton :input-id="`${editorId}-${type.value}`" :value="type.value" class="visually-hidden" />
+              <component :is="type.icon" class="strategy-icon" aria-hidden="true" />
+              <span class="strategy-info">
+                <span class="strategy-label">{{ type.label }}</span>
+                <span class="strategy-desc">{{ type.desc }}</span>
+              </span>
+              <CheckmarkCircle v-if="localConfigType === type.value" class="check-icon" aria-hidden="true" />
+            </label>
+          </RadioButtonGroup>
         </div>
 
         <div
@@ -49,39 +51,55 @@
           class="sidebar-section advanced-params"
         >
           <div class="section-title">{{ t('wizard.advancedParams') }}</div>
-          <n-form-item v-if="localConfigType === 'hash'" :label="t('wizard.hashSource')">
-            <n-select 
-              v-model:value="localFormValue.hashSource" 
+          <div v-if="localConfigType === 'hash'" class="editor-field">
+            <label :id="`${editorId}-hash-label`" :for="`${editorId}-hash`">{{ t('wizard.hashSource') }}</label>
+            <Select
+              :input-id="`${editorId}-hash`"
+              :aria-labelledby="`${editorId}-hash-label`"
+              v-model="localFormValue.hashSource"
               :options="hashSourceOptions"
+              option-label="label"
+              option-value="value"
             />
-          </n-form-item>
-          <n-form-item v-if="localConfigType === 'affinity'" :label="t('wizard.affinityHoldSeconds')">
-            <n-input-number v-model:value="localFormValue.affinityTTLSeconds" :min="1" />
-          </n-form-item>
-          <n-form-item v-if="localConfigType === 'time_priority'" :label="t('wizard.timezoneLabel')">
-            <n-select
-              v-model:value="localFormValue.timezone"
-              filterable
-              tag
+          </div>
+          <div v-if="localConfigType === 'affinity'" class="editor-field">
+            <label :for="`${editorId}-affinity`">{{ t('wizard.affinityHoldSeconds') }}</label>
+            <InputNumber
+              :input-id="`${editorId}-affinity`"
+              v-model="localFormValue.affinityTTLSeconds"
+              :min="1"
+              :use-grouping="false"
+              show-buttons
+            />
+          </div>
+          <div v-if="localConfigType === 'time_priority'" class="editor-field">
+            <label :for="`${editorId}-timezone`">{{ t('wizard.timezoneLabel') }}</label>
+            <Select
+              :input-id="`${editorId}-timezone`"
+              v-model="localFormValue.timezone"
+              editable
+              filter
               :options="timezoneOptions"
+              option-label="label"
+              option-value="value"
               :placeholder="t('wizard.timezonePlaceholder')"
             />
-          </n-form-item>
+          </div>
         </div>
       </div>
 
       <div class="editor-main">
         <div class="main-header">
           <div class="header-left">
-            <n-tag :type="currentStrategyInfo.tagType" size="small" round :bordered="false">
+            <Tag :severity="currentStrategyInfo.severity" rounded>
               {{ t('wizard.strategyMode', { label: currentStrategyInfo.label }) }}
-            </n-tag>
-            
+            </Tag>
+
             <div class="header-tip-group" v-if="localConfigType === 'loadbalance'">
               <span class="header-tip">{{ t('wizard.totalWeight') }}:</span>
               <div class="weight-progress-bar">
-                <div 
-                  class="weight-progress-fill" 
+                <div
+                  class="weight-progress-fill"
                   :class="{ 'is-valid': totalWeight === 1 }"
                   :style="{ width: `${Math.min(totalWeight * 100, 100)}%` }"
                 ></div>
@@ -92,40 +110,39 @@
             </div>
 
             <span class="header-tip flex-center" v-if="localConfigType === 'fallback'">
-              <n-icon :component="InformationCircleOutline" class="mr-1 icon-small" />
+              <InformationCircleOutline class="mr-1 icon-small" aria-hidden="true" />
               {{ t('wizard.fallbackTryOrder') }}
             </span>
 
             <span class="header-tip flex-center" v-if="localConfigType === 'hash'">
-              <n-icon :component="InformationCircleOutline" class="mr-1 icon-small" />
+              <InformationCircleOutline class="mr-1 icon-small" aria-hidden="true" />
               {{ t('wizard.hashMappedTo', { source: localFormValue.hashSource === 'request' ? t('wizard.requestOption') : t('wizard.virtualKeyOption') }) }}
             </span>
 
             <span class="header-tip flex-center" v-if="localConfigType === 'affinity'">
-              <n-icon :component="InformationCircleOutline" class="mr-1 icon-small" />
+              <InformationCircleOutline class="mr-1 icon-small" aria-hidden="true" />
               {{ t('wizard.affinitySessionHold', { seconds: localFormValue.affinityTTLSeconds || 300 }) }}
             </span>
 
             <span class="header-tip flex-center" v-if="localConfigType === 'time_priority'">
-              <n-icon :component="InformationCircleOutline" class="mr-1 icon-small" />
+              <InformationCircleOutline class="mr-1 icon-small" aria-hidden="true" />
               {{ t('wizard.timePriorityHeaderTip') }}
             </span>
           </div>
-          <n-button size="small" type="primary" dashed @click="addTarget">
-            <template #icon><n-icon :component="Add" /></template>
-            {{ t('wizard.addTarget') }}
-          </n-button>
+          <Button type="button" size="small" variant="outlined" class="add-target" :label="t('wizard.addTarget')" @click="addTarget">
+            <template #icon><Add :size="14" aria-hidden="true" /></template>
+          </Button>
         </div>
 
         <div class="targets-container">
           <div v-if="localConfigType === 'time_priority'" class="default-order-hint flex-center">
-            <n-icon :component="InformationCircleOutline" class="mr-1 icon-small" />
+            <InformationCircleOutline class="mr-1 icon-small" aria-hidden="true" />
             {{ t('wizard.defaultTargetOrderHint') }}
           </div>
 
           <Empty v-if="localFormValue.targets.length === 0" :description="t('wizard.noRouteTargets')" class="mt-8">
             <template #extra>
-              <n-button size="small" type="primary" @click="addTarget">{{ t('wizard.addFirstTarget') }}</n-button>
+              <Button type="button" size="small" @click="addTarget">{{ t('wizard.addFirstTarget') }}</Button>
             </template>
           </Empty>
 
@@ -154,68 +171,75 @@
               <div class="item-content">
                 <div class="content-row">
                   <div class="row-inputs">
-                    <n-select 
-                      v-model:value="target.providerId" 
-                      :options="providerOptions" 
-                      :placeholder="t('models.selectProvider')" 
+                    <Select
+                      v-model="target.providerId"
+                      :options="providerOptions"
+                      option-label="label"
+                      option-value="value"
+                      :placeholder="t('models.selectProvider')"
                       size="small"
                       class="provider-select"
-                      @update:value="() => target.modelName = ''"
+                      @update:model-value="() => target.modelName = ''"
                     />
-                    <n-select 
-                      v-model:value="target.modelName" 
-                      :options="getModelOptionsByProvider(target.providerId)" 
-                      :placeholder="t('modelPresets.selectModel')" 
+                    <Select
+                      v-model="target.modelName"
+                      :options="getModelOptionsByProvider(target.providerId)"
+                      option-label="label"
+                      option-value="value"
+                      :placeholder="t('modelPresets.selectModel')"
                       size="small"
                       class="model-select"
                       :disabled="!target.providerId"
                     />
                   </div>
-                  
+
                   <div v-if="['loadbalance', 'hash', 'affinity'].includes(localConfigType)" class="weight-control">
                     <span class="label">{{ t('wizard.weight') }}</span>
-                    <n-input-number 
-                      v-model:value="target.weight" 
-                      :min="0" :max="1" :step="0.1" 
-                      size="small" 
+                    <InputNumber
+                      v-model="target.weight"
+                      :min="0" :max="1" :step="0.1"
+                      size="small"
                       class="weight-input"
-                      :show-button="false"
+                      :max-fraction-digits="20"
+                      :use-grouping="false"
                     />
                   </div>
 
-                  <n-button text class="delete-btn" @click="removeTarget(index)">
-                    <n-icon :component="TrashOutline" />
-                  </n-button>
+                  <div class="target-actions">
+                    <template v-if="localConfigType === 'fallback' || localConfigType === 'time_priority'">
+                      <Button type="button" icon-only text severity="secondary" size="small" :aria-label="t('wizard.moveUp')" :disabled="index === 0" @click="moveTargetUp(index)">
+                        <template #icon><ArrowUp :size="14" aria-hidden="true" /></template>
+                      </Button>
+                      <Button type="button" icon-only text severity="secondary" size="small" :aria-label="t('wizard.moveDown')" :disabled="index === localFormValue.targets.length - 1" @click="moveTargetDown(index)">
+                        <template #icon><ArrowDown :size="14" aria-hidden="true" /></template>
+                      </Button>
+                    </template>
+                    <Button type="button" icon-only text severity="danger" size="small" :aria-label="t('wizard.remove')" @click="removeTarget(index)">
+                      <template #icon><TrashOutline :size="14" aria-hidden="true" /></template>
+                    </Button>
+                  </div>
                 </div>
 
                 <div v-if="localConfigType === 'fallback'" class="extra-row">
                   <span class="label">{{ t('virtualModels.trigger') }}</span>
-                  <n-select 
-                    v-model:value="target.onStatusCodes" 
-                    multiple 
-                    :options="statusCodeOptions" 
-                    :placeholder="t('wizard.triggerPlaceholder')" 
-                    size="tiny"
+                  <MultiSelect
+                    v-model="target.onStatusCodes"
+                    :options="statusCodeOptions"
+                    option-label="label"
+                    option-value="value"
+                    :placeholder="t('wizard.triggerPlaceholder')"
+                    size="small"
                     class="status-select"
                   />
-                </div>
-
-                <div v-if="localConfigType === 'fallback' || localConfigType === 'time_priority'" class="sort-actions">
-                  <n-button text size="tiny" :disabled="index === 0" @click="moveTargetUp(index)">
-                    <n-icon :component="ArrowUp" />
-                  </n-button>
-                  <n-button text size="tiny" :disabled="index === localFormValue.targets.length - 1" @click="moveTargetDown(index)">
-                    <n-icon :component="ArrowDown" />
-                  </n-button>
                 </div>
               </div>
             </div>
           </TransitionGroup>
 
           <div v-if="localConfigType === 'time_priority'" class="time-priority-section">
-            <n-alert v-if="timePriorityIssues.length" type="warning" :bordered="false" class="time-issues">
+            <Message v-if="timePriorityIssues.length" severity="warn" class="time-issues">
               <div v-for="(issue, index) in timePriorityIssues" :key="index">{{ issue }}</div>
-            </n-alert>
+            </Message>
             <TimePriorityRulesEditor
               v-model:rules="timeRules"
               :target-count="localFormValue.targets.length"
@@ -228,16 +252,17 @@
     </div>
 
     <div class="editor-footer">
-      <n-button @click="$emit('cancel')">{{ t('common.cancel') }}</n-button>
-      <n-button type="primary" @click="handleSave" :loading="saving" :disabled="!isValid">
+      <Button type="button" severity="secondary" @click="$emit('cancel')">{{ t('common.cancel') }}</Button>
+      <Button type="button" @click="handleSave" :disabled="(saving) || (!isValid)">
+        <span v-if="saving" class="ui-button-spinner" aria-hidden="true" />
         {{ isEditing ? t('wizard.saveChanges') : t('wizard.createRoute') }}
-      </n-button>
+      </Button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Network as GitNetworkOutline,
@@ -252,10 +277,16 @@ import {
   ArrowDown,
   Info as InformationCircleOutline
 } from 'lucide-vue-next';
-import {
-  NFormItem, NInput, NInputNumber, NSelect, NRadioGroup,
-  NGrid, NGridItem, NIcon, NButton, NTag, NAlert
-} from 'naive-ui';
+import Button from 'primevue/button';
+import InputNumber from 'primevue/inputnumber';
+import InputText from 'primevue/inputtext';
+import Message from 'primevue/message';
+import MultiSelect from 'primevue/multiselect';
+import RadioButton from 'primevue/radiobutton';
+import RadioButtonGroup from 'primevue/radiobuttongroup';
+import Select from 'primevue/select';
+import Tag from 'primevue/tag';
+import Textarea from 'primevue/textarea';
 import { Empty } from '@/components/ui/empty';
 import type { VirtualModelFormValue, RoutingConfigType } from '@/types/virtual-model';
 import type { TimePriorityTimeRule } from '@/utils/time-priority';
@@ -275,10 +306,11 @@ interface StrategyType {
   value: RoutingConfigType;
   desc: string;
   icon: any;
-  tagType: 'info' | 'success' | 'warning' | 'error' | 'default' | 'primary';
+  severity: 'info' | 'success' | 'warn' | 'danger';
 }
 
 const { t } = useI18n();
+const editorId = useId();
 
 const props = defineProps<{
   configType: RoutingConfigType;
@@ -298,35 +330,35 @@ const strategyTypes = computed<StrategyType[]>(() => [
     value: 'loadbalance',
     desc: t('wizard.loadBalanceByWeight'),
     icon: GitNetworkOutline,
-    tagType: 'info'
+    severity: 'info'
   },
   {
     label: t('wizard.fallbackOption'),
     value: 'fallback',
     desc: t('wizard.fallbackSwitch'),
     icon: GitMergeOutline,
-    tagType: 'warning'
+    severity: 'warn'
   },
   {
     label: t('virtualModels.typeHash'),
     value: 'hash',
     desc: t('wizard.hashFixed'),
     icon: KeyOutline,
-    tagType: 'success'
+    severity: 'success'
   },
   {
     label: t('wizard.affinityLabel'),
     value: 'affinity',
     desc: t('wizard.affinityWindow'),
     icon: TimeOutline,
-    tagType: 'error'
+    severity: 'danger'
   },
   {
     label: t('wizard.timePriorityOption'),
     value: 'time_priority',
     desc: t('wizard.timePriorityByWindow'),
     icon: TimerOutline,
-    tagType: 'info'
+    severity: 'info'
   }
 ]);
 
@@ -359,16 +391,12 @@ const {
   removeTarget: removeTargetAt,
   moveTarget: moveTargetAt,
   getTotalWeight,
-} = useRoutingTargets({
-  configType: localConfigType as any,
-  targets: targetsProxy as any,
-  clearOnTypeChange: false,
-});
+} = useRoutingTargets(localConfigType, targetsProxy);
 
 // time_priority：默认目标列表与规则 target_order 共享零基索引。
 // 删除默认目标时去掉规则内对应索引并把更大索引减一；上下移动默认目标时交换两个索引——
 // 保持规则引用的目标身份及其在规则内的顺序不变，并与 targets 变更合并为一次上报。
-// timeRules 被跨模式保留（clearOnTypeChange: false），因此无论当前策略是否 time_priority 都须重映射。
+// 切换策略会保留 timeRules，因此在非 time_priority 模式编辑目标时也须重映射。
 function removeTarget(index: number) {
   const rules = localFormValue.value.timeRules;
   if (rules && rules.length > 0) {
@@ -482,9 +510,11 @@ function handleSave() {
 .routing-editor {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  max-height: calc(90vh - 120px);
-  min-height: 500px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: min(660px, 74dvh);
+  border-top: 1px solid var(--color-line);
 }
 
 .editor-layout {
@@ -534,10 +564,9 @@ function handleSave() {
 
 .mb-4 { margin-bottom: 16px; }
 .mt-4 { margin-top: 16px; }
-.my-4 { margin: 16px 0; }
 .advanced-params { margin-top: 16px; flex-shrink: 0; }
 .mr-1 { margin-right: 4px; }
-.icon-small { font-size: 14px; vertical-align: sub; }
+.icon-small { width: 14px; height: 14px; flex-shrink: 0; }
 .flex-center { display: flex; align-items: center; }
 
 .default-order-hint {
@@ -576,78 +605,118 @@ function handleSave() {
   box-sizing: border-box;
 }
 
+.editor-field,
 .strategy-selector {
-  width: 100%;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
 
-.strategy-selector :deep(.n-grid) {
+.editor-field label {
+  font-size: 13px;
+}
+
+.editor-field > :deep(.p-component),
+.weight-input :deep(input) {
   width: 100%;
+  min-width: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.strategy-option:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .strategy-option:hover {
-  border-color: var(--n-color-primary);
+  border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-success) 2%, transparent);
   transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
 .strategy-option.active {
-  border-color: var(--n-color-primary);
+  border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-success) 5%, transparent);
   box-shadow: 0 2px 6px color-mix(in srgb, var(--color-success) 10%, transparent);
 }
 
 .strategy-icon {
-  font-size: 20px;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
   color: var(--color-neutral-600);
   transition: color 0.2s;
 }
 
 .strategy-option.active .strategy-icon {
-  color: var(--n-color-primary);
+  color: var(--color-primary);
 }
 
 .strategy-info {
   flex: 1;
+  min-width: 0;
 }
 
 .strategy-label {
+  display: block;
   font-size: 13px;
   font-weight: 500;
   color: var(--color-text);
 }
 
 .strategy-desc {
+  display: block;
   font-size: 11px;
   color: var(--color-neutral-700);
 }
 
 .check-icon {
-  color: var(--n-color-primary);
-  font-size: 16px;
+  color: var(--color-primary);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
 }
 
 .editor-main {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--color-neutral-0);
+  background: var(--color-surface);
 }
 
 .main-header {
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--color-neutral-200);
+  flex-shrink: 0;
+  padding: var(--space-md) var(--space-xl);
+  border-bottom: 1px solid var(--color-line);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  height: 64px; /* Fix header height */
-  box-sizing: border-box;
+  gap: var(--space-sm);
+  min-height: 64px;
 }
 
 .header-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.add-target {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .header-tip-group {
@@ -690,6 +759,7 @@ function handleSave() {
 
 .targets-container {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 24px;
   background: var(--color-neutral-0);
@@ -739,7 +809,7 @@ function handleSave() {
   flex-direction: column;
   align-items: center;
   padding-top: 4px;
-  width: 24px;
+  flex: 0 0 24px;
 }
 
 .index-badge {
@@ -756,7 +826,7 @@ function handleSave() {
 }
 
 .index-badge.bg-primary {
-  background: var(--n-color-primary);
+  background: var(--color-primary);
   color: var(--color-neutral-0);
 }
 
@@ -770,6 +840,7 @@ function handleSave() {
 
 .item-content {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -777,38 +848,29 @@ function handleSave() {
 
 .content-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: var(--space-sm);
 }
 
 .row-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 15rem;
+  min-width: 0;
+  gap: var(--space-sm);
+}
+
+.provider-select,
+.model-select {
+  min-width: 0;
+}
+
+.target-actions {
   display: flex;
-  flex: 1;
-  gap: 12px;
-}
-
-.provider-select { 
-  flex: 1;
-}
-
-.provider-select :deep(.n-base-selection) {
-  border: 1px solid var(--color-neutral-300);
-}
-
-.provider-select :deep(.n-base-selection:hover) {
-  border-color: var(--color-primary);
-}
-
-.model-select { 
-  flex: 1;
-}
-
-.model-select :deep(.n-base-selection) {
-  border: 1px solid var(--color-neutral-300);
-}
-
-.model-select :deep(.n-base-selection:hover) {
-  border-color: var(--color-primary);
+  align-items: center;
+  gap: var(--space-xs);
 }
 
 .weight-control {
@@ -835,59 +897,74 @@ function handleSave() {
   width: 70px;
 }
 
-.delete-btn {
-  color: var(--color-neutral-700);
-  opacity: 0.6;
-  transition: all 0.2s;
-}
-.target-item:hover .delete-btn {
-  opacity: 1;
-}
-.delete-btn:hover { 
-  color: var(--color-error);
-  background-color: color-mix(in srgb, var(--color-error) 10%, transparent);
-  border-radius: 4px;
-}
-
 .extra-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   font-size: 11px;
   color: var(--color-neutral-700);
   background: color-mix(in srgb, var(--color-warning) 6%, var(--color-neutral-0));
   padding: 4px 8px;
   border-radius: 4px;
   width: fit-content;
+  max-width: 100%;
 }
 
 .status-select {
-  width: 220px;
-}
-
-.sort-actions {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  opacity: 0;
-  transition: opacity 0.2s;
-  background: var(--color-neutral-0);
-  box-shadow: -2px 0 10px var(--color-neutral-0);
-}
-
-.target-item:hover .sort-actions {
-  opacity: 1;
+  width: min(220px, 100%);
+  min-width: 0;
 }
 
 .editor-footer {
-  padding: 16px 24px;
-  border-top: 1px solid var(--color-neutral-200);
+  flex-shrink: 0;
+  padding: var(--space-md) var(--space-xl);
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 12px;
-  background: var(--color-neutral-0);
+  gap: var(--space-sm);
+  background: var(--color-surface);
+}
+
+@media (max-width: 760px) {
+  .editor-layout {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .editor-sidebar,
+  .editor-main {
+    flex: none;
+    width: 100%;
+  }
+
+  .editor-sidebar {
+    padding: var(--space-lg);
+    border-right: 0;
+    border-bottom: 1px solid var(--color-line);
+    overflow: visible;
+  }
+
+  .targets-container {
+    overflow: visible;
+  }
+
+  .main-header,
+  .targets-container,
+  .editor-footer {
+    padding-inline: var(--space-lg);
+  }
+}
+
+@media (max-width: 480px) {
+  .target-item {
+    gap: var(--space-sm);
+    padding: var(--space-md);
+  }
+
+  .row-inputs {
+    flex-basis: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>
