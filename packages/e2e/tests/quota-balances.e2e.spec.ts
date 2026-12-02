@@ -82,7 +82,7 @@ test("model quota balances read current committed day and week without widening 
     { virtualKeyId: personal, virtualKeyName: "Alice quota", enabled: true, model: "chat", daily: { limitTokens: 1000, remainingTokens: 300 }, weekly: weeklyChat },
     { virtualKeyId: personal, virtualKeyName: "Alice quota", enabled: true, model: "other", daily: null, weekly: { limitTokens: 1000, remainingTokens: 0 } },
     { virtualKeyId: unlogged, virtualKeyName: "Logging off", enabled: true, model: "chat", daily: { limitTokens: 1000, remainingTokens: null }, weekly: null },
-    { virtualKeyId: shared, virtualKeyName: "Shared quota", enabled: true, model: "chat", daily: { limitTokens: 1000, remainingTokens: null }, weekly: null },
+    { virtualKeyId: shared, virtualKeyName: "Shared quota", enabled: true, model: "chat", daily: { limitTokens: 1000, remainingTokens: 655 }, weekly: null },
     { virtualKeyId: unlimited, virtualKeyName: "Alice unlimited", enabled: true, model: null, daily: null, weekly: null },
   ]));
   expect((await json(other(quotaPath))).balances).toEqual([

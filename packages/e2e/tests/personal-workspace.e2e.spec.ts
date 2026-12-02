@@ -16,7 +16,7 @@ async function ok(path: string, token?: string, method?: string, body?: unknown)
   return res.json();
 }
 
-test("two accounts see only bound personal metadata; shared usage and admin diagnostics stay separate", async () => {
+test("two accounts see bound personal and shared requests/stats; unbinding revokes access and admin diagnostics stay separate", async () => {
   const password = "e2e-password-123456";
   const { token: admin } = await ok("/auth/login", undefined, "POST", { username: "e2e-admin", password });
   const settings = "/admin/config/system-settings";
@@ -45,16 +45,17 @@ test("two accounts see only bound personal metadata; shared usage and admin diag
       VALUES ?`, [[
       ["pw-a", aKey, now, "error", 3, 2, "private input", "private output", "upstream timeout: private endpoint"],
       ["pw-b", bKey, now, "success", 30, 20, "private B", null, null],
-      ["pw-shared", shared, now, "success", 100, 200, "not a personal request", null, null],
+      ["pw-shared", shared, now, "success", 100, 200, "shared request", null, null],
       ["pw-old", shared, now - 60000, "error", 50, 50, null, null, null],
     ]]);
   });
   const list = "/me/api-requests";
   const zero = { totalRequests: 0, failedRequests: 0, totalTokens: 0 };
-  const personal = { totalRequests: 1, failedRequests: 1, totalTokens: 5 };
-  const sharedUsage = { totalRequests: 1, failedRequests: 0, totalTokens: 300 };
+  const aStats = { totalRequests: 3, failedRequests: 2, totalTokens: 405 };
+  const bStats = { totalRequests: 3, failedRequests: 1, totalTokens: 450 };
   const metadata = await ok(list, a.token);
-  expect(metadata).toMatchObject({ total: 1, data: [{ id: "pw-a" }] });
+  expect(metadata.total).toBe(3);
+  expect(metadata.data.map((row: { id: string }) => row.id)).toEqual(expect.arrayContaining(["pw-a", "pw-shared", "pw-old"]));
   const detail = await ok(`${list}/pw-a`, a.token);
   expect(detail.id).toBe("pw-a");
   expect(detail.failureCategory).toBeTruthy();
@@ -64,10 +65,11 @@ test("two accounts see only bound personal metadata; shared usage and admin diag
     }
     expect(JSON.stringify(record)).not.toContain("private");
   }
-  expect(await ok("/me/stats", a.token)).toMatchObject({ last24h: personal, last7d: personal, sharedLast7d: sharedUsage });
-  expect(await ok("/me/stats", b.token)).toMatchObject({ last24h: { totalRequests: 1, failedRequests: 0, totalTokens: 50 }, sharedLast7d: sharedUsage });
+  expect(await ok("/me/stats", a.token)).toMatchObject({ last24h: aStats, last7d: aStats, sharedLast7d: zero });
+  expect(await ok("/me/stats", b.token)).toMatchObject({ last24h: bStats, last7d: bStats, sharedLast7d: zero });
   expect(await ok(`${list}?virtualKeyId=${aKey}`, b.token)).toMatchObject({ data: [], total: 0 });
-  for (const id of ["pw-a", "pw-shared", "pw-old", "no-such-record"]) expect((await api(`${list}/${id}`, b.token)).status).toBe(404);
+  for (const id of ["pw-a", "no-such-record"]) expect((await api(`${list}/${id}`, b.token)).status).toBe(404);
+  expect((await api(`${list}/pw-old`, b.token)).status).toBe(200);
   expect((await api("/dashboard/stats", b.token)).status).toBe(403);
   expect((await api("/admin/config/logs", b.token)).status).toBe(403);
   expect((await api("/dashboard/stats", admin)).status).toBe(200);
@@ -75,10 +77,9 @@ test("two accounts see only bound personal metadata; shared usage and admin diag
 
   // Logging policy and revocation affect already-retained rows without renewing the JWT.
   await ok(`/admin/virtual-keys/${bKey}`, admin, "PUT", { disableLogging: true });
-  expect(await ok("/me/stats", b.token)).toMatchObject({ last7d: zero });
+  expect(await ok("/me/stats", b.token)).toMatchObject({ last7d: { totalRequests: 2, failedRequests: 1, totalTokens: 400 } });
   expect((await api(`${list}/pw-b`, b.token)).status).toBe(404);
   await ok(`${access}/users/${a.user.id}/bindings/${aKey}`, admin, "DELETE");
-  expect(await ok(list, a.token)).toMatchObject({ total: 0, data: [] });
   expect((await api(`${list}/pw-a`, a.token)).status).toBe(404);
-  expect(await ok("/me/stats", a.token)).toMatchObject({ last7d: zero, sharedLast7d: sharedUsage });
+  expect(await ok("/me/stats", a.token)).toMatchObject({ last7d: { totalRequests: 2, failedRequests: 1, totalTokens: 400 }, sharedLast7d: zero });
 });

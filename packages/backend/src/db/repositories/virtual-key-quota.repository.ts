@@ -83,7 +83,7 @@ function mapQuotaRow(row: Record<string, unknown>): VirtualKeyModelQuotaRow {
 const boundKeysFrom = `FROM user_virtual_keys uvk
        INNER JOIN virtual_keys vk ON vk.id = uvk.virtual_key_id`;
 const boundKeysWhere = "uvk.user_id = ? AND (vk.personal_owner_id IS NULL OR vk.personal_owner_id = uvk.user_id)";
-const quotaUsageVisible = "vk.personal_owner_id = uvk.user_id AND COALESCE(vk.disable_logging, 0) = 0";
+const quotaUsageVisible = "COALESCE(vk.disable_logging, 0) = 0";
 
 /**
  * 虚拟密钥 × 模型每日/每周 token 软配额（issue 39）：主键 (virtual_key_id, model)。
@@ -144,8 +144,8 @@ export const virtualKeyModelQuotaRepository = {
       enabled: row.enabled === 1,
       model_id: (row.model_id ?? null) as string | null,
       model_ids: (row.model_ids ?? null) as string | null,
-      usedDailyTokens: row.usage_visible === 1 ? Number(row.used_daily_tokens ?? 0) : null,
-      usedWeeklyTokens: row.usage_visible === 1 ? Number(row.used_weekly_tokens ?? 0) : null,
+      usedDailyTokens: Number(row.usage_visible) === 1 ? Number(row.used_daily_tokens ?? 0) : null,
+      usedWeeklyTokens: Number(row.usage_visible) === 1 ? Number(row.used_weekly_tokens ?? 0) : null,
     }));
   },
 

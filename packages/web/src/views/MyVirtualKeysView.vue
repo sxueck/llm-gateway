@@ -176,11 +176,7 @@
           </DescriptionList>
         </Panel>
         <div class="drawer-actions">
-          <Button v-if="isShared(drawerKey)" size="small" variant="outlined" @click="goToDashboard">
-            <ExternalLink :size="14" aria-hidden="true" />
-            {{ t('myKeys.goToDashboard') }}
-          </Button>
-          <Button v-else-if="!drawerKey.disableLogging" size="small" variant="outlined" @click="goToRequests(drawerKey.id)">
+          <Button v-if="!drawerKey.disableLogging" size="small" variant="outlined" @click="goToRequests(drawerKey.id)">
             <ExternalLink :size="14" aria-hidden="true" />
             {{ t('myKeys.viewRequests') }}
           </Button>
@@ -318,10 +314,6 @@ async function copyKey() {
 
 function goToRequests(virtualKeyId: string) {
   router.push({ path: '/me/api-requests', query: { virtualKeyId } })
-}
-
-function goToDashboard() {
-  router.push('/dashboard')
 }
 
 // Keep raw model IDs; looking up model names requires the admin API.

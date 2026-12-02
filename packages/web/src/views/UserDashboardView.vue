@@ -259,9 +259,9 @@ const sharedKeyIds = computed(() => new Set(sharedKeys.value.map(key => key.id))
 const keyTotal = computed(() => virtualKeys.value.length)
 const enabledKeyTotal = computed(() => virtualKeys.value.filter(key => key.enabled).length)
 
-// 共享密钥的 7 天用量单独成块：有共享密钥或共享用量时才展示，零数据的空块没有信息量
+// 共享密钥的 7 天用量单独成块：仅在后端仍返回独立共享统计时展示，零数据的空块没有信息量
 const showShared = computed(
-  () => sharedKeys.value.length > 0 || (stats.value?.sharedLast7d.totalRequests ?? 0) > 0,
+  () => (stats.value?.sharedLast7d.totalRequests ?? 0) > 0,
 )
 const sharedUsage = computed(() => stats.value?.sharedLast7d ?? { totalRequests: 0, failedRequests: 0, totalTokens: 0 })
 

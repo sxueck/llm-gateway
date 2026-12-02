@@ -2101,7 +2101,7 @@ export default {
     scopePersonal: 'Personal',
     scopeShared: 'Shared',
     scopePersonalHint: 'Only you are bound to this key; its requests are listed under API Request Logs',
-    scopeSharedHint: 'This key has no personal owner. See My overview for its 7-day usage summary; individual requests are not shown.',
+    scopeSharedHint: 'This key has no personal owner and can be bound to multiple accounts. When logging is enabled, its request logs and usage statistics are visible.',
     loggingOff: 'Logging off',
     loggingOffHint: 'Keys with logging disabled leave no request records and are excluded from statistics',
     loggingOffField: 'Request logs',

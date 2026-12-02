@@ -583,10 +583,21 @@ class VirtualKeyQuotaService {
     return entries.sort((a, b) => b.usedTokens - a.usedTokens);
   }
 
-  /** Personal read-only view. Use committed counters without triggering a flush. */
+  private pendingUsageFor(dates: string[], virtualKeyId: string, model: string): number {
+    let pending = 0;
+    for (const date of dates) {
+      const cell = this.cells.get(this.cellKey(date, virtualKeyId, model));
+      if (!cell) continue;
+      pending += cell.pendingTokens + cell.inFlightTokens;
+    }
+    return pending;
+  }
+
+  /** Personal read-only view. Combines committed counters with unflushed local deltas. */
   async getBalancesForUser(userId: string, now = Date.now()): Promise<UserQuotaBalance[]> {
     const today = getDateKey(now);
-    const rows = await virtualKeyModelQuotaDb.getBoundQuotaUsage(userId, today, weekDates(today)[0]);
+    const week = weekDates(today);
+    const rows = await virtualKeyModelQuotaDb.getBoundQuotaUsage(userId, today, week[0]);
     const groups = new Map<string, { ids: string[]; rows: BoundQuotaUsageRow[] }>();
     const allIds = new Set<string>();
     for (const row of rows) {
@@ -609,11 +620,18 @@ class VirtualKeyQuotaService {
       }));
       const balances = entries.flatMap(row => {
         if (row.model === null) return [];
-        available.delete(row.model);
+        const model = row.model;
+        available.delete(model);
+        const dailyUsed = row.usedDailyTokens === null
+          ? null
+          : row.usedDailyTokens + this.pendingUsageFor([today], row.virtualKeyId, model);
+        const weeklyUsed = row.usedWeeklyTokens === null
+          ? null
+          : row.usedWeeklyTokens + this.pendingUsageFor(week, row.virtualKeyId, model);
         return [{
-          ...base, model: row.model,
-          daily: quotaPeriodBalance(row.limitMillions, row.usedDailyTokens),
-          weekly: quotaPeriodBalance(row.weeklyLimitMillions, row.usedWeeklyTokens),
+          ...base, model,
+          daily: quotaPeriodBalance(row.limitMillions, dailyUsed),
+          weekly: quotaPeriodBalance(row.weeklyLimitMillions, weeklyUsed),
         }];
       });
       if (balances.length || available.size) {

@@ -19,7 +19,6 @@ function client(token?: string) {
 
 const password = "e2e-password-123456";
 const statsPath = "/me/stats?includeUsage=true";
-const emptyUsage = { cache24h: { promptTokens: 0, cachedTokens: 0 }, cache7d: { promptTokens: 0, cachedTokens: 0 }, models7d: [] };
 
 test("personal cache and model usage respect the bound request window; model limits are read-only configuration", async () => {
   const guest = client();
@@ -78,15 +77,17 @@ test("personal cache and model usage respect the bound request window; model lim
 
   const expanded = await self(statsPath);
   const figures = {
-    last24h: { totalRequests: 2, failedRequests: 0, totalTokens: 125 },
-    last7d: { totalRequests: 3, failedRequests: 1, totalTokens: 475 },
-    sharedLast7d: { totalRequests: 1, failedRequests: 0, totalTokens: 950 },
+    last24h: { totalRequests: 3, failedRequests: 0, totalTokens: 1075 },
+    last7d: { totalRequests: 5, failedRequests: 1, totalTokens: 2375 },
+    sharedLast7d: { totalRequests: 0, failedRequests: 0, totalTokens: 0 },
   };
   expect(expanded).toMatchObject(figures);
   expect(expanded.usage).toEqual({
-    cache24h: { promptTokens: 100, cachedTokens: 20 },
-    cache7d: { promptTokens: 400, cachedTokens: 170 },
+    cache24h: { promptTokens: 1000, cachedTokens: 920 },
+    cache7d: { promptTokens: 2200, cachedTokens: 1770 },
     models7d: [
+      { model: "prebind-only", totalRequests: 1, totalTokens: 950 },
+      { model: "shared-only", totalRequests: 1, totalTokens: 950 },
       { model: "model-b", totalRequests: 1, totalTokens: 350 },
       { model: "model-a", totalRequests: 2, totalTokens: 125 },
     ],
@@ -99,8 +100,13 @@ test("personal cache and model usage respect the bound request window; model lim
 
   const binding = `${access}/users/${alice.user.id}/bindings/${ownId}`;
   await admin(binding, "DELETE");
-  expect((await self(statsPath)).usage).toEqual(emptyUsage);
+  expect((await self(statsPath)).usage.models7d).toEqual([{ model: "shared-only", totalRequests: 1, totalTokens: 950 }]);
   expect((await self("/me/virtual-keys")).virtualKeys.map((key: { id: string }) => key.id)).not.toContain(ownId);
   await admin(`${access}/bindings`, "POST", { userId: alice.user.id, virtualKeyIds: [ownId] });
-  expect((await self(statsPath)).usage).toEqual(emptyUsage);
+  expect((await self(statsPath)).usage.models7d).toEqual([
+    { model: "prebind-only", totalRequests: 1, totalTokens: 950 },
+    { model: "shared-only", totalRequests: 1, totalTokens: 950 },
+    { model: "model-b", totalRequests: 1, totalTokens: 350 },
+    { model: "model-a", totalRequests: 2, totalTokens: 125 },
+  ]);
 });

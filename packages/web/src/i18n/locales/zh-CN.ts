@@ -2099,7 +2099,7 @@ export default {
     scopePersonal: '个人专属',
     scopeShared: '共享',
     scopePersonalHint: '仅您绑定这把密钥，请求记录可在「API 请求日志」逐条查看',
-    scopeSharedHint: '这把密钥没有专属用户。可在我的概览查看近 7 天用量汇总，不展示逐条记录',
+    scopeSharedHint: '这把密钥没有专属用户，可由管理员绑定给多个账号。开启日志时可查看请求记录与用量统计',
     loggingOff: '日志已关闭',
     loggingOffHint: '已关闭日志的密钥不会留下请求记录，也不计入统计',
     loggingOffField: '请求日志',

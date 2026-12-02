@@ -84,8 +84,8 @@ import RequestTable from '@/components/api-requests/RequestTable.vue'
 import MyRequestDetailDrawer from '@/components/api-requests/MyRequestDetailDrawer.vue'
 
 /**
- * 个人请求日志：只列个人专属密钥的留存明细。共享密钥不进这个列表（只有概览上的
- * 7 天汇总），关闭日志的密钥不留记录——两种情况都在页面上说明，而不是留一张空表。
+ * 个人请求日志：列出当前用户所绑定密钥的留存明细（含绑定前的历史记录）。
+ * 关闭日志的密钥不留记录。
  */
 const DAY_MS = 24 * 60 * 60 * 1000
 const { t } = useI18n()
@@ -118,10 +118,10 @@ const keysLoaded = ref(false)
 const modelOptions = ref<Array<{ label: string; value: string }>>([])
 let modelFilterTimer: ReturnType<typeof setTimeout> | undefined
 
-// 无明细的密钥不作为筛选建议；深链接保留原筛选，避免扩大查询范围。
+// 关闭日志的密钥不作为筛选建议；深链接保留原筛选，避免扩大查询范围。
 const virtualKeyOptions = computed(() => {
   const options = virtualKeys.value
-    .filter(key => key.historyScope === 'personal' && !key.disableLogging)
+    .filter(key => !key.disableLogging)
     .map(key => ({ label: key.name, value: key.id }))
   const id = filterVirtualKeyId.value
   if (!id || options.some(option => option.value === id)) return options

@@ -82,8 +82,8 @@ test("personal request context and sessions are confined to the current personal
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await read(Promise.resolve(response))).toEqual({ requestBody: "preferred request", responseBody: "legacy response", ip: "192.0.2.21", sessionId: "same-session" });
   expect(await read(self(`${base}/${id}/session`))).toMatchObject({
-    sessionId: "same-session", strategy: "explicit", anchorIndex: 0,
-    requests: [{ id }, { id: "forensics-explicit-2" }],
+    sessionId: "same-session", strategy: "explicit", anchorIndex: 1,
+    requests: [{ id: "forensics-before-bind" }, { id }, { id: "forensics-explicit-2" }],
   });
   expect(await read(self(`${base}/forensics-heuristic-2/session`))).toMatchObject({
     sessionId: null, strategy: "heuristic", anchorIndex: 1,
@@ -91,13 +91,16 @@ test("personal request context and sessions are confined to the current personal
   });
   for (const suffix of ["context", "session"]) {
     expect((await guest(`${base}/${id}/${suffix}`)).status).toBe(401);
-    for (const blocked of ["before-bind", "other-user", "shared", "unlogged", "does-not-exist"]) {
+    for (const allowed of ["before-bind", "shared"]) {
+      expect((await self(`${base}/forensics-${allowed}/${suffix}`)).status).toBe(200);
+    }
+    for (const blocked of ["other-user", "unlogged", "does-not-exist"]) {
       expect((await self(`${base}/forensics-${blocked}/${suffix}`)).status).toBe(404);
     }
   }
   await read(admin(`/admin/user-access/users/${alice.user.id}/bindings/${main}`, "DELETE"));
   expect((await self(context)).status).toBe(404);
   await bind(main);
-  expect((await self(context)).status).toBe(404);
-  expect((await self(`${base}/${id}/session`)).status).toBe(404);
+  expect((await self(context)).status).toBe(200);
+  expect((await self(`${base}/${id}/session`)).status).toBe(200);
 });
