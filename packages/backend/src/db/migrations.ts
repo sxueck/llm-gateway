@@ -495,6 +495,37 @@ export const migrations: Migration[] = [
       }
     },
   },
+  {
+    // 个人专属密钥：virtual_keys.personal_owner_id 记录归属用户（users.id），
+    // NULL=普通（共享）密钥。只加列不回填——存量密钥连同既有绑定保持共享
+    // 语义，不能从“恰好只绑了一个用户”推断归属。
+    //
+    // 归属一经写入不可修改：仓库层 update() 排除该列。本迁移刻意不提供
+    // down：删列会永久丢失归属事实，再次升级后原专属密钥会变成可绑给任何
+    // 人的普通密钥，且无法从绑定表还原。
+    version: 12,
+    name: "virtual_keys_personal_owner",
+    up: async (conn) => {
+      const [tables] = await conn.query(
+        `SELECT TABLE_NAME AS name FROM INFORMATION_SCHEMA.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'virtual_keys'`,
+      );
+      if ((tables as Array<{ name: string }>).length === 0) {
+        // 空库（scratch 干跑 / rebuild 先跑 migrations 后建表）：表由 schema.ts
+        // 连同新列一起创建，这里只登记版本号，绝不先跑 DDL。
+        return;
+      }
+      const [columns] = await conn.query(
+        `SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'virtual_keys' AND COLUMN_NAME = 'personal_owner_id'`,
+      );
+      if ((columns as Array<{ name: string }>).length === 0) {
+        await conn.query(
+          "ALTER TABLE virtual_keys ADD COLUMN personal_owner_id VARCHAR(255) DEFAULT NULL COMMENT '个人专属密钥归属用户 users.id；NULL=普通密钥；创建后不可修改' AFTER context_normalization_enabled",
+        );
+      }
+    },
+  },
 ];
 
 export async function getCurrentVersion(conn: Connection): Promise<number> {

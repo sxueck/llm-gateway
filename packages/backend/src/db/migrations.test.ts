@@ -89,7 +89,7 @@ describe("migration 1: api_requests.session_id", () => {
   });
 
   test("does not re-apply recorded migrations once all versions are applied", async () => {
-    const conn = provisionedConn(11);
+    const conn = provisionedConn(12);
     await applyMigrations(conn as unknown as Connection);
     expect(conn.beginTransaction).not.toHaveBeenCalled();
     expect(conn.query.mock.calls.some(([sql]) => String(sql).includes("ALTER TABLE"))).toBe(false);
@@ -227,6 +227,7 @@ describe("migration 6: login_ip_lockout", () => {
       { version: 9, name: "user_virtual_keys_binding" },
       { version: 10, name: "agent_search_runs_options_json" },
       { version: 11, name: "virtual_key_quota_usage_reset" },
+      { version: 12, name: "virtual_keys_personal_owner" },
     ]);
   });
 });
@@ -356,6 +357,7 @@ describe("migration 7: virtual_key_model_quotas_weekly_limit", () => {
       { version: 9, name: "user_virtual_keys_binding" },
       { version: 10, name: "agent_search_runs_options_json" },
       { version: 11, name: "virtual_key_quota_usage_reset" },
+      { version: 12, name: "virtual_keys_personal_owner" },
     ]);
   });
 });
@@ -474,7 +476,7 @@ describe("migration 8: users_role", () => {
       issued.some((sql) =>
         sql === "UPDATE users SET role = 'admin' ORDER BY created_at ASC, id ASC LIMIT 1"),
     ).toBe(true);
-    expect(recorded).toEqual([{ version: 8, name: "users_role" }, { version: 9, name: "user_virtual_keys_binding" }, { version: 10, name: "agent_search_runs_options_json" }, { version: 11, name: "virtual_key_quota_usage_reset" }]);
+    expect(recorded).toEqual([{ version: 8, name: "users_role" }, { version: 9, name: "user_virtual_keys_binding" }, { version: 10, name: "agent_search_runs_options_json" }, { version: 11, name: "virtual_key_quota_usage_reset" }, { version: 12, name: "virtual_keys_personal_owner" }]);
   });
 });
 
@@ -595,5 +597,79 @@ describe("migration 11: virtual key quota reset baselines", () => {
       await migrations[10].up(conn as unknown as Connection);
       expect(conn.query).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe("migration 12: virtual_keys_personal_owner", () => {
+  function v12Conn(opts: { table?: boolean; column?: boolean }) {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("INFORMATION_SCHEMA.TABLES")) {
+        return [[...(opts.table ? [{ name: "virtual_keys" }] : [])]];
+      }
+      if (sql.includes("INFORMATION_SCHEMA.COLUMNS")) {
+        return [[...(opts.column ? [{ name: "personal_owner_id" }] : [])]];
+      }
+      return [[]];
+    });
+    return { query, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn() };
+  }
+
+  test("is the last migration and irreversible (ownership cannot be reconstructed)", () => {
+    const migration = migrations[migrations.length - 1];
+    expect(migration.version).toBe(12);
+    expect(migration.name).toBe("virtual_keys_personal_owner");
+    // 删列会永久丢失归属事实，再次升级后专属密钥会退化为可共享密钥，故不提供 down。
+    expect(migration.down).toBeUndefined();
+  });
+
+  test("empty schema records the version without DDL (scratch dry-run / rebuild order)", async () => {
+    const conn = v12Conn({});
+    await migrations[11].up!(conn as unknown as Connection);
+    const issued = conn.query.mock.calls.map(([sql]) => String(sql));
+    expect(issued.some((sql) => /ALTER|DROP |UPDATE /.test(sql))).toBe(false);
+    expect(conn.query).toHaveBeenCalledTimes(1);
+  });
+
+  test("adds a nullable owner column and never backfills existing rows", async () => {
+    const conn = v12Conn({ table: true });
+    await migrations[11].up!(conn as unknown as Connection);
+    const issued = conn.query.mock.calls.map(([sql]) => String(sql));
+    const ddl = issued.filter((sql) => sql.includes("ALTER TABLE virtual_keys"));
+    expect(ddl).toHaveLength(1);
+    expect(ddl[0]).toContain("ADD COLUMN personal_owner_id VARCHAR(255) DEFAULT NULL");
+    expect(ddl[0]).not.toContain("NOT NULL");
+    expect(ddl[0]).toContain("AFTER context_normalization_enabled");
+    // 勿回填：存量密钥保持共享语义，迁移不得改写任何行。
+    expect(issued.some((sql) => /UPDATE |INSERT |DELETE /.test(sql))).toBe(false);
+  });
+
+  test("is idempotent when schema.ts already created the column", async () => {
+    const conn = v12Conn({ table: true, column: true });
+    await migrations[11].up!(conn as unknown as Connection);
+    await migrations[11].up!(conn as unknown as Connection);
+    expect(
+      conn.query.mock.calls.some(([sql]) => String(sql).includes("ALTER TABLE")),
+    ).toBe(false);
+  });
+
+  test("is applied when the recorded version is 11 and recorded afterwards", async () => {
+    const recorded: Array<{ version: number; name: string }> = [];
+    const query = vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("INFORMATION_SCHEMA.TABLES")) {
+        return [[{ name: "virtual_keys" }, { name: "schema_baseline" }, { name: "schema_migrations" }]];
+      }
+      if (sql.includes("SELECT generation")) return [[{ generation: 2 }]];
+      if (sql.includes("MAX(version)")) return [[{ version: 11 }]];
+      if (sql.includes("INSERT INTO schema_migrations")) {
+        recorded.push({ version: params![0] as number, name: params![1] as string });
+      }
+      return [[]];
+    });
+    const conn = { query, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn() };
+    await applyMigrations(conn as unknown as Connection);
+    expect(
+      query.mock.calls.some(([sql]) => String(sql).includes("ADD COLUMN personal_owner_id")),
+    ).toBe(true);
+    expect(recorded).toEqual([{ version: 12, name: "virtual_keys_personal_owner" }]);
   });
 });

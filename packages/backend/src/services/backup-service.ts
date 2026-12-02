@@ -3,6 +3,7 @@ import { backupDb } from '../db/backup.js';
 import { getS3Service } from './s3-storage.js';
 import { memoryLogger } from './logger.js';
 import type { BackupOptions, BackupRecord } from '../types/index.js';
+import type { PoolConnection } from 'mysql2/promise';
 import { createReadStream, createWriteStream, mkdirSync, rmSync } from 'fs';
 import { pipeline } from 'stream/promises';
 
@@ -15,6 +16,7 @@ const BACKUP_TABLES = [
   'providers',
   'models',
   'virtual_keys',
+  'user_virtual_keys',
   'system_config',
   'routing_configs',
   'expert_routing_configs'
@@ -90,12 +92,23 @@ export class BackupService {
       }
 
       let totalRecords = 0;
-      for (const table of tablesToBackup) {
-        const recordCount = await this.exportTableData(
-          table,
-          join(backupDir, options.includes_logs && LOG_TABLES.includes(table) ? 'logs' : 'data', `${table}.json`)
-        );
-        totalRecords += recordCount;
+      const connection = await getPool().getConnection();
+      try {
+        await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+        for (const table of tablesToBackup) {
+          const recordCount = await this.exportTableData(
+            connection, table,
+            join(backupDir, options.includes_logs && LOG_TABLES.includes(table) ? 'logs' : 'data', `${table}.json`)
+          );
+          totalRecords += recordCount;
+        }
+        await connection.commit();
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
       }
 
       const checksum = await this.createChecksum(backupDir);
@@ -175,13 +188,12 @@ export class BackupService {
   }
 
   private async exportTableData(
+    connection: PoolConnection,
     tableName: string,
     outputPath: string
   ): Promise<number> {
-    const pool = getPool();
-
     const query = `SELECT * FROM \`${tableName}\``;
-    const [rows] = await pool.query(query);
+    const [rows] = await connection.query(query);
     await this.writeJsonFile(outputPath, rows);
     return (rows as any[]).length;
   }

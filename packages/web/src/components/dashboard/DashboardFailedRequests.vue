@@ -33,7 +33,7 @@
         :value="requests"
         data-key="id"
         size="small"
-        table-style="min-width: 900px"
+        :table-style="showProvider || showErrorMessage ? 'min-width: 900px' : 'min-width: 560px'"
         class="failed-requests__table"
         :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('dashboard.recentFailedRequests') } }"
       >
@@ -54,7 +54,7 @@
             </span>
           </template>
         </Column>
-        <Column :header="t('apiRequests.colProvider')" style="min-width: 120px">
+        <Column v-if="showProvider" :header="t('apiRequests.colProvider')" style="min-width: 120px">
           <template #body="{ data }">
             <span class="cell" :class="{ 'cell--muted': !data.provider_name && !data.provider_id }">
               {{ data.provider_name || data.provider_id || '-' }}
@@ -66,7 +66,7 @@
             <span class="num" :class="{ 'cell--muted': data.response_time == null }">{{ formatMs(data.response_time) }}</span>
           </template>
         </Column>
-        <Column :header="t('apiRequests.errorMessage')" style="min-width: 240px">
+        <Column v-if="showErrorMessage" :header="t('apiRequests.errorMessage')" style="min-width: 240px">
           <template #body="{ data }">
             <span class="cell cell--error" :title="data.error_message || undefined">{{ data.error_message || '-' }}</span>
           </template>
@@ -77,29 +77,48 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
 import Column from 'primevue/column'
 import DataTable from 'primevue/datatable'
 import Skeleton from 'primevue/skeleton'
 import { ArrowRight, RefreshCw, TriangleAlert } from 'lucide-vue-next'
-import { apiRequestApi, type ApiRequest } from '@/api/api-request'
+import { apiRequestApi } from '@/api/api-request'
 import { formatTimestamp } from '@/utils/common'
 import Panel from '@/components/ui/Panel.vue'
 
-const props = defineProps<{
+export interface FailedRequestRow {
+  id: string
+  created_at: number
+  model?: string | null
+  virtual_key_id?: string | null
+  virtual_key_name?: string | null
+  provider_id?: string | null
+  provider_name?: string | null
+  response_time?: number | null
+  error_message?: string | null
+}
+
+const props = withDefaults(defineProps<{
   /** 共享时间段（毫秒时间戳）；父组件在切换周期与刷新时更新，本组件立即重载 */
   startTime: number
   endTime: number
-}>()
+  fetcher?: (params: { page: number; pageSize: number; status: 'error'; startTime: number; endTime: number }) => Promise<{ data: FailedRequestRow[]; total: number }>
+  viewAllRoute?: RouteLocationRaw
+  showProvider?: boolean
+  showErrorMessage?: boolean
+}>(), {
+  showProvider: true,
+  showErrorMessage: true
+})
 
 const { t } = useI18n()
 const PAGE_SIZE = 5
 const loading = ref(false)
 const error = ref(false)
-const requests = ref<ApiRequest[]>([])
+const requests = ref<FailedRequestRow[]>([])
 const total = ref(0)
 
 // 切换周期后，旧请求不能覆盖新窗口的结果或加载态。
@@ -110,7 +129,8 @@ async function load() {
   loading.value = true
   error.value = false
   try {
-    const response = await apiRequestApi.getAll({
+    const fetchPage = props.fetcher ?? ((params) => apiRequestApi.getAll(params))
+    const response = await fetchPage({
       page: 1,
       pageSize: PAGE_SIZE,
       status: 'error',
@@ -131,12 +151,16 @@ async function load() {
 
 watch([() => props.startTime, () => props.endTime], load, { immediate: true })
 
+onBeforeUnmount(() => {
+  requestSeq++
+})
+
 const intFormat = new Intl.NumberFormat('en-US')
-const formatMs = (value: number | null) => value == null ? '-' : `${intFormat.format(Math.round(value))} ms`
-const failedRequestsRoute = computed(() => ({
+const formatMs = (value: number | null | undefined) => value == null ? '-' : `${intFormat.format(Math.round(value))} ms`
+const failedRequestsRoute = computed<RouteLocationRaw>(() => props.viewAllRoute ?? {
   name: 'ApiRequests',
   query: { status: 'error', startTime: String(props.startTime), endTime: String(props.endTime) }
-}))
+})
 </script>
 
 <style scoped>

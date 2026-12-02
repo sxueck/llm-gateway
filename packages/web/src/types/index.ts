@@ -93,6 +93,7 @@ export interface Model {
 
 export interface VirtualKey {
   id: string;
+  personalOwnerId?: string | null;
   // Masked by the backend in list/get responses; plaintext arrives only once,
   // in the top-level keyValue of create/rotate responses.
   keyValue: string;
@@ -186,6 +187,9 @@ export interface CreateVirtualKeyRequest {
   routingConfig?: RoutingConfig;
   keyType: "auto" | "custom";
   customKey?: string;
+  /** 专属用户 ID：仅 keyType="auto" 时有效，密钥归该用户专属；省略 = 共享密钥。
+   * 只在创建时生效，更新接口不接收此字段。 */
+  personalOwnerId?: string;
   /** Explicit null clears a setting; omitting it leaves the stored value alone. */
   rateLimit?: number | null;
   enabled?: boolean;

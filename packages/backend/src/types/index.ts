@@ -45,6 +45,8 @@ export interface VirtualKey {
   zero_temperature_replacement: number | null;
   pii_protection_enabled: number;
   context_normalization_enabled: number;
+  /** 个人专属密钥的归属用户 users.id；NULL=普通（可共享）密钥。创建后不可修改。 */
+  personal_owner_id: string | null;
   created_at: number;
   updated_at: number;
 }

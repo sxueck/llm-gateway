@@ -48,12 +48,13 @@ function mount() {
   }
 }
 
-async function renderPanel() {
+async function renderPanel(props: Record<string, unknown> = {}) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/tools/api-requests', name: 'ApiRequests', component: { render: () => null } }
+    { path: '/tools/api-requests', name: 'ApiRequests', component: { render: () => null } },
+    { path: '/me/api-requests', name: 'MyApiRequests', component: { render: () => null } }
   ] })
   await router.push('/tools/api-requests')
-  const app = createSSRApp({ render: () => h(DashboardFailedRequests, range) })
+  const app = createSSRApp({ render: () => h(DashboardFailedRequests, { ...range, ...props }) })
   app.use(router)
   app.use(PrimeVue, { unstyled: true })
   app.mixin({ async serverPrefetch() {} })
@@ -122,5 +123,36 @@ describe('DashboardFailedRequests', () => {
     } finally {
       view.unmount()
     }
+  })
+
+  it('supports custom fetcher, custom route, and hiding provider and error columns', async () => {
+    const customFetcher = vi.fn().mockResolvedValueOnce({
+      data: [{
+        id: 'my-fail-1',
+        created_at: range.startTime,
+        model: 'personal-model',
+        virtual_key_id: 'vk-1',
+        virtual_key_name: 'Personal Key',
+        provider_name: 'hidden-provider',
+        response_time: 320,
+        error_message: 'hidden-error'
+      }],
+      total: 1
+    })
+    const html = await renderPanel({
+      fetcher: customFetcher,
+      viewAllRoute: { path: '/me/api-requests', query: { status: 'error' } },
+      showProvider: false,
+      showErrorMessage: false
+    })
+    expect(customFetcher).toHaveBeenCalledWith({ ...baseQuery, ...range })
+    expect(getAll).not.toHaveBeenCalled()
+    expect(html).toContain('/me/api-requests?status=error')
+    expect(html).toContain('personal-model')
+    expect(html).toContain('Personal Key')
+    expect(html).not.toContain('apiRequests.colProvider')
+    expect(html).not.toContain('apiRequests.errorMessage')
+    expect(html).not.toContain('hidden-provider')
+    expect(html).not.toContain('hidden-error')
   })
 })

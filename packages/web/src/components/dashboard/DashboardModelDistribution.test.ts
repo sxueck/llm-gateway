@@ -35,21 +35,31 @@ const sampleCosts: CostStats = {
 }
 
 async function renderComponent(props: {
+  title?: string
   modelStats?: ModelStat[]
   costStats?: CostStats | null
   metric?: 'requests' | 'tokens'
   loading?: boolean
   errorText?: string | null
   initialView?: ModelDistributionView
+  availableViews?: ModelDistributionView[]
+  showProvider?: boolean
+  storageKey?: string | null
+  usageChart?: 'meter' | 'donut'
 }) {
   const app = createSSRApp({
     render: () => h(DashboardModelDistribution, {
+      title: props.title,
       modelStats: props.modelStats ?? sampleModels,
       costStats: props.costStats === undefined ? sampleCosts : props.costStats,
       metric: props.metric ?? 'requests',
       loading: props.loading ?? false,
       errorText: props.errorText ?? null,
-      initialView: props.initialView
+      initialView: props.initialView,
+      availableViews: props.availableViews,
+      showProvider: props.showProvider,
+      storageKey: props.storageKey,
+      usageChart: props.usageChart
     })
   })
   app.use(PrimeVue, { unstyled: true })
@@ -112,5 +122,52 @@ describe('DashboardModelDistribution', () => {
     expect(html).toContain('gpt-4o-mini')
     expect(html).toContain('1.20s')
     expect(html).toContain('$0.10')
+  })
+
+  it('supports restricted views, custom title, and hiding provider metadata', async () => {
+    const usageHtml = await renderComponent({
+      title: 'My model usage',
+      availableViews: ['usage', 'detail'],
+      showProvider: false,
+      storageKey: null,
+      metric: 'tokens',
+      initialView: 'usage',
+      costStats: null,
+    })
+    expect(usageHtml).toContain('My model usage')
+    expect(usageHtml).toContain('dashboard.tabUsage')
+    expect(usageHtml).toContain('dashboard.tabDetail')
+    expect(usageHtml).not.toContain('dashboard.tabCost')
+    expect(usageHtml).not.toContain('dashboard.tabLatency')
+    expect(usageHtml).not.toContain('anthropic')
+    expect(usageHtml).toContain('30 dashboard.requests')
+
+    const detailHtml = await renderComponent({
+      title: 'My model usage',
+      availableViews: ['usage', 'detail'],
+      showProvider: false,
+      storageKey: null,
+      initialView: 'detail',
+      costStats: null,
+    })
+    expect(detailHtml).toContain('<table')
+    expect(detailHtml).not.toContain('anthropic')
+    expect(detailHtml).not.toContain('dashboard.colAvgLatency')
+    expect(detailHtml).not.toContain('dashboard.colEstCost')
+  })
+
+  it('renders donut usage mode with centered total and legend without MeterGroup', async () => {
+    const html = await renderComponent({
+      usageChart: 'donut',
+      metric: 'tokens',
+      initialView: 'usage',
+      showProvider: false,
+      costStats: null,
+    })
+    expect(html).toContain('vchart-stub')
+    expect(html).not.toContain('data-pc-name="metergroup"')
+    expect(html).toContain('20.00K')
+    expect(html).toContain('claude-3-7-sonnet')
+    expect(html).toContain('75%')
   })
 })

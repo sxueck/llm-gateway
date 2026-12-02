@@ -10,6 +10,16 @@ export interface VirtualKeyModelQuotaRow {
   weeklyLimitMillions: number | null;
 }
 
+export interface BoundQuotaUsageRow extends Omit<VirtualKeyModelQuotaRow, "model"> {
+  virtualKeyName: string;
+  enabled: boolean;
+  model_id: string | null;
+  model_ids: string | null;
+  model: string | null;
+  usedDailyTokens: number | null;
+  usedWeeklyTokens: number | null;
+}
+
 export type VirtualKeyQuotaPeriod = "daily" | "weekly";
 
 export interface VirtualKeyModelUsageTotals {
@@ -70,6 +80,11 @@ function mapQuotaRow(row: Record<string, unknown>): VirtualKeyModelQuotaRow {
   };
 }
 
+const boundKeysFrom = `FROM user_virtual_keys uvk
+       INNER JOIN virtual_keys vk ON vk.id = uvk.virtual_key_id`;
+const boundKeysWhere = "uvk.user_id = ? AND (vk.personal_owner_id IS NULL OR vk.personal_owner_id = uvk.user_id)";
+const quotaUsageVisible = "vk.personal_owner_id = uvk.user_id AND COALESCE(vk.disable_logging, 0) = 0";
+
 /**
  * 虚拟密钥 × 模型每日/每周 token 软配额（issue 39）：主键 (virtual_key_id, model)。
  * 计量单位是客户端请求的模型名（models.name）：虚拟模型和它路由到的真实
@@ -88,6 +103,50 @@ export const virtualKeyModelQuotaRepository = {
     } finally {
       conn.release();
     }
+  },
+
+  /** Configuration only; quota counters can include other users' or pre-binding traffic. */
+  async getLimitsForBoundUser(userId: string): Promise<VirtualKeyModelQuotaRow[]> {
+    const [rows] = await getDatabase().query(
+      `SELECT q.virtual_key_id, q.model, q.limit_millions, q.weekly_limit_millions
+       ${boundKeysFrom}
+       INNER JOIN virtual_key_model_quotas q ON q.virtual_key_id = vk.id
+       WHERE ${boundKeysWhere}
+       ORDER BY q.model`,
+      [userId],
+    );
+    return (rows as Array<Record<string, unknown>>).map(mapQuotaRow);
+  },
+
+  /** Read the committed gateway counters. Do not join usage for shared or unlogged keys. */
+  async getBoundQuotaUsage(userId: string, today: string, monday: string): Promise<BoundQuotaUsageRow[]> {
+    const [rows] = await getDatabase().query(
+      `SELECT vk.id AS virtual_key_id, vk.name AS virtual_key_name, vk.enabled, vk.model_id, vk.model_ids,
+              q.model, q.limit_millions, q.weekly_limit_millions,
+              (${quotaUsageVisible}) AS usage_visible,
+              SUM(CASE WHEN u.usage_date = ? THEN u.consumed_tokens - u.daily_reset_tokens END) AS used_daily_tokens,
+              SUM(u.consumed_tokens - u.weekly_reset_tokens) AS used_weekly_tokens
+       ${boundKeysFrom}
+       LEFT JOIN virtual_key_model_quotas q ON q.virtual_key_id = vk.id
+         AND (q.limit_millions > 0 OR q.weekly_limit_millions > 0)
+       LEFT JOIN virtual_key_model_daily_usage u ON u.virtual_key_id = q.virtual_key_id AND u.model = q.model
+         AND u.usage_date BETWEEN ? AND ? AND (${quotaUsageVisible})
+       WHERE ${boundKeysWhere}
+       GROUP BY vk.id, vk.name, vk.enabled, vk.created_at, vk.personal_owner_id, vk.disable_logging, uvk.user_id,
+                vk.model_id, vk.model_ids, q.model, q.limit_millions, q.weekly_limit_millions
+       ORDER BY vk.created_at DESC, vk.id, q.model`,
+      [today, monday, today, userId],
+    );
+    return (rows as Array<Record<string, unknown>>).map((row) => ({
+      ...mapQuotaRow(row),
+      model: row.model == null ? null : String(row.model),
+      virtualKeyName: String(row.virtual_key_name),
+      enabled: row.enabled === 1,
+      model_id: (row.model_id ?? null) as string | null,
+      model_ids: (row.model_ids ?? null) as string | null,
+      usedDailyTokens: row.usage_visible === 1 ? Number(row.used_daily_tokens ?? 0) : null,
+      usedWeeklyTokens: row.usage_visible === 1 ? Number(row.used_weekly_tokens ?? 0) : null,
+    }));
   },
 
   async getByVirtualKeyId(

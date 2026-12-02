@@ -109,24 +109,3 @@ export async function authenticateVirtualKey(authHeader: string | undefined): Pr
   return { virtualKey, virtualKeyValue };
 }
 
-export function getModelIdsFromVirtualKey(virtualKey: any): string[] {
-  const modelIds: string[] = [];
-
-  if (virtualKey.model_id) {
-    modelIds.push(virtualKey.model_id);
-  }
-
-  if (virtualKey.model_ids) {
-    try {
-      const parsedModelIds = JSON.parse(virtualKey.model_ids);
-      if (Array.isArray(parsedModelIds)) {
-        modelIds.push(...parsedModelIds);
-      }
-    } catch (e) {
-      memoryLogger.error(`Failed to parse model_ids: ${e}`, 'Proxy');
-    }
-  }
-
-  return [...new Set(modelIds)];
-}
-

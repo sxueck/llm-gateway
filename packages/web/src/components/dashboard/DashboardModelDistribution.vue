@@ -1,6 +1,7 @@
 <template>
-  <Panel :title="t('dashboard.modelDistribution')" class="model-distribution-panel">
+  <Panel :title="title || t('dashboard.modelDistribution')" class="model-distribution-panel">
     <template #actions>
+      <slot name="actions-prefix" />
       <SelectButton
         v-model="viewMode"
         :options="viewOptions"
@@ -24,6 +25,41 @@
       <div v-if="!items.length" class="dashboard-chart-state dashboard-empty">
         {{ t('common.noData') }}
       </div>
+      <div v-else-if="usageChart === 'donut'" class="model-donut-layout">
+        <div class="model-donut-chart">
+          <VChart :option="usageDonutOption" autoresize class="model-donut-canvas" />
+          <div class="model-donut-center" aria-hidden="true">
+            <strong class="model-mono">{{ usageTotalLabel }}</strong>
+            <span>{{ metric === 'requests' ? t('dashboard.requests') : 'Tokens' }}</span>
+          </div>
+        </div>
+        <ul class="model-meter-legend model-donut-legend">
+          <li v-for="entry in meterItems" :key="entry.item.key" class="model-meter-legend__item">
+            <div class="model-meter-legend__head">
+              <span class="model-meter-legend__dot" :style="{ backgroundColor: entry.color }" aria-hidden="true" />
+              <span class="model-meter-legend__model model-mono" :title="entry.item.model">{{ entry.item.model }}</span>
+              <span class="model-meter-legend__share model-mono">{{ formatPercentage(entry.item.share) }}%</span>
+            </div>
+            <div class="model-meter-legend__meta">
+              <span
+                v-if="showProvider"
+                class="model-meter-legend__provider"
+                :title="entry.item.providerName || t('dashboard.unknownProvider')"
+              >
+                {{ entry.item.providerName || t('dashboard.unknownProvider') }}
+              </span>
+              <span v-else class="model-meter-legend__provider model-mono">
+                {{ formatSecondaryMetric(entry.item) }}
+              </span>
+              <span class="model-meter-legend__stats model-mono">
+                {{ formatPrimaryMetric(entry.item) }}
+                <template v-if="entry.item.avgResponseTime > 0"> · {{ formatLatency(entry.item.avgResponseTime) }}</template>
+                <template v-if="entry.item.cost !== null"> · ${{ formatModelCost(entry.item.cost) }}</template>
+              </span>
+            </div>
+          </li>
+        </ul>
+      </div>
       <div v-else class="model-meter-wrap">
         <MeterGroup :value="meterItems" :max="100" class="model-meter-group">
           <template #label="{ value }">
@@ -35,8 +71,15 @@
                   <span class="model-meter-legend__share model-mono">{{ formatPercentage(entry.item.share) }}%</span>
                 </div>
                 <div class="model-meter-legend__meta">
-                  <span class="model-meter-legend__provider" :title="entry.item.providerName || t('dashboard.unknownProvider')">
+                  <span
+                    v-if="showProvider"
+                    class="model-meter-legend__provider"
+                    :title="entry.item.providerName || t('dashboard.unknownProvider')"
+                  >
                     {{ entry.item.providerName || t('dashboard.unknownProvider') }}
+                  </span>
+                  <span v-else class="model-meter-legend__provider model-mono">
+                    {{ formatSecondaryMetric(entry.item) }}
                   </span>
                   <span class="model-meter-legend__stats model-mono">
                     {{ formatPrimaryMetric(entry.item) }}
@@ -88,8 +131,8 @@
         removable-sort
         sort-field="value"
         :sort-order="-1"
-        table-style="min-width: 38rem"
-        :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('dashboard.modelDistribution') } }"
+        :table-style="allowedViews.includes('latency') || allowedViews.includes('cost') ? 'min-width: 38rem' : 'min-width: 24rem'"
+        :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': title || t('dashboard.modelDistribution') } }"
       >
         <Column field="model" :header="t('dashboard.colModel')" sortable>
           <template #body="{ data }">
@@ -97,7 +140,7 @@
               <span class="model-table-dot" :style="{ backgroundColor: data.color }" aria-hidden="true" />
               <div class="model-table-name__text">
                 <strong class="model-mono" :title="data.model">{{ data.model }}</strong>
-                <span :title="data.providerName || t('dashboard.unknownProvider')">{{ data.providerName || t('dashboard.unknownProvider') }}</span>
+                <span v-if="showProvider" :title="data.providerName || t('dashboard.unknownProvider')">{{ data.providerName || t('dashboard.unknownProvider') }}</span>
               </div>
             </div>
           </template>
@@ -124,12 +167,12 @@
             <span class="model-mono">{{ formatTokenNumber(data.totalTokens) }}</span>
           </template>
         </Column>
-        <Column field="avgResponseTime" :header="t('dashboard.colAvgLatency')" sortable>
+        <Column v-if="allowedViews.includes('latency')" field="avgResponseTime" :header="t('dashboard.colAvgLatency')" sortable>
           <template #body="{ data }">
             <span class="model-mono">{{ formatLatency(data.avgResponseTime) }}</span>
           </template>
         </Column>
-        <Column field="cost" :header="t('dashboard.colEstCost')" sortable>
+        <Column v-if="allowedViews.includes('cost')" field="cost" :header="t('dashboard.colEstCost')" sortable>
           <template #body="{ data }">
             <span class="model-mono">{{ data.cost !== null ? '$' + formatModelCost(data.cost) : '—' }}</span>
           </template>
@@ -169,42 +212,74 @@ interface ModelMeterEntry extends MeterItem {
   item: ModelDistributionItem
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  title?: string
   modelStats: ModelStat[]
   costStats: CostStats | null
   metric: ModelDistributionMetric
   loading: boolean
   errorText?: string | null
   initialView?: ModelDistributionView
-}>()
+  availableViews?: ModelDistributionView[]
+  showProvider?: boolean
+  storageKey?: string | null
+  usageChart?: 'meter' | 'donut'
+}>(), {
+  showProvider: true,
+  storageKey: MODEL_DISTRIBUTION_VIEW_STORAGE_KEY,
+  usageChart: 'meter'
+})
 
 const { t } = useI18n()
 
+const ALL_VIEWS: ModelDistributionView[] = ['usage', 'cost', 'latency', 'detail']
+const allowedViews = computed<ModelDistributionView[]>(() =>
+  props.availableViews?.length ? props.availableViews : ALL_VIEWS
+)
+
+function resolveValidView(candidate: ModelDistributionView | null | undefined): ModelDistributionView {
+  const allowed = allowedViews.value
+  if (candidate && allowed.includes(candidate)) return candidate
+  return allowed[0] ?? 'usage'
+}
+
 function readInitialView(): ModelDistributionView {
-  if (props.initialView) return props.initialView
+  if (props.initialView) return resolveValidView(props.initialView)
+  if (!props.storageKey) return allowedViews.value[0] ?? 'usage'
   try {
-    return parseStoredDistributionView(localStorage.getItem(MODEL_DISTRIBUTION_VIEW_STORAGE_KEY))
+    return resolveValidView(parseStoredDistributionView(localStorage.getItem(props.storageKey)))
   } catch {
-    return 'usage'
+    return allowedViews.value[0] ?? 'usage'
   }
 }
 
 const viewMode = ref<ModelDistributionView>(readInitialView())
 
+watch(allowedViews, (allowed) => {
+  if (!allowed.includes(viewMode.value)) {
+    viewMode.value = allowed[0] ?? 'usage'
+  }
+})
+
 watch(viewMode, (next) => {
+  if (!props.storageKey) return
   try {
-    localStorage.setItem(MODEL_DISTRIBUTION_VIEW_STORAGE_KEY, next)
+    localStorage.setItem(props.storageKey, next)
   } catch {
     // Ignore storage quota or SSR absence
   }
 })
 
-const viewOptions = computed<Array<{ label: string; value: ModelDistributionView }>>(() => [
+const allViewOptions = computed<Array<{ label: string; value: ModelDistributionView }>>(() => [
   { label: t('dashboard.tabUsage'), value: 'usage' },
   { label: t('dashboard.tabCost'), value: 'cost' },
   { label: t('dashboard.tabLatency'), value: 'latency' },
   { label: t('dashboard.tabDetail'), value: 'detail' }
 ])
+
+const viewOptions = computed(() =>
+  allViewOptions.value.filter(option => allowedViews.value.includes(option.value))
+)
 
 const paletteColors = chartPalette.map(color => color.line)
 
@@ -225,6 +300,11 @@ const meterItems = computed<ModelMeterEntry[]>(() =>
   }))
 )
 
+const usageTotalValue = computed(() => items.value.reduce((sum, item) => sum + item.value, 0))
+const usageTotalLabel = computed(() =>
+  props.metric === 'requests' ? formatNumber(usageTotalValue.value) : formatTokenNumber(usageTotalValue.value)
+)
+
 function asMeterEntries(value: MeterItem[]): ModelMeterEntry[] {
   return value as ModelMeterEntry[]
 }
@@ -233,6 +313,12 @@ function formatPrimaryMetric(item: ModelDistributionItem): string {
   return props.metric === 'requests'
     ? formatNumber(item.requestCount)
     : formatTokenNumber(item.totalTokens)
+}
+
+function formatSecondaryMetric(item: ModelDistributionItem): string {
+  return props.metric === 'requests'
+    ? `${formatTokenNumber(item.totalTokens)} Tokens`
+    : `${formatNumber(item.requestCount)} ${t('dashboard.requests')}`
 }
 
 function formatLatency(ms: number): string {
@@ -250,6 +336,35 @@ const tooltipBase = {
   borderColor: neutralScale[200],
   textStyle: { color: neutralScale[800], fontSize: 12 }
 }
+
+const usageDonutOption = computed(() => {
+  if (!items.value.length) return undefined
+  return {
+    color: items.value.map(item => item.color),
+    tooltip: {
+      ...tooltipBase,
+      trigger: 'item',
+      confine: true,
+      formatter: (params: { dataIndex: number }) => {
+        const entry = items.value[params.dataIndex]
+        if (!entry) return ''
+        const meta = props.showProvider
+          ? (entry.providerName || t('dashboard.unknownProvider'))
+          : formatSecondaryMetric(entry)
+        return `${entry.model}\n${formatPrimaryMetric(entry)} (${formatPercentage(entry.share)}%)\n${meta}`
+      }
+    },
+    series: [{
+      type: 'pie',
+      radius: ['62%', '84%'],
+      center: ['50%', '50%'],
+      itemStyle: { borderRadius: 4, borderColor: neutralScale[0], borderWidth: 2 },
+      label: { show: false },
+      emphasis: { scaleSize: 4 },
+      data: items.value.map(item => ({ name: item.model, value: item.value }))
+    }]
+  }
+})
 
 const costPieOption = computed(() => {
   if (!costItems.value.length) return undefined
@@ -371,6 +486,54 @@ const latencyBarOption = computed(() => {
   padding-top: 6px;
 }
 
+.model-donut-layout {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+  padding: 8px 4px;
+}
+
+.model-donut-chart {
+  position: relative;
+  width: 176px;
+  height: 176px;
+  flex: none;
+}
+
+.model-donut-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.model-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+  text-align: center;
+}
+
+.model-donut-center strong {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--color-ink);
+}
+
+.model-donut-center span {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+.model-donut-legend {
+  margin: 0;
+}
+
 .model-meter-legend {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -486,6 +649,18 @@ const latencyBarOption = computed(() => {
 .model-share-bar {
   flex: 1;
   height: 6px;
+}
+
+@media (max-width: 640px) {
+  .model-donut-layout {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 14px;
+  }
+
+  .model-donut-legend {
+    width: 100%;
+  }
 }
 
 @media (max-width: 480px) {

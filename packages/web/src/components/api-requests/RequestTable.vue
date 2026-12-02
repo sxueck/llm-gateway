@@ -17,7 +17,7 @@
       :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('apiRequests.records') } }"
       :current-page-report-template="pageReportTemplate"
       paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink RowsPerPageDropdown CurrentPageReport"
-      :table-style="admin ? 'min-width: 1200px' : 'min-width: 960px'"
+      :table-style="showAdmin ? 'min-width: 1200px' : 'min-width: 960px'"
       class="requests-table"
       @page="event => emit('page-change', event)"
       @row-click="onRowClick"
@@ -36,7 +36,7 @@
       </Column>
       <Column field="model" :header="t('apiRequests.model')" style="min-width: 200px">
         <template #body="{ data }">
-          <span class="code" :title="admin ? getModelDisplay(data) : (data.model || '-')">{{ admin ? getModelDisplay(data) : (data.model || '-') }}</span>
+          <span class="code" :title="showAdmin ? getModelDisplay(data) : (data.model || '-')">{{ showAdmin ? getModelDisplay(data) : (data.model || '-') }}</span>
         </template>
       </Column>
       <Column :header="t('apiRequests.colVirtualKey')" style="min-width: 160px">
@@ -46,7 +46,7 @@
           </span>
         </template>
       </Column>
-      <Column v-if="admin" :header="t('apiRequests.colProvider')" style="min-width: 140px">
+      <Column v-if="showAdmin" :header="t('apiRequests.colProvider')" style="min-width: 140px">
         <template #body="{ data }">
           <span v-if="data.provider_name || data.provider_id" class="vendor">
             <i aria-hidden="true">{{ (data.provider_name || data.provider_id || '?').charAt(0).toUpperCase() }}</i>
@@ -70,37 +70,35 @@
           </span>
         </template>
       </Column>
-      <Column v-if="admin" field="tffb_ms" :header="t('apiRequests.tffb')" style="min-width: 96px" header-class="col-num" body-class="col-num">
+      <Column v-if="showAdmin || hasPersonalMetrics" field="tffb_ms" :header="t('apiRequests.tffb')" style="min-width: 96px" header-class="col-num" body-class="col-num">
         <template #body="{ data }">
-          <span class="num" :class="{ 'cell-muted': data.tffb_ms == null }">
-            {{ data.tffb_ms != null ? `${formatMs(data.tffb_ms)} ms` : '-' }}
-          </span>
+          <span class="num" :class="{ 'cell-muted': tffbOf(data) == null }">{{ tffbLabel(data) }}</span>
         </template>
       </Column>
-      <Column :header="t('apiRequests.colCacheRate')" style="min-width: 88px" header-class="col-num" body-class="col-num">
+      <Column v-if="!personal || hasPersonalMetrics" :header="t('apiRequests.colCacheRate')" style="min-width: 88px" header-class="col-num" body-class="col-num">
         <template #body="{ data }">
           <span
             class="num"
             :class="{ 'cell-muted': isMutedCacheRate(data) }"
             :title="getCacheRateTitle(data)"
           >
-            {{ formatCacheRate(getRequestCacheRate(data)) }}
+            {{ formatCacheRate(cacheRateOf(data)) }}
           </span>
         </template>
       </Column>
       <Column :header="t('apiRequests.tokens')" style="min-width: 170px">
         <template #body="{ data }">
           <div class="tokens">
-            <div>{{ t('apiRequests.input') }}: {{ formatTokens(getRequestTokens(data, 'input')) }}</div>
-            <div>{{ t('apiRequests.output') }}: {{ formatTokens(getRequestTokens(data, 'output')) }}</div>
-            <div v-if="admin && data.compression_saved_tokens > 0" class="tokens__saving">
-              {{ t('apiRequests.saved') }}: {{ formatTokens(data.compression_saved_tokens) }}
+            <div>{{ t('apiRequests.input') }}: {{ formatTokens(tokensOf(data, 'input')) }}</div>
+            <div>{{ t('apiRequests.output') }}: {{ formatTokens(tokensOf(data, 'output')) }}</div>
+            <div v-if="compressionSavedOf(data) > 0" class="tokens__saving">
+              {{ t('apiRequests.saved') }}: {{ formatTokens(compressionSavedOf(data)) }}
             </div>
           </div>
         </template>
       </Column>
       <template #empty>
-        <div class="empty">{{ t('common.noData') }}</div>
+        <slot name="empty"><div class="empty">{{ t('common.noData') }}</div></slot>
       </template>
     </DataTable>
   </div>
@@ -114,11 +112,14 @@ import DataTable from 'primevue/datatable'
 import type { DataTableRowClickEvent } from 'primevue/datatable'
 import Tag from 'primevue/tag'
 import type { ApiRequest } from '@/api/api-request'
+import type { MyApiRequest } from '@/api/me'
 import { formatTimestamp } from '@/utils/common'
 import {
   formatCacheRate,
   formatMs,
   formatTokens,
+  getCacheInputTokens,
+  getCacheRateFromTokens,
   getRequestCacheRate,
   getRequestCachedTokens,
   getRequestParams,
@@ -127,20 +128,25 @@ import {
 } from '@/utils/api-request-display'
 import { isSessionStartBody } from '@/utils/session-start'
 
+type RequestRow = ApiRequest | MyApiRequest
+
 const props = defineProps<{
-  requests: ApiRequest[]
+  requests: RequestRow[]
   loading: boolean
   page: number
   pageSize: number
   total: number
   density?: 'standard' | 'compact'
   admin?: boolean
+  personal?: boolean
 }>()
 const emit = defineEmits<{
   'page-change': [event: { page: number; rows: number }]
   open: [id: string]
 }>()
 const { t } = useI18n()
+const showAdmin = computed(() => props.admin && !props.personal)
+const hasPersonalMetrics = computed(() => props.personal && props.requests.some(row => personalMetricsOf(row)))
 
 // PrimeVue 的分页报告用自己的 {first}/{last}/{totalRecords} 占位符；
 // 先把字面量作为 vue-i18n 的插值传入，避免被 t() 当成缺失参数清空。
@@ -182,21 +188,63 @@ const getModelDisplay = (row: ApiRequest): string => {
   return depth ? `${row.model} (${depth})` : row.model
 }
 
-const isMutedCacheRate = (row: ApiRequest): boolean => {
-  const rate = getRequestCacheRate(row)
+function fullRecord(row: RequestRow) {
+  return !props.personal && 'cache_hit' in row ? row : null
+}
+
+function tokensOf(row: RequestRow, type: 'input' | 'output') {
+  const full = fullRecord(row)
+  return full ? getRequestTokens(full, type) : type === 'input' ? row.prompt_tokens : row.completion_tokens
+}
+
+function personalMetricsOf(row: RequestRow) {
+  return props.personal && 'metrics' in row ? row.metrics : undefined
+}
+
+function tffbOf(row: RequestRow) {
+  return personalMetricsOf(row)?.tffbMs ?? fullRecord(row)?.tffb_ms ?? null
+}
+
+function tffbLabel(row: RequestRow) {
+  const value = tffbOf(row)
+  return value == null ? '-' : `${formatMs(value)} ms`
+}
+
+function compressionSavedOf(row: RequestRow) {
+  return personalMetricsOf(row)?.compressionSavedTokens ?? (showAdmin.value ? fullRecord(row)?.compression_saved_tokens ?? 0 : 0)
+}
+
+function cacheRateOf(row: RequestRow) {
+  const metrics = personalMetricsOf(row)
+  if (metrics) return getCacheRateFromTokens(row.prompt_tokens ?? 0, metrics.cachedTokens ?? 0, metrics.cacheHit)
+  const full = fullRecord(row)
+  return full ? getRequestCacheRate(full) : null
+}
+
+const isMutedCacheRate = (row: RequestRow): boolean => {
+  const rate = cacheRateOf(row)
   return rate == null || rate <= 0
 }
 
-const getCacheRateTitle = (row: ApiRequest): string | undefined => {
-  if (row.cache_hit === 1) return t('apiRequests.filterCacheHit')
-  if (getRequestCacheRate(row) == null) return undefined
-  return `${formatTokens(getRequestCachedTokens(row))} / ${formatTokens(getRequestTotalInputTokens(row))}`
+const getCacheRateTitle = (row: RequestRow): string | undefined => {
+  const metrics = personalMetricsOf(row)
+  if (metrics) {
+    if (metrics.cacheHit) return t('apiRequests.filterCacheHit')
+    if (cacheRateOf(row) == null) return undefined
+    const cached = metrics.cachedTokens ?? 0
+    return `${formatTokens(cached)} / ${formatTokens(getCacheInputTokens(row.prompt_tokens ?? 0, cached))}`
+  }
+  const full = fullRecord(row)
+  if (!full) return undefined
+  if (full.cache_hit === 1) return t('apiRequests.filterCacheHit')
+  if (getRequestCacheRate(full) == null) return undefined
+  return `${formatTokens(getRequestCachedTokens(full))} / ${formatTokens(getRequestTotalInputTokens(full))}`
 }
 
-const rowClass = (row: ApiRequest) => (props.admin && isSessionStartBody(row.request_body) ? 'row--session-start' : '')
+const rowClass = (row: RequestRow) => (showAdmin.value && isSessionStartBody(fullRecord(row)?.request_body) ? 'row--session-start' : '')
 
 function onRowClick(event: DataTableRowClickEvent) {
-  emit('open', (event.data as ApiRequest).id)
+  emit('open', (event.data as RequestRow).id)
 }
 </script>
 

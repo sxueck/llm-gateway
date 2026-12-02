@@ -147,6 +147,7 @@ export const TABLE_COLUMNS: Record<PreservedTable, string[]> = {
     "key_value",
     "key_hash",
     "name",
+    "personal_owner_id",
     "provider_id",
     "model_id",
     "routing_strategy",
@@ -213,6 +214,7 @@ export const RETIRED_COLUMNS: Partial<Record<PreservedTable, string[]>> = {
 // 旧备份/旧库兼容：这些列在旧格式中不存在，导入前按确定性规则回填（见 backfillUserRoles）
 const OPTIONAL_COLUMNS: Partial<Record<PreservedTable, string[]>> = {
   users: ["role"],
+  virtual_keys: ["personal_owner_id"],
 };
 
 // 旧备份可能不含该表，视为空
@@ -380,7 +382,14 @@ function canonicalize(value: unknown): JsonValue {
 export function computeTablesDigest(tables: BusinessTables): string {
   const sorted = Object.fromEntries(Object.entries(tables).map(([table, rows]) => [
     table,
-    [...rows].sort((a, b) => {
+    rows.map((row) => {
+      if (table === "virtual_keys" && row.personal_owner_id === null) {
+        const copy = { ...row };
+        delete copy.personal_owner_id;
+        return copy;
+      }
+      return row;
+    }).sort((a, b) => {
       const keys = TABLE_PRIMARY_KEYS[table as PreservedTable] ?? [];
       return JSON.stringify(keys.map((key) => a[key])).localeCompare(JSON.stringify(keys.map((key) => b[key])));
     }),
@@ -827,6 +836,21 @@ function checkReferences(tables: BusinessTables, expertConfigs: ParsedExpertConf
     return !userIds.has(userId) || !virtualKeyIds.has(keyId);
   }).length;
   if (danglingBindings > 0) broken.push(`user_virtual_keys.user_id/virtual_key_id=${danglingBindings}`);
+  const owners = new Map<unknown, string>();
+  for (const row of tables.virtual_keys ?? []) {
+    const owner = row.personal_owner_id;
+    if (owner !== null && owner !== undefined) {
+      if (typeof owner !== "string" || !owner || !userIds.has(owner)) {
+        broken.push("virtual_keys.personal_owner_id");
+      } else {
+        owners.set(row.id, owner);
+      }
+    }
+  }
+  if ((tables.user_virtual_keys ?? []).some((row) => {
+    const owner = owners.get(row.virtual_key_id);
+    return owner !== undefined && row.user_id !== owner;
+  })) broken.push("user_virtual_keys.personal_owner_id");
   for (const row of tables.virtual_keys ?? []) {
     if (row.model_ids === null || row.model_ids === undefined || row.model_ids === "") continue;
     let ids: unknown;
@@ -994,6 +1018,10 @@ export async function loadBackupFile(filePath: string): Promise<UpgradeBackupFil
   const canonicalDigest = computeTablesDigest(canonicalTables);
   if (!rawDigestOk && canonicalDigest !== digest) {
     throw new UpgradeError("BACKUP_DIGEST_MISMATCH", "备份文件 digest 校验失败（文件损坏或被篡改）");
+  }
+  // Missing and null ownership both denote shared keys in the canonical digest.
+  for (const row of canonicalTables.virtual_keys ?? []) {
+    if (!("personal_owner_id" in row)) row.personal_owner_id = null;
   }
   for (const [table, count] of Object.entries(meta.counts ?? {})) {
     const actual = Array.isArray(canonicalTables[table]) ? (canonicalTables[table] as unknown[]).length : 0;

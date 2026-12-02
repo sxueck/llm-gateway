@@ -83,6 +83,7 @@ export async function createTables(connection?: Connection) {
          zero_temperature_replacement DECIMAL(3,2) DEFAULT NULL,
          pii_protection_enabled TINYINT DEFAULT 0,
          context_normalization_enabled TINYINT DEFAULT 0,
+        personal_owner_id VARCHAR(255) DEFAULT NULL COMMENT '个人专属密钥归属用户 users.id；NULL=普通密钥；创建后不可修改',
         created_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP() * 1000),
 	        updated_at BIGINT NOT NULL,
 	        FOREIGN KEY (provider_id) REFERENCES providers(id) ON DELETE SET NULL,

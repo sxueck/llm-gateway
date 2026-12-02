@@ -86,23 +86,24 @@ export function getRequestCachedTokens(row: ApiRequest): number {
   return bodyCached ?? 0
 }
 
-export function getRequestTotalInputTokens(row: ApiRequest): number {
-  const inputTokens = getRequestTokens(row, 'input')
-  const cachedTokens = getRequestCachedTokens(row)
+export function getCacheInputTokens(inputTokens: number, cachedTokens: number): number {
   return cachedTokens > inputTokens ? inputTokens + cachedTokens : inputTokens
+}
+
+export function getRequestTotalInputTokens(row: ApiRequest): number {
+  return getCacheInputTokens(getRequestTokens(row, 'input'), getRequestCachedTokens(row))
+}
+
+export function getCacheRateFromTokens(inputTokens: number, cachedTokens: number, cacheHit: boolean): number | null {
+  if (cacheHit) return 100
+  if (inputTokens <= 0 && cachedTokens <= 0) return null
+  const totalInput = getCacheInputTokens(inputTokens, cachedTokens)
+  return totalInput <= 0 ? null : Math.min(100, Math.max(0, (cachedTokens / totalInput) * 100))
 }
 
 export function getRequestCacheRate(row: ApiRequest): number | null {
   if (row.cache_hit === 1) return 100
-
-  const inputTokens = getRequestTokens(row, 'input')
-  const cachedTokens = getRequestCachedTokens(row)
-  if (inputTokens <= 0 && cachedTokens <= 0) return null
-
-  const totalInput = getRequestTotalInputTokens(row)
-  if (totalInput <= 0) return null
-
-  return Math.min(100, Math.max(0, (cachedTokens / totalInput) * 100))
+  return getCacheRateFromTokens(getRequestTokens(row, 'input'), getRequestCachedTokens(row), false)
 }
 
 export function formatCacheRate(rate: number | null): string {

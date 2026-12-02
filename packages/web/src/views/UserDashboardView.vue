@@ -1,308 +1,417 @@
 <template>
-  <div class="user-dashboard-view">
+  <div class="dashboard-view">
     <PageHeader eyebrow="OVERVIEW" :title="t('userDashboard.title')" :subtitle="t('userDashboard.subtitle')">
       <template #actions>
         <Button size="small" severity="secondary" variant="outlined" :disabled="loading" @click="load">
-          <LoaderCircle v-if="loading" :size="14" class="spin" aria-hidden="true" />
+          <LoaderCircle v-if="loading" :size="14" class="dashboard-spin" aria-hidden="true" />
           <RefreshCw v-else :size="14" aria-hidden="true" />
-          {{ t('common.refresh') }}
+          <span>{{ t('common.refresh') }}</span>
         </Button>
       </template>
     </PageHeader>
 
-    <Message v-if="loadError" severity="error" class="load-error">
+    <Message v-if="loadError" severity="error">
       <strong>{{ t('userDashboard.loadFailed') }}</strong>
-      <div class="load-error-detail">{{ loadError }}</div>
+      <div class="user-load-error-detail">{{ loadError }}</div>
     </Message>
 
-    <Panel :title="t('userDashboard.globalSummary')">
-      <dl class="summary-grid">
-        <div>
-          <dt>{{ t('dashboard.totalRequests') }}</dt>
-          <dd>{{ formatNumber(globalStats?.totalRequests ?? 0) }}</dd>
-        </div>
-        <div>
-          <dt>{{ t('dashboard.tokenConsumption') }}</dt>
-          <dd>{{ formatNumber(globalStats?.totalTokens ?? 0) }}</dd>
-        </div>
-        <div>
-          <dt>{{ t('common.failed') }}</dt>
-          <dd>{{ formatNumber(globalStats?.failedRequests ?? 0) }}</dd>
-        </div>
-      </dl>
-    </Panel>
+    <StatsStrip :aria-label="t('userDashboard.personalSummary')" :aria-busy="loading">
+      <div class="dashboard-kpi user-kpi">
+        <dt>
+          <RouterLink :to="KEYS_ROUTE" class="user-kpi__link">{{ t('userDashboard.keyCount') }}</RouterLink>
+        </dt>
+        <dd class="dashboard-kpi__value">
+          <Skeleton v-if="loading" width="4.5rem" height="1.5rem" />
+          <span v-else>{{ formatNumber(keyTotal) }}</span>
+        </dd>
+        <dd class="user-kpi__detail">
+          <template v-if="loading"><Skeleton width="60%" /></template>
+          <template v-else>
+            <span>{{ t('common.enabledKeys') }}: {{ formatNumber(enabledKeyTotal) }}</span>
+            <template v-if="sharedKeys.length">
+              <span class="user-kpi__sep" aria-hidden="true">·</span>
+              <span>{{ t('userDashboard.sharedKeyCount', { count: formatNumber(sharedKeys.length) }) }}</span>
+            </template>
+          </template>
+        </dd>
+      </div>
 
-    <div class="personal-stats" :aria-busy="loading">
-      <Panel v-for="stat in personalStats" :key="stat.label" class="stat-card" flush>
-        <RouterLink :to="stat.to" class="stat-link">
-          <span class="stat-label">{{ stat.label }}</span>
-          <Skeleton v-if="loading" width="50%" :height="stat.timestamp ? '24px' : '32px'" />
-          <strong v-else class="stat-value" :class="{ 'stat-value--time': stat.timestamp }">{{ stat.value }}</strong>
-          <span v-if="stat.keys" class="stat-detail">
-            {{ t('common.enabledKeys') }}:
-            <Skeleton v-if="loading" width="30px" />
-            <span v-else class="stat-detail-value">{{ formatNumber(enabledKeyTotal) }}</span>
-          </span>
-        </RouterLink>
-      </Panel>
-    </div>
+      <div v-for="card in windowCards" :key="card.key" class="dashboard-kpi user-kpi">
+        <dt>
+          <RouterLink :to="card.to" class="user-kpi__link">{{ card.label }}</RouterLink>
+        </dt>
+        <dd class="dashboard-kpi__value">
+          <Skeleton v-if="loading" width="4.5rem" height="1.5rem" />
+          <span v-else>{{ card.total }}</span>
+        </dd>
+        <dd class="user-kpi__detail">
+          <template v-if="loading"><Skeleton width="70%" /></template>
+          <template v-else>
+            <RouterLink
+              :to="card.failedTo"
+              class="user-kpi__drill"
+              :class="{ 'user-kpi__drill--failed': card.hasFailures }"
+            >
+              {{ card.failedLabel }}
+            </RouterLink>
+            <span class="user-kpi__sep" aria-hidden="true">·</span>
+            <span>{{ card.tokensLabel }}</span>
+          </template>
+        </dd>
+      </div>
 
-    <Panel :title="t('userDashboard.recentRequests')" flush>
-      <template #actions>
-        <Button :as="RouterLink" to="/me/api-requests" size="small" severity="secondary" variant="outlined">
-          {{ t('userDashboard.viewAll') }}
-        </Button>
+      <div class="dashboard-kpi user-kpi">
+        <dt>
+          <RouterLink :to="REQUESTS_ROUTE" class="user-kpi__link">{{ t('userDashboard.lastRequest') }}</RouterLink>
+        </dt>
+        <dd class="dashboard-kpi__value user-kpi__value--time">
+          <Skeleton v-if="loading" width="60%" height="1.25rem" />
+          <span v-else>{{ lastRequestLabel }}</span>
+        </dd>
+        <dd v-if="loading || latestRequestMeta" class="user-kpi__detail">
+          <Skeleton v-if="loading" width="55%" />
+          <span v-else>{{ latestRequestMeta }}</span>
+        </dd>
+      </div>
+    </StatsStrip>
+
+    <UserQuotaBalancesPanel
+      :balances="quotaBalances"
+      :loading="quotaLoading"
+      :error="quotaError"
+      :shared-key-ids="sharedKeyIds"
+      @retry="loadQuotaBalances"
+    />
+
+    <DashboardModelDistribution
+      v-if="loading || stats?.usage"
+      :title="t('userDashboard.modelUsage7d')"
+      :model-stats="userModelStats"
+      :cost-stats="null"
+      :metric="modelMetric"
+      :available-views="['usage', 'detail']"
+      :show-provider="false"
+      usage-chart="donut"
+      storage-key="llm-gateway.userDashboard.modelDistributionView"
+      :loading="loading"
+    >
+      <template #actions-prefix>
+        <SelectButton
+          v-model="modelMetric"
+          :options="modelMetricOptions"
+          option-label="label"
+          option-value="value"
+          :allow-empty="false"
+          :disabled="loading"
+          :aria-label="t('dashboard.trendMetric')"
+          size="small"
+        />
       </template>
-      <DataTable :value="recentRequests" :loading="loading" :aria-busy="loading" data-key="id" size="small" scrollable>
-        <template #empty><span v-if="!loading">{{ t('common.noData') }}</span></template>
-        <Column field="created_at" :header="t('apiRequests.requestTime')">
-          <template #body="{ data }"><span class="table-time">{{ formatTimestamp(data.created_at) }}</span></template>
-        </Column>
-        <Column field="model" :header="t('apiRequests.model')">
-          <template #body="{ data }"><span class="table-ellipsis" :title="data.model">{{ data.model || '-' }}</span></template>
-        </Column>
-        <Column field="virtual_key_name" :header="t('apiRequests.colVirtualKey')">
-          <template #body="{ data }">
-            <span class="table-ellipsis" :title="data.virtual_key_name || data.virtual_key_id">
-              {{ data.virtual_key_name || data.virtual_key_id || '-' }}
-            </span>
-          </template>
-        </Column>
-        <Column field="status" :header="t('apiRequests.status')">
-          <template #body="{ data }">
-            <Tag :severity="data.status === 'success' ? 'success' : 'danger'">
-              {{ data.status === 'success' ? t('common.success') : t('common.failed') }}
-            </Tag>
-          </template>
-        </Column>
-        <Column field="response_time" :header="t('apiRequests.responseTime')">
-          <template #body="{ data }">
-            <span class="table-latency">{{ data.response_time ? `${data.response_time}ms` : '-' }}</span>
-          </template>
-        </Column>
-        <Column :header="t('apiRequests.tokens')">
-          <template #body="{ data }">
-            <div class="token-lines">
-              <div>{{ t('apiRequests.input') }}: {{ getRequestTokens(data, 'input') }}</div>
-              <div>{{ t('apiRequests.output') }}: {{ getRequestTokens(data, 'output') }}</div>
-            </div>
-          </template>
-        </Column>
-      </DataTable>
+    </DashboardModelDistribution>
+
+    <DashboardFailedRequests
+      v-if="stats && stats.last7d.failedRequests > 0"
+      :start-time="stats.startTime7d"
+      :end-time="stats.endTime"
+      :fetcher="fetchMyFailedRequests"
+      :view-all-route="requestsRoute(stats.startTime7d, stats.endTime, 'error')"
+      :show-provider="false"
+      :show-error-message="false"
+    />
+
+    <Panel v-if="showShared" :title="t('userDashboard.sharedSummary')">
+      <template #badge>
+        <Tag severity="warn" :value="t('myKeys.scopeShared')" />
+      </template>
+      <template #actions>
+        <RouterLink :to="KEYS_ROUTE" class="dashboard-link">
+          <span>{{ t('myRequests.goToKeys') }}</span>
+          <ArrowUpRight :size="13" aria-hidden="true" />
+        </RouterLink>
+      </template>
+      <div class="dashboard-metrics dashboard-metrics--3">
+        <dl class="dashboard-metric">
+          <dt>{{ t('dashboard.totalRequests') }}</dt>
+          <dd class="dashboard-metric__value">{{ formatNumber(sharedUsage.totalRequests) }}</dd>
+        </dl>
+        <dl class="dashboard-metric">
+          <dt>{{ t('common.failed') }}</dt>
+          <dd
+            class="dashboard-metric__value"
+            :class="{ 'dashboard-kpi__value--error': sharedUsage.failedRequests > 0 }"
+          >
+            {{ formatNumber(sharedUsage.failedRequests) }}
+          </dd>
+        </dl>
+        <dl class="dashboard-metric">
+          <dt>{{ t('dashboard.tokenConsumption') }}</dt>
+          <dd class="dashboard-metric__value">{{ formatTokenNumber(sharedUsage.totalTokens) }}</dd>
+        </dl>
+      </div>
+      <p class="user-shared-note">{{ t('userDashboard.sharedSummaryHint') }}</p>
     </Panel>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import Button from 'primevue/button'
-import Column from 'primevue/column'
-import DataTable from 'primevue/datatable'
 import Message from 'primevue/message'
+import SelectButton from 'primevue/selectbutton'
 import Skeleton from 'primevue/skeleton'
 import Tag from 'primevue/tag'
-import { LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { ArrowUpRight, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import type { ModelStat } from '@/api/config'
 import { meApi } from '@/api/me'
-import request from '@/utils/request'
-import type { ApiStats } from '@/api/config'
-import type { ApiRequest } from '@/api/api-request'
-import { formatNumber } from '@/utils/format'
+import type { MyApiRequest, MyQuotaBalance, MyStats, MyVirtualKey } from '@/api/me'
+import { formatNumber, formatTokenNumber } from '@/utils/format'
 import { formatTimestamp } from '@/utils/common'
-import { getRequestTokens } from '@/utils/api-request-display'
 import PageHeader from '@/components/PageHeader.vue'
 import Panel from '@/components/ui/Panel.vue'
+import StatsStrip from '@/components/ui/StatsStrip.vue'
+import DashboardFailedRequests from '@/components/dashboard/DashboardFailedRequests.vue'
+import DashboardModelDistribution from '@/components/dashboard/DashboardModelDistribution.vue'
+import type { ModelDistributionMetric } from '@/components/dashboard/model-distribution'
+import UserQuotaBalancesPanel from '@/components/dashboard/UserQuotaBalancesPanel.vue'
 
-const DAY_MS = 24 * 60 * 60 * 1000
-// 近况列表固定取第一页，翻页/过滤请去「API 请求日志」页
-const RECENT_PAGE_SIZE = 10
+/**
+ * 普通用户概览：数据只来自 /api/me/*。全站统计（/api/dashboard/stats）与
+ * 管理端请求明细对普通用户是 403，这里不再请求，也不做本地抽样估算。
+ */
+const KEYS_ROUTE = '/me/virtual-keys'
+const REQUESTS_ROUTE = '/me/api-requests'
 
 const { t } = useI18n()
 
 const loading = ref(true)
 const loadError = ref<string | null>(null)
-const keyTotal = ref(0)
-const enabledKeyTotal = ref(0)
-const requests24h = ref<number | null>(null)
-const requests7d = ref<number | null>(null)
-const recentRequests = ref<ApiRequest[]>([])
-const globalStats = ref<ApiStats | null>(null)
+const stats = ref<MyStats | null>(null)
+const virtualKeys = ref<MyVirtualKey[]>([])
+const latestRequest = ref<MyApiRequest | null>(null)
+const modelMetric = ref<ModelDistributionMetric>('tokens')
+// 快速连点刷新时，旧一轮的响应不能覆盖新一轮的数据或提前收起加载态
+let loadRequestId = 0
+const quotaBalances = ref<MyQuotaBalance[]>([])
+const quotaLoading = ref(true)
+const quotaError = ref(false)
+let quotaRequestId = 0
 
-// 请求总数来自列表接口在时间窗过滤后的 total 字段，是服务端口径而不是本页抽样。
-async function loadRequestTotals() {
-  const now = Date.now()
-  const [last24h, last7d] = await Promise.all([
-    meApi.getApiRequests({ page: 1, pageSize: 1, startTime: now - DAY_MS, endTime: now }),
-    meApi.getApiRequests({ page: 1, pageSize: 1, startTime: now - 7 * DAY_MS, endTime: now }),
-  ])
-  requests24h.value = last24h.total
-  requests7d.value = last7d.total
-}
+const modelMetricOptions = computed<Array<{ label: string; value: ModelDistributionMetric }>>(() => [
+  { label: t('dashboard.requestCount'), value: 'requests' },
+  { label: t('dashboard.tokenMetric'), value: 'tokens' },
+])
 
-async function load() {
-  loading.value = true
-  loadError.value = null
+async function loadQuotaBalances() {
+  const id = ++quotaRequestId
+  quotaLoading.value = true
+  quotaError.value = false
+  quotaBalances.value = []
   try {
-    const [keysRes, recentRes, globalRes] = await Promise.all([
-      meApi.getVirtualKeys(),
-      meApi.getApiRequests({ page: 1, pageSize: RECENT_PAGE_SIZE }),
-      request.get<{ stats: ApiStats }>('/dashboard/stats', { params: { period: '24h' } }),
-    ])
-    globalStats.value = globalRes.stats
-    keyTotal.value = keysRes.virtualKeys.length
-    enabledKeyTotal.value = keysRes.virtualKeys.filter((key) => key.enabled).length
-    recentRequests.value = recentRes.data
-    await loadRequestTotals()
-  } catch (error: unknown) {
-    loadError.value = error instanceof Error ? error.message || t('common.error') : String(error ?? t('common.error'))
+    const { balances } = await meApi.getQuotaBalances()
+    if (id !== quotaRequestId) return
+    quotaBalances.value = balances
+  } catch {
+    if (id === quotaRequestId) quotaError.value = true
   } finally {
-    loading.value = false
+    if (id === quotaRequestId) quotaLoading.value = false
   }
 }
 
-const lastRequestLabel = computed(() => {
-  const latest = recentRequests.value[0]
-  return latest ? formatTimestamp(latest.created_at) : t('userDashboard.never')
+function clearData() {
+  stats.value = null
+  virtualKeys.value = []
+  latestRequest.value = null
+}
+
+async function load() {
+  void loadQuotaBalances()
+  const id = ++loadRequestId
+  loading.value = true
+  loadError.value = null
+  try {
+    const [statsRes, keysRes, latestRes] = await Promise.all([
+      meApi.getStats(),
+      meApi.getVirtualKeys(),
+      meApi.getApiRequests({ page: 1, pageSize: 1 }),
+    ])
+    if (id !== loadRequestId) return
+    stats.value = statsRes
+    virtualKeys.value = keysRes.virtualKeys
+    latestRequest.value = latestRes.data[0] ?? null
+  } catch (error: unknown) {
+    if (id !== loadRequestId) return
+    // 加载失败就清掉上一轮数据：不把过期的密钥与请求当成当前账号的现状展示
+    clearData()
+    loadError.value = error instanceof Error ? error.message || t('common.error') : String(error ?? t('common.error'))
+  } finally {
+    if (id === loadRequestId) loading.value = false
+  }
+}
+
+function fetchMyFailedRequests(params: { page: number; pageSize: number; status: 'error'; startTime: number; endTime: number }) {
+  return meApi.getApiRequests(params)
+}
+
+const sharedKeys = computed(() => virtualKeys.value.filter(key => key.historyScope === 'shared'))
+const sharedKeyIds = computed(() => new Set(sharedKeys.value.map(key => key.id)))
+const keyTotal = computed(() => virtualKeys.value.length)
+const enabledKeyTotal = computed(() => virtualKeys.value.filter(key => key.enabled).length)
+
+// 共享密钥的 7 天用量单独成块：有共享密钥或共享用量时才展示，零数据的空块没有信息量
+const showShared = computed(
+  () => sharedKeys.value.length > 0 || (stats.value?.sharedLast7d.totalRequests ?? 0) > 0,
+)
+const sharedUsage = computed(() => stats.value?.sharedLast7d ?? { totalRequests: 0, failedRequests: 0, totalTokens: 0 })
+
+const userModelStats = computed<ModelStat[]>(() =>
+  (stats.value?.usage?.models7d ?? []).map(row => ({
+    model: row.model || '—',
+    provider_name: '',
+    request_count: row.totalRequests,
+    total_tokens: row.totalTokens,
+    avg_response_time: 0,
+  })),
+)
+
+// 下钻用服务端给的时间窗，而不是前端重新算 now-24h：保证日志页看到的记录与这里的数字同口径
+function requestsRoute(start?: number, end?: number, status?: 'error') {
+  const query: Record<string, string> = {}
+  if (start && end) {
+    query.startTime = String(start)
+    query.endTime = String(end)
+  }
+  if (status) query.status = status
+  return { path: REQUESTS_ROUTE, query }
+}
+
+const windowCards = computed(() => {
+  const current = stats.value
+  const windows = [
+    { key: '24h', label: t('userDashboard.requests24h'), window: current?.last24h, start: current?.startTime24h },
+    { key: '7d', label: t('userDashboard.requests7d'), window: current?.last7d, start: current?.startTime7d },
+  ]
+  return windows.map(({ key, label, window, start }) => {
+    const failed = window?.failedRequests ?? 0
+    return {
+      key,
+      label,
+      total: formatNumber(window?.totalRequests ?? 0),
+      to: requestsRoute(start, current?.endTime),
+      failedTo: requestsRoute(start, current?.endTime, 'error'),
+      failedLabel: t('userDashboard.failedWithCount', { count: formatNumber(failed) }),
+      tokensLabel: t('userDashboard.tokensWithCount', { count: formatTokenNumber(window?.totalTokens ?? 0) }),
+      hasFailures: failed > 0,
+    }
+  })
 })
 
-const personalStats = computed(() => [
-  { label: t('userDashboard.keyCount'), value: formatNumber(keyTotal.value), to: '/me/virtual-keys', keys: true },
-  { label: t('userDashboard.requests24h'), value: formatNumber(requests24h.value ?? 0), to: '/me/api-requests' },
-  { label: t('userDashboard.requests7d'), value: formatNumber(requests7d.value ?? 0), to: '/me/api-requests' },
-  { label: t('userDashboard.lastRequest'), value: lastRequestLabel.value, to: '/me/api-requests', timestamp: true },
-])
+const lastRequestLabel = computed(() => latestRequest.value?.created_at == null
+  ? t('userDashboard.never')
+  : formatTimestamp(latestRequest.value.created_at))
+
+const latestRequestMeta = computed(() => {
+  if (!latestRequest.value) return ''
+  return [latestRequest.value.model, latestRequest.value.virtual_key_name].filter(Boolean).join(' · ')
+})
 
 onMounted(load)
+onBeforeUnmount(() => {
+  loadRequestId++
+  quotaRequestId++
+})
 </script>
 
+<style scoped src="@/styles/dashboard.css"></style>
 <style scoped>
-.user-dashboard-view {
-  min-width: 0;
-  max-width: 1400px;
-  margin: 0 auto;
-}
-
-.load-error {
-  margin-bottom: 14px;
-}
-
-.load-error-detail {
+.user-load-error-detail {
   margin-top: 4px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.summary-grid,
-.personal-stats {
-  display: grid;
-  gap: 12px;
-  margin: 0 0 14px;
+.user-kpi {
+  position: relative;
+  transition: background-color 0.15s ease;
 }
 
-.summary-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
+.user-kpi:hover,
+.user-kpi:focus-within {
+  background: var(--color-bg-subtle);
 }
 
-.summary-grid dt,
-.stat-label,
-.stat-detail {
-  color: var(--color-muted);
-}
-
-.summary-grid dd {
-  margin: 2px 0 0;
-  color: var(--color-ink);
-  font-family: var(--font-mono);
-  font-size: 20px;
-  overflow-wrap: anywhere;
-}
-
-.personal-stats {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.stat-card {
-  margin: 0;
-}
-
-.stat-card:hover,
-.stat-card:focus-within {
-  border-color: var(--color-primary);
-}
-
-.stat-link {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 112px;
-  padding: 12px 14px;
-  border-radius: inherit;
-  color: var(--color-ink);
+.user-kpi__link {
+  color: inherit;
   text-decoration: none;
 }
 
-.stat-link:focus-visible {
+/* 铺满整格可点，下方的失败下钻链接叠在上面单独可点 */
+.user-kpi__link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.user-kpi__link:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
 
-.stat-value {
-  font-family: var(--font-mono);
-  font-size: 26px;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.stat-value--time {
+.user-kpi__value--time {
   font-size: 14px;
+  letter-spacing: -0.01em;
 }
 
-.stat-detail {
+.user-kpi__detail {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  color: var(--color-muted);
   font-size: 12px;
 }
 
-.stat-detail-value,
-.table-time,
-.table-latency,
-.token-lines {
-  font-family: var(--font-mono);
+.user-kpi__sep {
+  color: var(--color-neutral-600);
+}
+
+.user-kpi__drill {
+  position: relative;
+  z-index: 1;
+  color: var(--color-ink);
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 1px dashed transparent;
+}
+
+.user-kpi__drill:hover {
+  border-bottom-color: currentColor;
+}
+
+.user-kpi__drill:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.user-kpi__drill--failed {
+  color: var(--color-error);
+}
+
+.dashboard-metrics--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.user-shared-note {
+  margin: 10px 0 0;
+  color: var(--color-muted);
   font-size: 12px;
-}
-
-.table-time,
-.table-latency,
-.token-lines {
-  white-space: nowrap;
-}
-
-.table-ellipsis {
-  display: block;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@media (max-width: 1000px) {
-  .personal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 520px) {
-  .summary-grid,
-  .personal-stats { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .spin { animation: spin 0.9s linear infinite; }
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
+  .dashboard-metrics--3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

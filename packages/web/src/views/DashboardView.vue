@@ -154,7 +154,7 @@
             <Skeleton v-if="metric.loading" width="4.5rem" height="1.25rem" />
             <span v-else>{{ metric.value }}</span>
           </dd>
-          <dd v-if="!metric.loading && metric.detail" class="dashboard-metric__detail" :title="metric.hint || metric.detail">
+          <dd v-if="!metric.loading && metric.detail" class="dashboard-metric__detail" :title="metric.detail">
             {{ metric.detail }}
           </dd>
         </dl>
@@ -217,7 +217,6 @@ type SecondaryMetric = {
   label: string
   value: string
   detail?: string
-  hint?: string
   loading?: boolean
   warn?: boolean
   badge?: string
@@ -404,8 +403,7 @@ const secondaryMetrics = computed<SecondaryMetric[]>(() => {
     {
       key: 'agents', label: t('dashboard.activeAgents'), loading: agentRequestLoading.value && !agents,
       value: agents ? formatNumber(agents.agentCount) : DASH,
-      detail: agentStatsError.value || (agents ? (top ? top.label + ' · ' + t('dashboard.agentRequests', { count: formatNumber(top.requests) }) : t('dashboard.agentNone')) + ' / ' + t('dashboard.unattributed') + ' · ' + formatNumber(agents.unattributed?.requests || 0) : undefined),
-      hint: agentStatsError.value || t('dashboard.unattributedHint')
+      detail: agentStatsError.value || (agents ? (top ? top.label + ' · ' + t('dashboard.agentRequests', { count: formatNumber(top.requests) }) : t('dashboard.agentNone')) : undefined)
     },
     {
       key: 'model', label: t('dashboard.popularModel'), loading: loading.value,

@@ -2,7 +2,8 @@ import { FastifyRequest, FastifyReply } from 'fastify';
 import { systemConfigDb, expertRoutingConfigDb, modelDb } from '../../db/index.js';
 import { hotConfigCache } from '../../services/hot-config-cache.js';
 import { memoryLogger } from '../../services/logger.js';
-import { authenticateVirtualKey, extractVirtualKeyAuthHeader, getModelIdsFromVirtualKey } from './auth.js';
+import { authenticateVirtualKey, extractVirtualKeyAuthHeader } from './auth.js';
+import { getModelIdsFromVirtualKey } from '../../utils/virtual-key-models.js';
 import { resolveServingLimits } from '../../utils/serving-limits.js';
 
 // Internal attribute keys that configure upstream transport, never meant for clients.

@@ -25,6 +25,7 @@ export function isAdminPath(url: string): boolean {
     return true;
   }
   return path === '/api/admin' || path.startsWith('/api/admin/') ||
+    path === '/api/dashboard' || path.startsWith('/api/dashboard/') ||
     path === '/api/auth/users' || path.startsWith('/api/auth/users/') ||
     path === '/api/auth/lockouts' || path.startsWith('/api/auth/lockouts/');
 }

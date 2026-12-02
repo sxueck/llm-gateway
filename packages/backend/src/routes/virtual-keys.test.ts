@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => ({
   quotaGetByVirtualKeyId: vi.fn(),
   quotaApplyBulk: vi.fn(),
   usageGetDayUsage: vi.fn(),
+  // 个人专属密钥签发：归属用户存在性校验 + 首次绑定。
+  userFindById: vi.fn(),
+  userBind: vi.fn(),
 }));
 
 vi.mock('../db/index.js', () => ({
@@ -35,6 +38,7 @@ vi.mock('../db/index.js', () => ({
     rotate: mocks.rotate,
     delete: mocks.delete,
   },
+  userDb: { findById: mocks.userFindById },
   modelDb: { getById: mocks.modelGetById },
   providerDb: { getById: mocks.providerGetById },
   contextNormalizationDb: { deleteBindingsByScope: mocks.deleteBindingsByScope },
@@ -49,6 +53,10 @@ vi.mock('../db/index.js', () => ({
 
 vi.mock('../services/hot-config-cache.js', () => ({
   hotConfigCache: { invalidateVirtualKey: mocks.invalidateVirtualKey },
+}));
+
+vi.mock('../db/repositories/user-virtual-key.repository.js', () => ({
+  userVirtualKeyRepository: { bind: mocks.userBind },
 }));
 
 // Keeps the config module (JWT_SECRET) out of the test process.
@@ -78,15 +86,18 @@ function makeVirtualKey(overrides: Partial<VirtualKey> = {}): VirtualKey {
     zero_temperature_replacement: null,
     pii_protection_enabled: 0,
     context_normalization_enabled: 0,
+    personal_owner_id: null,
     created_at: 1_700_000_000_000,
     updated_at: 1_700_000_000_000,
     ...overrides,
   };
 }
 
-async function buildApp() {
+async function buildApp(user?: { userId: string; username: string }) {
   const app = Fastify();
-  app.decorate('authenticate', async () => {});
+  app.decorate('authenticate', async (request: any) => {
+    if (user) request.user = user;
+  });
   await virtualKeyRoutes(app);
   return app;
 }
@@ -505,5 +516,184 @@ describe('virtual key quota periods', () => {
     expect(entry.usedTokens).toBe(entry.requestCount * 10);
     expect(entry.requestCount).toBeGreaterThanOrEqual(1);
     await app.close();
+  });
+});
+
+// 个人专属密钥：归属只在创建自动生成的新密钥时指定，签发 = 建钥 + 首次绑定
+// 同事务；之后任何入口（PUT / rotate）都改不了归属。
+describe('virtual key personal issuance', () => {
+  const admin = { userId: 'admin_1', username: 'admin' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.create.mockImplementation(async (vk: VirtualKey) => ({ ...vk }));
+    mocks.userBind.mockResolvedValue({ bound: [], alreadyBound: [] });
+    mocks.withTransaction.mockImplementation(async (operation: any) => operation(mocks.txConnection));
+  });
+
+  it('issues an auto-generated key owned by the user and binds it on the same connection', async () => {
+    mocks.userFindById.mockResolvedValue({ id: 'u1', username: 'alice' });
+    const app = await buildApp(admin);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/',
+      payload: createPayload({ personalOwnerId: ' u1 ' }),
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mocks.userFindById).toHaveBeenCalledWith('u1');
+    expect(mocks.withTransaction).toHaveBeenCalledTimes(1);
+    const [newKey, connection] = mocks.create.mock.calls[0];
+    expect(connection).toBe(mocks.txConnection);
+    expect(newKey).toMatchObject({ personal_owner_id: 'u1' });
+    expect(mocks.userBind).toHaveBeenCalledWith('u1', [newKey.id], mocks.txConnection);
+    expect(res.json().virtualKey.personalOwnerId).toBe('u1');
+    expect(res.json().keyValue).toMatch(/^vk_/);
+  });
+
+  it('creates a shared key outside any transaction when no owner is selected', async () => {
+    for (const personalOwnerId of [undefined, null]) {
+      vi.clearAllMocks();
+      mocks.create.mockImplementation(async (vk: VirtualKey) => ({ ...vk }));
+      const app = await buildApp(admin);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/',
+        payload: createPayload({ personalOwnerId }),
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ personal_owner_id: null }));
+      expect(mocks.withTransaction).not.toHaveBeenCalled();
+      expect(mocks.userBind).not.toHaveBeenCalled();
+      expect(mocks.userFindById).not.toHaveBeenCalled();
+      expect(res.json().virtualKey.personalOwnerId).toBeNull();
+    }
+  });
+
+  it('refuses an owner on a custom key value before any lookup or write', async () => {
+    const app = await buildApp(admin);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/',
+      payload: createPayload({ keyType: 'custom', customKey: 'sk-hand-picked-value', personalOwnerId: 'u1' }),
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('个人专属密钥仅支持自动生成密钥值');
+    expect(mocks.userFindById).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects an owner that does not exist without creating the key', async () => {
+    mocks.userFindById.mockResolvedValue(undefined);
+    const app = await buildApp(admin);
+
+    const res = await app.inject({ method: 'POST', url: '/', payload: createPayload({ personalOwnerId: 'ghost' }) });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('用户不存在');
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['empty', ''],
+    ['blank', '   '],
+    ['non-string', 42],
+  ])('rejects an %s owner id as a validation error', async (_label, personalOwnerId) => {
+    const app = await buildApp(admin);
+
+    const res = await app.inject({ method: 'POST', url: '/', payload: createPayload({ personalOwnerId }) });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatchObject({
+      type: 'invalid_request_error',
+      code: 'validation_error',
+      param: 'personalOwnerId',
+    });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('propagates a failed first binding as 500 instead of reporting an issued key', async () => {
+    mocks.userFindById.mockResolvedValue({ id: 'u1', username: 'alice' });
+    mocks.userBind.mockRejectedValueOnce(new Error('insert failed'));
+    const app = await buildApp(admin);
+
+    const res = await app.inject({ method: 'POST', url: '/', payload: createPayload({ personalOwnerId: 'u1' }) });
+
+    // 真实 withTransaction 会把建钥一并回滚，不会留下已归属却未绑定的密钥。
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).not.toHaveProperty('virtualKey');
+  });
+
+  it('never lets update or rotate rewrite the owner', async () => {
+    const personal = makeVirtualKey({ personal_owner_id: 'u1' });
+    mocks.getById.mockResolvedValue(personal);
+    mocks.rotate.mockResolvedValue(personal);
+    const app = await buildApp(admin);
+
+    const update = await app.inject({ method: 'PUT', url: '/vk_1', payload: { personalOwnerId: 'u2' } });
+
+    expect(update.statusCode).toBe(200);
+    // 精确匹配：personalOwnerId 到不了仓库层（zod 剥离未知键），只剩空更新。
+    expect(mocks.update).toHaveBeenCalledWith('vk_1', {});
+    expect(update.json().personalOwnerId).toBe('u1');
+
+    const rotate = await app.inject({
+      method: 'POST',
+      url: '/vk_1/rotate',
+      payload: { keyType: 'auto', personalOwnerId: 'u2' },
+    });
+
+    expect(rotate.statusCode).toBe(200);
+    // 轮换只换密钥值：归属与绑定都留在原处。
+    expect(mocks.rotate).toHaveBeenCalledWith('vk_1', expect.stringMatching(/^vk_/), 'hashed');
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes the owner on list and detail responses', async () => {
+    mocks.getAll.mockResolvedValue([makeVirtualKey({ personal_owner_id: 'u1' }), makeVirtualKey({ id: 'vk_2' })]);
+    mocks.getById.mockResolvedValue(makeVirtualKey({ personal_owner_id: 'u1' }));
+    const app = await buildApp();
+
+    const list = await app.inject({ method: 'GET', url: '/' });
+    expect(list.json().virtualKeys.map((vk: any) => vk.personalOwnerId)).toEqual(['u1', null]);
+
+    const detail = await app.inject({ method: 'GET', url: '/vk_1' });
+    expect(detail.json().personalOwnerId).toBe('u1');
+  });
+
+  it('refuses to rotate a personal key to a custom value', async () => {
+    mocks.getById.mockResolvedValue(makeVirtualKey({ personal_owner_id: 'u1' }));
+    const app = await buildApp(admin);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/vk_1/rotate',
+      payload: { keyType: 'custom', customKey: 'sk-hand-picked-value' },
+    });
+
+    // 与签发同一条理由：自选密钥值无法保证只有归属用户持有。
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('个人专属密钥仅支持自动生成密钥值');
+    expect(mocks.rotate).not.toHaveBeenCalled();
+  });
+
+  it('stores only the canonical owner id returned by the user lookup', async () => {
+    // utf8mb4_unicode_ci 下 findById('u1') 可能命中 'U1' 行；写入归属必须用库里的
+    // 规范拼写，否则 bind 的归属比对会被大小写差异绕过。
+    mocks.userFindById.mockResolvedValue({ id: 'U1', username: 'alice' });
+    const app = await buildApp(admin);
+
+    const res = await app.inject({ method: 'POST', url: '/', payload: createPayload({ personalOwnerId: 'u1' }) });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('用户不存在');
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 });

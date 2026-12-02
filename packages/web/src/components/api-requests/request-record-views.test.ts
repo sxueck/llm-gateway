@@ -70,7 +70,7 @@ describe('request history route boundaries', () => {
     const view = mount(MyApiRequestsView)
     try {
       await flush()
-      expect(mocks.meList).toHaveBeenCalledWith({ page: 1, pageSize: 20, virtualKeyId: 'bound-key', startTime: expect.any(Number), endTime: expect.any(Number) })
+      expect(mocks.meList).toHaveBeenCalledWith({ page: 1, pageSize: 20, virtualKeyId: 'bound-key', status: 'error', startTime: expect.any(Number), endTime: expect.any(Number) })
       await view.state.openRequestById('personal-entry')
       expect(view.state.selectedRequest?.id).toBe('personal-entry')
       expect(mocks.meDetail).toHaveBeenCalledWith('personal-entry')

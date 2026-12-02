@@ -31,88 +31,50 @@
         />
       </template>
 
-      <div class="toolbar">
-        <label class="toolbar__field">
-          <span>{{ t('apiRequests.timeWindow') }}</span>
-          <Select
-            v-model="windowKey"
-            :options="windowOptions"
-            option-label="label"
-            option-value="value"
-            size="small"
-            class="toolbar__select"
-            @update:model-value="applyWindow"
-          />
-        </label>
-        <DatePicker
-          v-if="windowKey === 'custom'"
-          v-model="customRange"
-          selection-mode="range"
-          show-time
-          show-clear
-          :manual-input="false"
-          size="small"
-          date-format="yy-mm-dd"
-          hour-format="24"
-          class="toolbar__range"
-          @update:model-value="handleTimeRangeChange"
-        />
-        <label class="toolbar__field">
-          <span>{{ t('apiRequests.status') }}</span>
-          <Select
-            v-model="filterStatus"
-            :options="statusOptions"
-            option-label="label"
-            option-value="value"
-            show-clear
-            size="small"
-            class="toolbar__select"
-            @update:model-value="resetPageAndLoad"
-          />
-        </label>
-        <label class="toolbar__field">
-          <span>{{ t('apiRequests.colProvider') }}</span>
-          <Select
-            v-model="filterProviderId"
-            :options="providerOptions"
-            option-label="label"
-            option-value="value"
-            show-clear
-            filter
-            size="small"
-            class="toolbar__select"
-            @update:model-value="resetPageAndLoad"
-          />
-        </label>
-        <label class="toolbar__field">
-          <span>{{ t('apiRequests.colVirtualKey') }}</span>
-          <Select
-            v-model="filterVirtualKeyId"
-            :options="virtualKeyOptions"
-            option-label="label"
-            option-value="value"
-            show-clear
-            filter
-            size="small"
-            class="toolbar__select toolbar__select--wide"
-            @update:model-value="resetPageAndLoad"
-          />
-        </label>
-        <label class="toolbar__field">
-          <span>{{ t('apiRequests.model') }}</span>
-          <Select
-            v-model="filterModel"
-            :options="modelOptions"
-            option-label="label"
-            option-value="value"
-            show-clear
-            filter
-            editable
-            size="small"
-            class="toolbar__select"
-            @update:model-value="resetPageAndLoad"
-          />
-        </label>
+      <RequestFilters
+        v-model:range="customRange"
+        v-model:status="filterStatus"
+        v-model:virtual-key-id="filterVirtualKeyId"
+        v-model:model="filterModel"
+        :virtual-key-options="virtualKeyOptions"
+        :model-options="modelOptions"
+        :show-range="windowKey === 'custom'"
+        :show-clear="hasActiveFilters"
+        @range-change="handleTimeRangeChange"
+        @change="resetPageAndLoad"
+        @model-change="resetPageAndLoad"
+        @clear="clearFilters"
+      >
+        <template #window>
+          <label class="toolbar__field">
+            <span>{{ t('apiRequests.timeWindow') }}</span>
+            <Select
+              v-model="windowKey"
+              :options="windowOptions"
+              option-label="label"
+              option-value="value"
+              size="small"
+              class="toolbar__select"
+              @update:model-value="applyWindow"
+            />
+          </label>
+        </template>
+        <template #before-key>
+          <label class="toolbar__field">
+            <span>{{ t('apiRequests.colProvider') }}</span>
+            <Select
+              v-model="filterProviderId"
+              :options="providerOptions"
+              option-label="label"
+              option-value="value"
+              show-clear
+              filter
+              size="small"
+              class="toolbar__select"
+              @update:model-value="resetPageAndLoad"
+            />
+          </label>
+        </template>
         <label class="toolbar__field">
           <span>{{ t('apiRequests.filterIp') }}</span>
           <InputText
@@ -131,18 +93,7 @@
             @keyup.enter="resetPageAndLoad"
           />
         </label>
-        <Button
-          v-if="hasActiveFilters"
-          text
-          size="small"
-          severity="secondary"
-          class="toolbar__clear"
-          @click="clearFilters"
-        >
-          <FilterX :size="14" aria-hidden="true" />
-          <span>{{ t('apiRequests.clearFilters') }}</span>
-        </Button>
-      </div>
+      </RequestFilters>
 
       <RequestTable
         admin
@@ -159,52 +110,7 @@
 
     <RequestDetailDrawer v-model:visible="showDetail" :request="selectedRequest" :busy="detailLoading" admin>
       <template #session>
-        <Panel :title="t('apiRequests.sessionNav')" class="detail__session">
-          <template #title>
-            <span>{{ t('apiRequests.sessionNav') }}</span>
-            <Tag
-              v-if="session"
-              :value="t(session.strategy === 'explicit' ? 'apiRequests.sessionExplicit' : 'apiRequests.sessionInferred')"
-              :severity="session.strategy === 'explicit' ? 'success' : 'warn'"
-            />
-          </template>
-          <div class="session">
-            <div class="session__nav">
-              <Button size="small" severity="secondary" variant="outlined" :disabled="detailLoading || !session || !session.requests.length" @click="gotoSessionRequest(0)">
-                <ChevronsLeft :size="14" aria-hidden="true" />
-                <span>{{ t('apiRequests.sessionFirst') }}</span>
-              </Button>
-              <Button size="small" severity="secondary" variant="outlined" :disabled="detailLoading || !session || sessionIndex <= 0" @click="gotoSessionRequest(sessionIndex - 1)">
-                <ChevronLeft :size="14" aria-hidden="true" />
-                <span>{{ t('apiRequests.sessionPrev') }}</span>
-              </Button>
-              <Button size="small" severity="secondary" variant="outlined" :disabled="detailLoading || !hasLaterSessionRequest" @click="gotoSessionRequest(sessionIndex + 1)">
-                <span>{{ t('apiRequests.sessionNext') }}</span>
-                <ChevronRight :size="14" aria-hidden="true" />
-              </Button>
-              <Button size="small" severity="secondary" variant="outlined" :disabled="detailLoading || !hasLaterSessionRequest" @click="gotoSessionRequest(lastSessionIndex)">
-                <span>{{ t('apiRequests.sessionLatest') }}</span>
-                <ChevronsRight :size="14" aria-hidden="true" />
-              </Button>
-              <span class="session__position num">
-                {{ session && sessionIndex >= 0 ? t('apiRequests.sessionPosition', { index: sessionIndex + 1, total: session.requests.length }) : '' }}
-              </span>
-            </div>
-            <div class="session__row">
-              <span v-if="session?.sessionId" class="code">{{ session.sessionId }}</span>
-              <Button size="small" variant="text" severity="secondary" :disabled="detailLoading || !session" @click="filterOnlySession">
-                <FilterX :size="14" aria-hidden="true" />
-                <span>{{ t('apiRequests.sessionOnly') }}</span>
-              </Button>
-            </div>
-            <p v-if="session?.truncated" class="session__hint">
-              {{ t('apiRequests.sessionTruncatedHint', { count: session.requests.length }) }}
-            </p>
-            <p v-else-if="session && session.strategy === 'heuristic'" class="session__hint">
-              {{ t('apiRequests.sessionHeuristicHint') }}
-            </p>
-          </div>
-        </Panel>
+        <RequestSessionNavigation :session="session" :busy="detailLoading" show-filter @navigate="gotoSessionRequest" @filter="filterOnlySession" />
       </template>
     </RequestDetailDrawer>
 
@@ -246,14 +152,12 @@ import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
-import DatePicker from 'primevue/datepicker'
 import Dialog from 'primevue/dialog'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import SelectButton from 'primevue/selectbutton'
-import Tag from 'primevue/tag'
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eraser, FilterX, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { Eraser, LoaderCircle, RefreshCw } from 'lucide-vue-next'
 import { apiRequestApi, type ApiRequest, type ApiRequestSession } from '@/api/api-request'
 import { virtualKeyApi } from '@/api/virtual-key'
 import { providerApi } from '@/api/provider'
@@ -261,8 +165,10 @@ import { modelApi } from '@/api/model'
 import { useNotify } from '@/composables/useNotify'
 import PageHeader from '@/components/PageHeader.vue'
 import Panel from '@/components/ui/Panel.vue'
+import RequestFilters from '@/components/api-requests/RequestFilters.vue'
 import RequestTable from '@/components/api-requests/RequestTable.vue'
 import RequestDetailDrawer from '@/components/api-requests/RequestDetailDrawer.vue'
+import RequestSessionNavigation from '@/components/api-requests/RequestSessionNavigation.vue'
 
 const { t } = useI18n()
 const notify = useNotify()
@@ -283,10 +189,10 @@ const WINDOW_MINUTES: Record<Exclude<WindowKey, 'custom'>, number> = { '15m': 15
 const windowKey = ref<WindowKey>('24h')
 const timeRange = ref<[number, number] | null>(null)
 const customRange = ref<Date[] | null>(null)
-const filterStatus = ref<string | undefined>(undefined)
-const filterVirtualKeyId = ref<string | undefined>(undefined)
+const filterStatus = ref<string | null>(null)
+const filterVirtualKeyId = ref<string | null>(null)
 const filterProviderId = ref<string | undefined>(undefined)
-const filterModel = ref<string | undefined>(undefined)
+const filterModel = ref<string | null>(null)
 const filterIp = ref('')
 const filterSessionId = ref('')
 const virtualKeyOptions = ref<Array<{ label: string; value: string }>>([])
@@ -304,10 +210,6 @@ const windowOptions = computed(() => [
   { label: t('apiRequests.window4h'), value: '4h' },
   { label: t('apiRequests.window24h'), value: '24h' },
   { label: t('apiRequests.windowCustom'), value: 'custom' }
-])
-const statusOptions = computed(() => [
-  { label: t('common.success'), value: 'success' },
-  { label: t('common.failed'), value: 'error' }
 ])
 
 const hasActiveFilters = computed(
@@ -370,10 +272,10 @@ function clearFilters() {
   timeRange.value = rangeForMinutes(WINDOW_MINUTES['24h'])
   windowKey.value = '24h'
   customRange.value = null
-  filterStatus.value = undefined
-  filterVirtualKeyId.value = undefined
+  filterStatus.value = null
+  filterVirtualKeyId.value = null
   filterProviderId.value = undefined
-  filterModel.value = undefined
+  filterModel.value = null
   filterIp.value = ''
   filterSessionId.value = ''
   page.value = 1
@@ -438,11 +340,6 @@ const selectedRequest = ref<ApiRequest | null>(null)
 const detailLoading = ref(false)
 let detailRequestId = 0
 const session = ref<ApiRequestSession | null>(null)
-const sessionIndex = computed(() => session.value?.anchorIndex ?? -1)
-const lastSessionIndex = computed(() => Math.max(0, (session.value?.requests.length ?? 1) - 1))
-const hasLaterSessionRequest = computed(
-  () => !!session.value && sessionIndex.value >= 0 && sessionIndex.value < lastSessionIndex.value
-)
 
 const openRequestById = async (id: string) => {
   const requestId = ++detailRequestId
@@ -486,7 +383,7 @@ const filterOnlySession = () => {
   if (session.value?.sessionId) {
     filterSessionId.value = session.value.sessionId
   } else {
-    filterVirtualKeyId.value = selectedRequest.value?.virtual_key_id || undefined
+    filterVirtualKeyId.value = selectedRequest.value?.virtual_key_id || null
     filterIp.value = selectedRequest.value?.ip || ''
   }
   showDetail.value = false
@@ -585,42 +482,12 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-/* ---- 工具条 ---- */
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px 10px;
-  padding: 0 14px 12px;
-}
-
-.toolbar__field {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--color-neutral-600);
-}
-
 .toolbar__select {
   width: 136px;
 }
 
-.toolbar__select--wide {
-  width: 190px;
-}
-
-.toolbar__range {
-  width: 300px;
-}
-
 .toolbar__input {
   width: 140px;
-}
-
-.toolbar__clear {
-  margin-left: auto;
 }
 
 .spin {
@@ -646,58 +513,10 @@ onBeforeUnmount(() => {
   color: var(--color-neutral-600);
 }
 
-.session {
-  display: grid;
-  gap: 10px;
-}
-
-.session__nav,
-.session__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.session .num,
-.session .code {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.session__position {
-  color: var(--color-neutral-600);
-  font-size: 12px;
-}
-
-.session__row .code {
-  overflow-wrap: anywhere;
-}
-
-.session__hint {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 @media (max-width: 768px) {
-  .toolbar__field,
   .toolbar__select,
-  .toolbar__select--wide,
-  .toolbar__input,
-  .toolbar__range {
+  .toolbar__input {
     width: 100%;
-  }
-
-  .toolbar__field {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .toolbar__clear {
-    margin-left: 0;
   }
 }
 </style>

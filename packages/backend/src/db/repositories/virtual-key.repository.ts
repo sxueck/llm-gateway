@@ -190,17 +190,23 @@ export const virtualKeyRepository = {
     }
   },
 
-  async create(vk: Omit<VirtualKey, 'created_at' | 'updated_at'>): Promise<VirtualKey> {
+  /**
+   * personal_owner_id 只能在这里写入（创建即定型）。传入 connection 时加入调用方
+   * 的事务（签发 = 建钥 + 归属绑定同事务），连接由调用方负责释放。
+   */
+  async create(
+    vk: Omit<VirtualKey, 'created_at' | 'updated_at'>,
+    connection?: PoolConnection,
+  ): Promise<VirtualKey> {
     const now = Date.now();
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
+    const conn = connection ?? await getDatabase().getConnection();
     try {
       await conn.query(
         `INSERT INTO virtual_keys (
           id, key_value, key_hash, name, provider_id, model_id,
           routing_strategy, model_ids, routing_config,
-           enabled, rate_limit, cache_enabled, disable_logging, context_budget_tokens, image_compression_enabled, intercept_zero_temperature, zero_temperature_replacement, pii_protection_enabled, context_normalization_enabled, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           enabled, rate_limit, cache_enabled, disable_logging, context_budget_tokens, image_compression_enabled, intercept_zero_temperature, zero_temperature_replacement, pii_protection_enabled, context_normalization_enabled, personal_owner_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           vk.id,
           vk.key_value,
@@ -221,17 +227,24 @@ export const virtualKeyRepository = {
           vk.zero_temperature_replacement,
           vk.pii_protection_enabled || 0,
           vk.context_normalization_enabled || 0,
+          vk.personal_owner_id,
           now,
           now
         ]
       );
       return { ...vk, created_at: now, updated_at: now };
     } finally {
-      conn.release();
+      if (!connection) conn.release();
     }
   },
 
-  async update(id: string, updates: Partial<Omit<VirtualKey, 'id' | 'key_value' | 'key_hash' | 'created_at' | 'updated_at'>>): Promise<void> {
+  // personal_owner_id is fixed at creation: excluded from the type and dropped at
+  // runtime too, so a caller bypassing the types cannot hand a personal key to
+  // another user through this path.
+  async update(
+    id: string,
+    updates: Partial<Omit<VirtualKey, 'id' | 'key_value' | 'key_hash' | 'personal_owner_id' | 'created_at' | 'updated_at'>>,
+  ): Promise<void> {
     const now = Date.now();
     const pool = getDatabase();
     const conn = await pool.getConnection();
@@ -239,7 +252,9 @@ export const virtualKeyRepository = {
       const fields: string[] = [];
       const values: any[] = [];
 
-      Object.entries(updates).forEach(([key, value]) => {
+      const writable: Record<string, unknown> = { ...updates };
+      delete writable.personal_owner_id;
+      Object.entries(writable).forEach(([key, value]) => {
         fields.push(`${key} = ?`);
         values.push(value);
       });
@@ -256,7 +271,8 @@ export const virtualKeyRepository = {
     }
   },
 
-  // Dedicated credential write path: update() intentionally excludes key_value/key_hash.
+  // Dedicated credential write path: update() intentionally excludes key_value/key_hash,
+  // and rotate() in turn writes only those two columns — ownership and bindings survive.
   async rotate(id: string, keyValue: string, keyHash: string): Promise<VirtualKey | undefined> {
     const now = Date.now();
     const pool = getDatabase();

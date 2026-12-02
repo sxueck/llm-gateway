@@ -61,7 +61,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (!sessionToken) return;
     try {
       const profile = await authApi.getProfile();
-      if (token.value !== sessionToken) return;
+      if (token.value !== sessionToken || localStorage.getItem('token') !== sessionToken) return;
       user.value = profile;
       persistUser(profile);
     } catch {

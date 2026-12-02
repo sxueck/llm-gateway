@@ -211,8 +211,8 @@ const scope = ref<'selected' | 'all'>('selected')
 const period = ref<VirtualKeyQuotaPeriod>('daily')
 const infoOpen = ref(false)
 type EditorRow = VirtualKeyQuotaRow & { persistedModel?: string }
-type Draft = { rows: EditorRow[]; baseline: Record<string, number>; loaded: boolean }
-const newDraft = (): Draft => ({ rows: [], baseline: {}, loaded: false })
+type Draft = { rows: EditorRow[]; baseline: Record<string, number>; loaded: boolean; usageReset: boolean }
+const newDraft = (): Draft => ({ rows: [], baseline: {}, loaded: false, usageReset: false })
 const drafts = ref<Record<VirtualKeyQuotaPeriod, Draft>>({ daily: newDraft(), weekly: newDraft() })
 const currentDraft = computed(() => drafts.value[period.value])
 const rows = computed(() => currentDraft.value.rows)
@@ -367,10 +367,12 @@ function confirmReset(model: string) {
 async function resetUsage(model: string) {
   const virtualKeyId = usageKeyId.value
   if (!virtualKeyId || busy.value) return
+  const draft = currentDraft.value
   resetting.value = true
   try {
     const response = await virtualKeyApi.resetQuotaUsage({ virtualKeyId, model, period: period.value })
     if (!response.success) throw new Error(t('virtualKeys.quotas.resetFailed'))
+    draft.usageReset = true
     emit('quota-changed')
     message.success(t('virtualKeys.quotas.resetSuccess'))
   } catch (error: any) {
@@ -397,6 +399,16 @@ function isOverLimit(row: VirtualKeyQuotaRow): boolean {
   return usage.usedTokens >= row.limitMillions * 1_000_000
 }
 
+function hasIncompleteRow(draft: Draft) {
+  return draft.rows.some((row) => !row.model?.trim())
+}
+
+function hasOtherDraft() {
+  const other = drafts.value[period.value === 'daily' ? 'weekly' : 'daily']
+  const changes = props.singleKeyId ? changedQuotaUpserts(other.rows, other.baseline) : buildQuotaUpserts(other.rows)
+  return hasIncompleteRow(other) || !changes.ok || changes.upserts.length > 0
+}
+
 async function handleSubmit() {
   if (busy.value) return
   const result = props.singleKeyId
@@ -411,7 +423,14 @@ async function handleSubmit() {
     return
   }
   if (result.upserts.length === 0) {
-    message.warning(t('virtualKeys.quotas.emptySubmit'))
+    // Confirming a reset has already saved it independently of quota edits.
+    if (!currentDraft.value.usageReset || hasIncompleteRow(currentDraft.value)) {
+      message.warning(t('virtualKeys.quotas.emptySubmit'))
+    } else if (hasOtherDraft()) {
+      message.info(t('virtualKeys.quotas.otherDraftKept'))
+    } else {
+      emit('update:show', false)
+    }
     return
   }
   if (effectiveIds.value.length === 0) {
@@ -436,10 +455,7 @@ async function handleSubmit() {
   }
 
   message.success(t('virtualKeys.quotas.saveSuccess', { n: body.virtualKeyIds.length }))
-  const other = drafts.value[period.value === 'daily' ? 'weekly' : 'daily']
-  const otherChanges = props.singleKeyId ? changedQuotaUpserts(other.rows, other.baseline) : buildQuotaUpserts(other.rows)
-  const hasOtherDraft = other.rows.some((row) => !row.model?.trim()) || !otherChanges.ok || otherChanges.upserts.length > 0
-  if (!hasOtherDraft) {
+  if (!hasOtherDraft()) {
     emit('update:show', false)
     return
   }

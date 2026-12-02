@@ -1,7 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
-import { virtualKeyDb, providerDb, modelDb, contextNormalizationDb, withTransaction } from '../db/index.js';
+import { virtualKeyDb, userDb, providerDb, modelDb, contextNormalizationDb, withTransaction } from '../db/index.js';
+import { userVirtualKeyRepository } from '../db/repositories/user-virtual-key.repository.js';
 import { hotConfigCache } from '../services/hot-config-cache.js';
 import { memoryLogger } from '../services/logger.js';
 import { virtualKeyQuota } from '../services/virtual-key-quota.js';
@@ -27,6 +28,9 @@ const createVirtualKeySchema = z.object({
   routingConfig: z.record(z.any()).optional(),
   keyType: z.enum(['auto', 'custom']),
   customKey: z.string().optional(),
+  // 个人专属密钥的归属用户。省略或 null = 共享密钥（表单未选用户时发 null）；
+  // 只对 keyType="auto" 的新密钥有意义，见 handler。创建后不可修改。
+  personalOwnerId: z.string().trim().min(1).nullable().optional(),
   rateLimit: nullablePositiveNumberSchema.optional(),
   enabled: z.boolean().optional(),
   cacheEnabled: z.boolean().optional(),
@@ -145,6 +149,7 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
         zeroTemperatureReplacement: vk.zero_temperature_replacement != null ? Number(vk.zero_temperature_replacement) : null,
         piiProtectionEnabled: vk.pii_protection_enabled === 1,
         contextNormalizationEnabled: vk.context_normalization_enabled === 1,
+        personalOwnerId: vk.personal_owner_id,
         createdAt: vk.created_at,
         updatedAt: vk.updated_at,
       })),
@@ -178,6 +183,7 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       zeroTemperatureReplacement: vk.zero_temperature_replacement != null ? Number(vk.zero_temperature_replacement) : null,
       piiProtectionEnabled: vk.pii_protection_enabled === 1,
       contextNormalizationEnabled: vk.context_normalization_enabled === 1,
+      personalOwnerId: vk.personal_owner_id,
       createdAt: vk.created_at,
       updatedAt: vk.updated_at,
     };
@@ -185,6 +191,13 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
 
   fastify.post('/', async (request, reply) => {
     const body = createVirtualKeySchema.parse(request.body);
+
+    // 归属只随自动生成的新密钥一起生效：自定义密钥值由管理员自定，可能早已
+    // 外泄或分发，无法保证只有归属用户持有，不能签发为专属密钥。
+    const personalOwnerId = body.personalOwnerId ?? null;
+    if (personalOwnerId !== null && body.keyType !== 'auto') {
+      return reply.code(400).send({ error: '个人专属密钥仅支持自动生成密钥值' });
+    }
 
     if (body.modelId) {
       const model = await modelDb.getById(body.modelId);
@@ -229,6 +242,11 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       }
     }
 
+    const owner = personalOwnerId === null ? undefined : await userDb.findById(personalOwnerId);
+    if (personalOwnerId !== null && owner?.id !== personalOwnerId) {
+      return reply.code(400).send({ error: '用户不存在' });
+    }
+
     let keyValue: string;
     if (body.keyType === 'auto') {
       keyValue = `vk_${nanoid(21)}`;
@@ -250,12 +268,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       keyValue = body.customKey;
     }
 
-    let vk;
-    try {
-      vk = await virtualKeyDb.create({
-        id: nanoid(),
-        key_value: keyValue,
-        key_hash: hashKey(keyValue),
+    const newKey = {
+      id: nanoid(),
+      key_value: keyValue,
+      key_hash: hashKey(keyValue),
       name: body.name,
       provider_id: body.providerId || null,
       model_id: body.modelId || null,
@@ -271,13 +287,35 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       intercept_zero_temperature: body.interceptZeroTemperature ? 1 : 0,
       zero_temperature_replacement: body.zeroTemperatureReplacement ?? null,
       pii_protection_enabled: body.piiProtectionEnabled ? 1 : 0,
-        context_normalization_enabled: body.contextNormalizationEnabled ? 1 : 0,
-      });
+      context_normalization_enabled: body.contextNormalizationEnabled ? 1 : 0,
+      personal_owner_id: personalOwnerId,
+    };
+
+    let vk;
+    try {
+      if (personalOwnerId === null) {
+        vk = await virtualKeyDb.create(newKey);
+      } else {
+        // 签发 = 建钥 + 归属绑定同一事务：任一步失败整体回滚，不会留下
+        // “已归属却未绑定”的半成品密钥。连接只借给 bind，事务由这里掌握。
+        vk = await withTransaction(async (connection) => {
+          const created = await virtualKeyDb.create(newKey, connection);
+          await userVirtualKeyRepository.bind(personalOwnerId, [created.id], connection);
+          return created;
+        });
+      }
     } catch (error) {
       if (isDuplicateKeyError(error)) {
         return reply.code(400).send({ error: '密钥值已存在' });
       }
       throw error;
+    }
+
+    if (owner) {
+      memoryLogger.info(
+        `签发个人专属密钥「${vk.name}」(${vk.id}) 并绑定给用户 ${owner.username}(${personalOwnerId})（操作者 ${request.user.username}）`,
+        'UserAccess',
+      );
     }
 
     return {
@@ -300,6 +338,7 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
         zeroTemperatureReplacement: vk.zero_temperature_replacement != null ? Number(vk.zero_temperature_replacement) : null,
         piiProtectionEnabled: vk.pii_protection_enabled === 1,
         contextNormalizationEnabled: vk.context_normalization_enabled === 1,
+        personalOwnerId: vk.personal_owner_id,
         createdAt: vk.created_at,
         updatedAt: vk.updated_at,
       },
@@ -359,6 +398,8 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       }
     }
 
+    // personalOwnerId 不在 update schema 里（zod 默认剥离未知键）：归属创建即定型，
+    // PUT 改不了也清不掉；rotate 同样只写 key_value/key_hash。
     const updates: any = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.providerId !== undefined) updates.provider_id = body.providerId;
@@ -413,6 +454,7 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       zeroTemperatureReplacement: updated.zero_temperature_replacement != null ? Number(updated.zero_temperature_replacement) : null,
       piiProtectionEnabled: updated.pii_protection_enabled === 1,
       contextNormalizationEnabled: updated.context_normalization_enabled === 1,
+      personalOwnerId: updated.personal_owner_id,
       createdAt: updated.created_at,
       updatedAt: updated.updated_at,
     };
@@ -425,6 +467,9 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
     const vk = await virtualKeyDb.getById(id);
     if (!vk) {
       return reply.code(404).send({ error: '虚拟密钥不存在' });
+    }
+    if (vk.personal_owner_id != null && body.keyType !== 'auto') {
+      return reply.code(400).send({ error: '个人专属密钥仅支持自动生成密钥值' });
     }
 
     let keyValue: string;

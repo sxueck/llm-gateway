@@ -377,7 +377,7 @@ import {
   X as CloseOutline,
   Search as SearchOutline,
   Info as InformationCircleOutline,
-  Copy as CopyOutline,
+  type LucideIcon,
   FileText as DocumentTextOutline,
   TrendingUp as TrendingUpOutline,
   TriangleAlert,
@@ -400,7 +400,6 @@ import { configApi } from "@/api/config";
 import { infoColor, successColor, withAlpha } from "@/styles/color-tokens";
 import { useNotify } from "@/composables/useNotify";
 import { useSystemConfig } from "@/composables/useSystemConfig";
-import { copyToClipboard } from "@/utils/common";
 import { formatTokenNumber, formatTimestamp } from "@/utils/format";
 import PageHeader from "@/components/PageHeader.vue";
 import Panel from "@/components/ui/Panel.vue";
@@ -1297,39 +1296,10 @@ function renderNameCell(row: OpsDimensionItem, dim: OpsDimension) {
   return h("code", { class: "metric-name-code metric-name", title: row.name }, row.name);
 }
 
-async function copyInternalId(id: string) {
-  try {
-    await copyToClipboard(id);
-    notify.success(t("operationsMonitoring.table.copied"));
-  } catch {
-    notify.error(t("messages.copyFailed"));
-  }
-}
-
-function renderInternalIdCell(row: OpsDimensionItem) {
-  const id = row.id;
-  if (id === null) return h("span", { class: "metric-samples" }, "—");
-  const label = t("operationsMonitoring.table.copy");
-  return h("div", { class: "internal-id-cell" }, [
-    h("code", { class: "metric-id-code" }, id),
-    h(Button, {
-      size: "small",
-      variant: "text",
-      severity: "secondary",
-      title: label,
-      "aria-label": label,
-      onClick: (event: MouseEvent) => {
-        event.stopPropagation();
-        return copyInternalId(id);
-      },
-    }, { default: () => h(CopyOutline, { size: 14, "aria-hidden": true }) }),
-  ]);
-}
-
 function renderRowActions(row: OpsDimensionItem, dim: OpsDimension) {
   const buttons: VNode[] = [];
   function action(label: string, run: () => void, options: {
-    icon?: typeof CopyOutline;
+    icon?: LucideIcon;
     severity?: "secondary" | "danger";
     disabled?: boolean;
   } = {}) {
@@ -1439,9 +1409,6 @@ const dimensionColumns = computed(() => {
     const columns: DimensionColumn[] = [
       { title: t("operationsMonitoring.table.name"), key: "name", width: dim === "model" ? 220 : 200, render: (row) => renderNameCell(row, dim) },
     ];
-    if (dim === "virtualKey") {
-      columns.push({ title: t("operationsMonitoring.table.internalId"), key: "internalId", width: 250, render: renderInternalIdCell });
-    }
     columns.push(...commonColumns);
     if (dim !== "virtualKey") columns.push(...performanceColumns);
     columns.push(
@@ -1779,14 +1746,10 @@ onBeforeUnmount(() => {
   transform: translateY(-50%);
 }
 
-.dimension-cell :deep(.row-actions),
-.dimension-cell :deep(.internal-id-cell) {
+.dimension-cell :deep(.row-actions) {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-.dimension-cell :deep(.row-actions) {
   white-space: nowrap;
 }
 
@@ -1825,12 +1788,6 @@ onBeforeUnmount(() => {
   background: var(--color-neutral-100);
   border-radius: var(--radius-sm);
   padding: 1px 6px;
-}
-
-.dimension-cell :deep(.metric-id-code) {
-  font-size: 11.5px;
-  color: var(--color-muted);
-  overflow-wrap: anywhere;
 }
 
 .source-content,

@@ -1,7 +1,7 @@
 import { createRenderer, defineComponent, h, nextTick, ref, ssrContextKey } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { api, push, notify, copy } = vi.hoisted(() => ({
+const { api, push, notify } = vi.hoisted(() => ({
   api: {
     getOverview: vi.fn(),
     getTrend: vi.fn(),
@@ -9,7 +9,6 @@ const { api, push, notify, copy } = vi.hoisted(() => ({
   },
   push: vi.fn(),
   notify: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn() },
-  copy: vi.fn(),
 }));
 
 vi.mock("@/api/ops-metrics", () => ({ opsMetricsApi: api }));
@@ -21,7 +20,6 @@ vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 vi.mock("vue-i18n", () => ({
   useI18n: () => ({ t: (key: string) => key, locale: ref("zh-CN") }),
 }));
-vi.mock("@/utils/common", () => ({ copyToClipboard: copy }));
 vi.mock("@/utils/format", () => ({
   formatTokenNumber: (value: number) => String(value),
 }));
@@ -210,19 +208,13 @@ describe("operations monitoring interactions", () => {
     }
   });
 
-  it("notifies success or failure only after the clipboard promise settles", async () => {
-    copy.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("clipboard unavailable"));
+  it("shows the virtual key name and actions without an internal ID column", () => {
     const view = mount();
     try {
-      await flush();
-      const copyButton = view.state.renderInternalIdCell({ id: "key-internal" }).children[1];
-      await copyButton.props.onClick({ stopPropagation() {} });
-      expect(copy).toHaveBeenCalledWith("key-internal");
-      expect(notify.success).toHaveBeenCalledWith("operationsMonitoring.table.copied");
-
-      await copyButton.props.onClick({ stopPropagation() {} });
-      expect(notify.error).toHaveBeenCalledWith("messages.copyFailed");
-      expect(notify.success).toHaveBeenCalledTimes(1);
+      const keys = view.state.dimensionColumns.virtualKey.map((column: { key: string }) => column.key);
+      expect(keys).toContain("name");
+      expect(keys).toContain("actions");
+      expect(keys).not.toContain("internalId");
     } finally {
       view.unmount();
     }

@@ -14,6 +14,12 @@ export const modelRepository = {
     }
   },
 
+  async getEnabledNamesByIds(ids: string[]): Promise<Array<Pick<Model, 'id' | 'name'>>> {
+    if (!ids.length) return [];
+    const [rows] = await getDatabase().query('SELECT id, name FROM models WHERE enabled = 1 AND id IN (?)', [ids]);
+    return rows as Array<Pick<Model, 'id' | 'name'>>;
+  },
+
   async getById(id: string): Promise<Model | undefined> {
     const pool = getDatabase();
     const conn = await pool.getConnection();

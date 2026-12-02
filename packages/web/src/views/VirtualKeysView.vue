@@ -180,6 +180,7 @@
       class="key-dialog edit-dialog"
     >
       <form id="virtual-key-form" class="key-form" novalidate @submit.prevent="handleSubmit">
+        <Message v-if="editingId" severity="info" :closable="false" class="owner-note">{{ t('virtualKeys.ownerLockedNote') }}</Message>
         <fieldset class="form-section" :disabled="submitting">
           <legend>{{ t('virtualKeys.formBasic') }}</legend>
           <div class="form-field">
@@ -258,6 +259,35 @@
                 @blur="dirty.customKey && (touched.customKey = true)"
               />
               <small v-if="formErrors.customKey" id="vk-custom-error" class="form-error">{{ formErrors.customKey }}</small>
+            </div>
+          </div>
+          <div v-if="showOwnerField" class="form-field">
+            <label for="vk-owner">{{ t('virtualKeys.personalOwner') }}</label>
+            <div class="field-stack">
+              <Select
+                input-id="vk-owner"
+                v-model="formValue.personalOwnerId"
+                :options="ownerOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('virtualKeys.personalOwnerPlaceholder')"
+                :loading="ownersLoading"
+                :empty-message="t('virtualKeys.personalOwnerEmpty')"
+                filter
+                :filter-placeholder="t('common.searchPlaceholder')"
+                :empty-filter-message="t('common.noData')"
+                show-clear
+                size="small"
+                fluid
+                :pt="{ label: { 'aria-describedby': 'vk-owner-hint' } }"
+              />
+              <small id="vk-owner-hint" class="form-hint">{{ t('virtualKeys.personalOwnerHint') }}</small>
+              <div v-if="ownersError" class="owner-error" role="alert">
+                <span class="form-error">{{ t('virtualKeys.personalOwnerLoadFailed') }}</span>
+                <Button size="small" severity="warn" variant="text" :disabled="ownersLoading" @click="loadOwners">
+                  {{ t('virtualKeys.personalOwnerRetry') }}
+                </Button>
+              </div>
             </div>
           </div>
         </fieldset>
@@ -356,7 +386,7 @@
           <div class="form-field">
             <span id="vk-rotate-mode">{{ t('virtualKeys.generateMode') }}</span>
             <div class="choice-row" role="radiogroup" aria-labelledby="vk-rotate-mode">
-              <label v-for="mode in keyModes" :key="mode.value" class="choice">
+              <label v-for="mode in rotationModes" :key="mode.value" class="choice">
                 <RadioButton v-model="rotateForm.keyType" name="vk-rotate" :value="mode.value" size="small" />
                 {{ mode.label }}
               </label>
@@ -531,7 +561,7 @@ import { virtualKeyApi } from '@/api/virtual-key'
 import { userAccessApi } from '@/api/user-access'
 import { configApi } from '@/api/config'
 import type { OpsPeriod } from '@/api/ops-metrics'
-import type { VirtualKey } from '@/types'
+import type { User, VirtualKey } from '@/types'
 import { formatDateTime } from '@/utils/date'
 import { formatTokenNumber } from '@/utils/format'
 import { buildVirtualKeyCurlSnippets } from '@/utils/curl-snippet'
@@ -903,6 +933,39 @@ function updateModels(ids: string[] | null | undefined) {
   formValue.value.modelIds = ids ?? []
 }
 
+// 专属用户只能随新建的自动生成密钥一起指定；编辑既有密钥不提供归属入口。
+const showOwnerField = computed(() => !editingId.value && formValue.value.keyType === 'auto')
+
+// 每次打开创建对话框都重新拉取真实用户列表：期间被删除的用户不能继续出现在候选里。
+const owners = ref<User[]>([])
+const ownersLoading = ref(false)
+const ownersError = ref(false)
+let ownersRequest = 0
+
+const ownerOptions = computed(() => owners.value.map((user) => ({ label: user.username, value: user.id })))
+
+async function loadOwners() {
+  const requestId = ++ownersRequest
+  ownersLoading.value = true
+  ownersError.value = false
+  try {
+    const users = await userAccessApi.getAllUsers()
+    if (requestId === ownersRequest) owners.value = users
+  } catch {
+    if (requestId === ownersRequest) ownersError.value = true
+  } finally {
+    if (requestId === ownersRequest) ownersLoading.value = false
+  }
+}
+
+function clearOwners() {
+  // Bumping the token also discards a list that is still in flight for a closed dialog.
+  ownersRequest += 1
+  owners.value = []
+  ownersLoading.value = false
+  ownersError.value = false
+}
+
 function openCreate() {
   resetForm()
   showModal.value = true
@@ -911,9 +974,11 @@ function openCreate() {
 watch(showModal, (open) => {
   if (open) {
     void loadModels()
+    if (!editingId.value) void loadOwners()
   } else {
     // Reset on close so cancel-after-edit never leaks the previous key's values.
     resetForm()
+    clearOwners()
   }
 })
 
@@ -924,6 +989,7 @@ function handleEdit(vk: VirtualKey) {
     modelIds: collectBoundModelIds(vk),
     keyType: 'auto',
     customKey: '',
+    personalOwnerId: null,
     rateLimit: vk.rateLimit ?? null,
     enabled: vk.enabled,
     cacheEnabled: vk.cacheEnabled,
@@ -976,14 +1042,24 @@ async function handleSubmit() {
       notify.success(t('virtualKeys.updateSuccess'))
       showModal.value = false
     } else {
+      // Ownership exists only on auto-generated keys, and an unset owner stays off the
+      // wire so shared-key requests keep their previous shape.
+      const personalOwnerId = formValue.value.keyType === 'auto' ? formValue.value.personalOwnerId : null
+      const ownerName = personalOwnerId
+        ? owners.value.find((user) => user.id === personalOwnerId)?.username
+        : undefined
+      const { personalOwnerId: _formOwner, ...baseForm } = formValue.value
       const result = await virtualKeyApi.create({
-        ...formValue.value,
+        ...baseForm,
+        ...(personalOwnerId ? { personalOwnerId } : {}),
         zeroTemperatureReplacement: zeroTemperaturePayload()
       })
       createdKeyValue.value = result.keyValue
       resultVirtualKey.value = result.virtualKey
       resultTitle.value = t('virtualKeys.resultTitleCreate')
-      resultMessage.value = t('virtualKeys.resultMessageCreate')
+      resultMessage.value = ownerName
+        ? t('virtualKeys.resultMessageCreatePersonal', { name: ownerName })
+        : t('virtualKeys.resultMessageCreate')
       showModal.value = false
       await ensureCurlBaseUrl()
       showKeyModal.value = true
@@ -1075,6 +1151,7 @@ const curlOriginAssumed = ref(false)
 const showRotateModal = ref(false)
 const rotating = ref(false)
 const rotatingKey = ref<VirtualKey | null>(null)
+const rotationModes = computed(() => rotatingKey.value?.personalOwnerId ? keyModes.value.filter(mode => mode.value === 'auto') : keyModes.value)
 const rotateForm = ref<{ keyType: 'auto' | 'custom'; customKey: string }>({
   keyType: 'auto',
   customKey: ''
@@ -1202,7 +1279,8 @@ onUnmounted(() => {
 .choice-row,
 .choice,
 .copy-row,
-.curl-block-head {
+.curl-block-head,
+.owner-error {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1319,6 +1397,11 @@ onUnmounted(() => {
   display: block;
   margin-top: 4px;
   color: var(--color-error);
+}
+
+.owner-error,
+.owner-error .form-error {
+  margin-top: 0;
 }
 
 .temperature-input :deep(input) {

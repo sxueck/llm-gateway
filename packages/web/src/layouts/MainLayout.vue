@@ -82,7 +82,7 @@
       </header>
 
       <main class="main">
-        <router-view />
+        <router-view v-if="authStore.token" :key="authStore.user?.id" />
       </main>
     </div>
 

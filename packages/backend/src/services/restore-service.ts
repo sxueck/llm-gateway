@@ -23,6 +23,7 @@ const RESTORABLE_TABLES = new Set([
   'providers',
   'models',
   'virtual_keys',
+  'user_virtual_keys',
   'system_config',
   'routing_configs',
   'expert_routing_configs',
@@ -39,6 +40,26 @@ interface RestoreTableData {
   table: string;
   columns: string[];
   rows: any[];
+}
+
+type OwnershipRow = Record<string, any>;
+
+function validateOwnership(users: OwnershipRow[], keys: OwnershipRow[], bindings: OwnershipRow[]): void {
+  const userIds = new Set(users.map(row => row.id));
+  const keysById = new Map(keys.map(row => [row.id, row]));
+  for (const key of keys) {
+    const owner = key.personal_owner_id;
+    if (owner != null && (typeof owner !== 'string' || !owner || !userIds.has(owner))) {
+      throw new Error('Invalid or dangling virtual_keys.personal_owner_id');
+    }
+  }
+  for (const binding of bindings) {
+    const key = keysById.get(binding.virtual_key_id);
+    if (!userIds.has(binding.user_id) || !key) throw new Error('Dangling user_virtual_keys binding');
+    if (key.personal_owner_id != null && key.personal_owner_id !== binding.user_id) {
+      throw new Error('Conflicting personal owner binding');
+    }
+  }
 }
 
 export class RestoreService {
@@ -164,6 +185,14 @@ export class RestoreService {
       // 在开始任何数据库写入前读取并校验全部恢复数据，
       // 确保后续事务阶段不会因为可提前发现的备份缺陷而中途回滚/半恢复。
       const tableData = await this.loadRestoreData(backupDir, tablesToRestore);
+      const byTable = new Map(tableData.map(data => [data.table, data]));
+      const archiveKeys = byTable.get('virtual_keys')?.rows ?? [];
+      if (!byTable.has('user_virtual_keys') && archiveKeys.some(row => row.personal_owner_id != null)) {
+        throw new Error('Personal keys require user_virtual_keys in the restore');
+      }
+      if (byTable.has('users') && byTable.has('virtual_keys')) {
+        validateOwnership(byTable.get('users')!.rows, archiveKeys, byTable.get('user_virtual_keys')?.rows ?? []);
+      }
 
       const changesMade = await this.runTransactionalRestore(restoreType, tableData);
 
@@ -243,6 +272,9 @@ export class RestoreService {
       }
 
       const columns = data.length > 0 ? Object.keys(data[0]) : [];
+      if (columns.some(col => !/^[a-z][a-z0-9_]*$/.test(col))) {
+        throw new Error(`Invalid column identifier in backup data for table ${table}`);
+      }
       for (let i = 0; i < data.length; i++) {
         const row = data[i];
         if (!row || typeof row !== 'object' || Array.isArray(row)) {
@@ -275,8 +307,48 @@ export class RestoreService {
       await connection.beginTransaction();
 
       const changesMade: Record<string, number> = {};
-      for (const { table, columns, rows } of tableData) {
-        if (restoreType === 'full') {
+      const selected = new Map(tableData.map(data => [data.table, data]));
+      const touchesOwnership = ['users', 'virtual_keys', 'user_virtual_keys'].some(table => selected.has(table));
+      if (touchesOwnership) await this.checkOwnershipRestore(connection, restoreType, selected);
+
+      // Log archives do not contain the payload table. Deleting api_requests would
+      // cascade into it; refuse the restore before changing either table.
+      if (restoreType === 'full' && selected.has('api_requests')) {
+        const [payloads] = await connection.query('SELECT request_id FROM api_request_payloads LIMIT 1 FOR UPDATE');
+        if ((payloads as unknown[]).length) throw new Error('Full log restore would discard retained request payloads');
+      }
+
+      // Quota configurations and daily usage tables reference virtual_keys with ON DELETE CASCADE
+      // and are not included in backups; refuse full virtual_keys restore if they contain data.
+      if (restoreType === 'full' && selected.has('virtual_keys')) {
+        const [quotas] = await connection.query('SELECT virtual_key_id FROM virtual_key_model_quotas LIMIT 1 FOR UPDATE');
+        if ((quotas as unknown[]).length) {
+          throw new Error('Full virtual key restore would discard retained quota configurations or usage');
+        }
+        const [dailyUsage] = await connection.query('SELECT virtual_key_id FROM virtual_key_model_daily_usage LIMIT 1 FOR UPDATE');
+        if ((dailyUsage as unknown[]).length) {
+          throw new Error('Full virtual key restore would discard retained quota configurations or usage');
+        }
+      }
+
+      // Delete children before parents. Old archives have no binding table: replacing
+      // keys must still discard target bindings, never silently retain them.
+      const deleted = new Set<string>();
+      if (restoreType === 'full') {
+        for (const table of ['user_virtual_keys', 'virtual_keys', 'users']) {
+          if (selected.has(table) || (table === 'user_virtual_keys' && selected.has('virtual_keys'))) {
+            await connection.query(`DELETE FROM \`${table}\``);
+            deleted.add(table);
+          }
+        }
+      }
+      // Canonical order puts users/providers/models before keys and logs after keys.
+      for (const table of RESTORABLE_TABLES) {
+        const data = selected.get(table);
+        if (!data) continue;
+        const { rows } = data;
+        const columns = table === 'api_requests' ? data.columns.filter(col => col !== 'total_tokens') : data.columns;
+        if (restoreType === 'full' && !deleted.has(table)) {
           await connection.query(`DELETE FROM \`${table}\``);
         }
 
@@ -307,6 +379,54 @@ export class RestoreService {
     } finally {
       connection.release();
     }
+  }
+
+  private async checkOwnershipRestore(
+    connection: PoolConnection,
+    restoreType: 'full' | 'partial',
+    selected: Map<string, RestoreTableData>,
+  ): Promise<void> {
+    // Lock the same rows used for the projection until commit; no check/write gap.
+    const [userRows] = await connection.query('SELECT id FROM users FOR UPDATE');
+    const [keyRows] = await connection.query('SELECT id, personal_owner_id FROM virtual_keys FOR UPDATE');
+    const [bindingRows] = await connection.query('SELECT user_id, virtual_key_id FROM user_virtual_keys FOR UPDATE');
+    const users = userRows as OwnershipRow[];
+    const keys = keyRows as OwnershipRow[];
+    const bindings = bindingRows as OwnershipRow[];
+    const incomingKeys = selected.get('virtual_keys')?.rows ?? [];
+    const existingKeys = new Map(keys.map(row => [String(row.id).toLowerCase(), row]));
+    for (const key of incomingKeys) {
+      const old = existingKeys.get(String(key.id).toLowerCase());
+      if (old && (old.personal_owner_id ?? null) !== (key.personal_owner_id ?? null)) {
+        throw new Error('Cannot change immutable personal owner during restore');
+      }
+    }
+    if (restoreType === 'partial' && (keys.some(row => row.personal_owner_id != null) || incomingKeys.some(row => row.personal_owner_id != null))) {
+      throw new Error('Partial restore involving personal ownership cannot be verified safely');
+    }
+    if (restoreType === 'full' && selected.has('users') && !selected.has('virtual_keys') && keys.some(row => row.personal_owner_id != null)) {
+      throw new Error('Restoring users without personal keys could remove their owner');
+    }
+    if (restoreType === 'partial' && selected.has('virtual_keys')) {
+      const ids = new Set(incomingKeys.map(row => row.id));
+      const incomingBindings = new Set((selected.get('user_virtual_keys')?.rows ?? []).map(row => JSON.stringify([row.user_id, row.virtual_key_id])));
+      if (bindings.some(row => ids.has(row.virtual_key_id) && !incomingBindings.has(JSON.stringify([row.user_id, row.virtual_key_id])))) {
+        throw new Error('Partial key restore would retain bindings not present in the restore');
+      }
+    }
+    const project = (name: string, current: OwnershipRow[], identity: (row: OwnershipRow) => string): OwnershipRow[] => {
+      const data = selected.get(name);
+      if (!data) return name === 'user_virtual_keys' && restoreType === 'full' && selected.has('virtual_keys') ? [] : current;
+      if (restoreType === 'full') return data.rows;
+      const merged = new Map(current.map(row => [identity(row), row]));
+      for (const row of data.rows) merged.set(identity(row), { ...merged.get(identity(row)), ...row });
+      return [...merged.values()];
+    };
+    validateOwnership(
+      project('users', users, row => row.id),
+      project('virtual_keys', keys, row => row.id),
+      project('user_virtual_keys', bindings, row => JSON.stringify([row.user_id, row.virtual_key_id])),
+    );
   }
 
   private async insertData(

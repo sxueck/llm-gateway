@@ -32,6 +32,7 @@ import { alertRoutes } from "./routes/alerts.js";
 import { agentMetricsRoutes } from "./routes/agent-metrics.js";
 import { playgroundRoutes } from "./routes/playground.js";
 import { publicConfigRoutes } from "./routes/public-config.js";
+import { healthProbeRoutes } from "./routes/health-probe.js";
 import { proxyRoutes } from "./routes/proxy.js";
 import { anthropicRoutes } from "./routes/anthropic/index.js";
 import { openaiRoutes } from "./routes/openai.js";
@@ -286,8 +287,10 @@ fastify.addHook("onRequest", (_request, _reply, done) => {
   runWithQuotaContext(done);
 });
 
-fastify.get("/health", async () => {
-  return { status: "ok", timestamp: Date.now() };
+let shuttingDown = false;
+
+await fastify.register(healthProbeRoutes, {
+  isShuttingDown: () => shuttingDown,
 });
 
 await fastify.register(proxyRoutes);
@@ -541,6 +544,7 @@ try {
 }
 
 const gracefulShutdown = async (signal: string) => {
+  shuttingDown = true;
   memoryLogger.info(`收到 ${signal} 信号，开始优雅关闭...`, "System");
 
   try {

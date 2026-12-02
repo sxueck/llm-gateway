@@ -35,8 +35,11 @@ axiosInstance.interceptors.response.use(
     return response.data;
   },
   (error: AxiosError<{ error: unknown }>) => {
-    if (error.response?.status === 401) {
-      const authStore = useAuthStore();
+    const authStore = useAuthStore();
+    // An expired response from the previous login must not log out the new account.
+    if (error.response?.status === 401 && authStore.token &&
+        error.config?.headers?.Authorization === `Bearer ${authStore.token}` &&
+        localStorage.getItem('token') === authStore.token) {
       const path = router.currentRoute.value.path;
       authStore.logout();
       if (path !== '/login' && path !== '/register') {

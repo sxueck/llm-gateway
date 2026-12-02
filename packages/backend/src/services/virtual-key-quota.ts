@@ -2,10 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { PoolConnection } from "mysql2/promise";
 import {
+  modelDb,
   virtualKeyModelQuotaDb,
   virtualKeyModelUsageDb,
 } from "../db/index.js";
 import type {
+  BoundQuotaUsageRow,
   VirtualKeyModelUsageDelta,
   VirtualKeyModelUsageTotals,
   VirtualKeyQuotaPeriod,
@@ -16,6 +18,7 @@ import {
 } from "../db/utils/time-buckets.js";
 import { gatewayTimezone } from "./gateway-timezone.js";
 import { memoryLogger } from "./logger.js";
+import { getModelIdsFromVirtualKey } from "../utils/virtual-key-models.js";
 
 const TOKENS_PER_M = 1_000_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -53,6 +56,26 @@ export interface VirtualKeyQuotaEntry {
   weeklyLimitMillions: number | null;
   weeklyUsedTokens: number;
   weeklyRequestCount: number;
+}
+
+type QuotaPeriodBalance = { limitTokens: number; remainingTokens: number | null } | null;
+
+interface UserQuotaBalance {
+  virtualKeyId: string;
+  virtualKeyName: string;
+  enabled: boolean;
+  model: string | null;
+  daily: QuotaPeriodBalance;
+  weekly: QuotaPeriodBalance;
+}
+
+function quotaPeriodBalance(limitMillions: number | null, usedTokens: number | null): QuotaPeriodBalance {
+  const limitTokens = Math.round((limitMillions ?? 0) * TOKENS_PER_M);
+  if (limitTokens <= 0) return null;
+  return {
+    limitTokens,
+    remainingTokens: usedTokens === null ? null : Math.max(0, limitTokens - Math.max(0, usedTokens)),
+  };
 }
 
 interface DayCell {
@@ -558,6 +581,46 @@ class VirtualKeyQuotaService {
       });
     }
     return entries.sort((a, b) => b.usedTokens - a.usedTokens);
+  }
+
+  /** Personal read-only view. Use committed counters without triggering a flush. */
+  async getBalancesForUser(userId: string, now = Date.now()): Promise<UserQuotaBalance[]> {
+    const today = getDateKey(now);
+    const rows = await virtualKeyModelQuotaDb.getBoundQuotaUsage(userId, today, weekDates(today)[0]);
+    const groups = new Map<string, { ids: string[]; rows: BoundQuotaUsageRow[] }>();
+    const allIds = new Set<string>();
+    for (const row of rows) {
+      let group = groups.get(row.virtualKeyId);
+      if (!group) {
+        const ids = getModelIdsFromVirtualKey(row);
+        group = { ids, rows: [] };
+        groups.set(row.virtualKeyId, group);
+        for (const id of ids) allIds.add(id);
+      }
+      group.rows.push(row);
+    }
+    const namesById = new Map((await modelDb.getEnabledNamesByIds([...allIds])).map(model => [model.id, model.name]));
+    return [...groups.values()].flatMap<UserQuotaBalance>(({ ids, rows: entries }) => {
+      const [key] = entries;
+      const base = { virtualKeyId: key.virtualKeyId, virtualKeyName: key.virtualKeyName, enabled: key.enabled };
+      const available = new Set(ids.flatMap(id => {
+        const name = namesById.get(id);
+        return name ? [name] : [];
+      }));
+      const balances = entries.flatMap(row => {
+        if (row.model === null) return [];
+        available.delete(row.model);
+        return [{
+          ...base, model: row.model,
+          daily: quotaPeriodBalance(row.limitMillions, row.usedDailyTokens),
+          weekly: quotaPeriodBalance(row.weeklyLimitMillions, row.usedWeeklyTokens),
+        }];
+      });
+      if (balances.length || available.size) {
+        return [...balances, ...[...available].map(model => ({ ...base, model, daily: null, weekly: null }))];
+      }
+      return [{ ...base, model: null, daily: null, weekly: null }];
+    });
   }
 
   /** Advance just one quota baseline without deleting the underlying usage. */

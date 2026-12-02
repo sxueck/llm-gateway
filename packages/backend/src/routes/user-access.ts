@@ -1,10 +1,16 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { userDb, virtualKeyDb } from '../db/index.js';
-import { userVirtualKeyRepository } from '../db/repositories/user-virtual-key.repository.js';
+import { userDb, virtualKeyDb, virtualKeyModelQuotaDb } from '../db/index.js';
+import type { VirtualKeyModelQuotaRow } from '../db/repositories/virtual-key-quota.repository.js';
+import {
+  InvalidVirtualKeyBindingError,
+  PersonalKeyBindingError,
+  userVirtualKeyRepository,
+} from '../db/repositories/user-virtual-key.repository.js';
 import { userApiRequestRepository } from '../db/repositories/user-api-request.repository.js';
 import { requireAdmin } from '../services/admin-authorization.js';
 import { memoryLogger } from '../services/logger.js';
+import { virtualKeyQuota } from '../services/virtual-key-quota.js';
 import { VirtualKey } from '../types/index.js';
 
 const apiRequestsQuerySchema = z.object({
@@ -39,6 +45,12 @@ function notFound(param: string, message: string) {
 // Zod .parse 抛错若不就地收敛会撞上全局 error handler 的 500 分支；与
 // virtual-keys.ts 同款插件级 handler，让校验失败以 400 信封返回。
 function zodErrorHandler(error: any, request: any, reply: any) {
+  if (error instanceof PersonalKeyBindingError) {
+    return reply.code(409).send({ error: { message: error.message, type: 'invalid_request_error', param: 'virtualKeyIds', code: error.code } });
+  }
+  if (error instanceof InvalidVirtualKeyBindingError) {
+    return reply.code(400).send({ error: { message: error.message, type: 'invalid_request_error', param: 'virtualKeyIds', code: error.code } });
+  }
   if (error instanceof z.ZodError) {
     const [issue] = error.issues;
     return reply.code(400).send({
@@ -87,11 +99,7 @@ function serializeVirtualKey(vk: BoundVirtualKey, includePlaintext: boolean) {
     createdAt: vk.created_at,
     updatedAt: vk.updated_at,
   };
-  return includePlaintext ? { ...base, keyValue: vk.key_value } : base;
-}
-
-function emptyApiRequestPage(page: number, pageSize: number) {
-  return { data: [], total: 0, page, pageSize, totalPages: 0 };
+  return includePlaintext ? { ...base, keyValue: vk.key_value, historyScope: vk.personal_owner_id == null ? 'shared' : 'personal' } : base;
 }
 
 export async function userAccessRoutes(fastify: FastifyInstance) {
@@ -105,58 +113,68 @@ export async function userAccessRoutes(fastify: FastifyInstance) {
   // 绑定密钥列表（含明文）。disable_logging=1 的密钥也会列出（绑定是管理员
   // 的显式决定），但它的请求历史按密钥自身口径对普通用户不可见。
   fastify.get('/virtual-keys', async (request) => {
-    const keys = await userVirtualKeyRepository.getVirtualKeysByUserId(
-      request.user.userId,
-    );
-    return { virtualKeys: keys.map((vk) => serializeVirtualKey(vk, true)) };
+    const userId = request.user.userId;
+    const [keys, limits] = await Promise.all([
+      userVirtualKeyRepository.getVirtualKeysByUserId(userId),
+      virtualKeyModelQuotaDb.getLimitsForBoundUser(userId),
+    ]);
+    const limitsByKey = new Map<string, Omit<VirtualKeyModelQuotaRow, 'virtualKeyId'>[]>();
+    for (const { virtualKeyId, model, limitMillions, weeklyLimitMillions } of limits) {
+      const entries = limitsByKey.get(virtualKeyId) ?? [];
+      entries.push({ model, limitMillions, weeklyLimitMillions });
+      limitsByKey.set(virtualKeyId, entries);
+    }
+    return {
+      virtualKeys: keys.map((vk) => ({ ...serializeVirtualKey(vk, true), modelQuotas: limitsByKey.get(vk.id) ?? [] })),
+    };
   });
 
-  // 绑定密钥的请求历史（全部留存期内明细；历史汇总表只存聚合，不在此口径内）。
+  fastify.get('/quota-balances', async (request) => ({
+    balances: await virtualKeyQuota.getBalancesForUser(request.user.userId),
+  }));
+
+  fastify.get('/stats', (request) => {
+    const { includeUsage } = z.object({ includeUsage: z.enum(['true', 'false']).optional() }).parse(request.query ?? {});
+    return userApiRequestRepository.getStatsForUser(request.user.userId, undefined, includeUsage === 'true');
+  });
+
   fastify.get('/api-requests', async (request) => {
-    const query = apiRequestsQuerySchema.parse(request.query ?? {});
-    const boundIds = await userVirtualKeyRepository.listVirtualKeyIdsByUser(
-      request.user.userId,
-    );
-    if (boundIds.length === 0) {
-      return emptyApiRequestPage(query.page, query.pageSize);
-    }
-
-    // 客户端传入的 virtualKeyId 只有落在绑定集合内才生效；集合外的值返回
-    // 空页而不是 403/404，避免用它探测任意密钥 ID 的绑定关系。
-    if (query.virtualKeyId && !boundIds.includes(query.virtualKeyId)) {
-      return emptyApiRequestPage(query.page, query.pageSize);
-    }
-    const scope = query.virtualKeyId ? [query.virtualKeyId] : boundIds;
-
-    return await userApiRequestRepository.listForVirtualKeys({
-      virtualKeyIds: scope,
-      limit: query.pageSize,
-      offset: (query.page - 1) * query.pageSize,
-      startTime: query.startTime,
-      endTime: query.endTime,
-      status: query.status,
-      model: query.model,
+    const { page, pageSize, ...filters } = apiRequestsQuerySchema.parse(request.query ?? {});
+    return userApiRequestRepository.listForUser({
+      ...filters, userId: request.user.userId, limit: pageSize, offset: (page - 1) * pageSize,
     });
   });
 
-  // 单条详情：未绑定 / 不存在 / 空绑定共用同一 404，防越权探测。
   fastify.get('/api-requests/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const boundIds = await userVirtualKeyRepository.listVirtualKeyIdsByUser(
-      request.user.userId,
-    );
-    if (boundIds.length === 0) {
-      return reply.code(404).send(notFound('id', '请求记录不存在'));
-    }
-
-    const detail = await userApiRequestRepository.getByIdForVirtualKeys(
-      id,
-      boundIds,
-    );
+    const detail = await userApiRequestRepository.getByIdForUser(id, request.user.userId);
     if (!detail) {
       return reply.code(404).send(notFound('id', '请求记录不存在'));
     }
     return detail;
+  });
+
+  // 取证上下文（正文 / IP / 会话标识）：用户明确授权仅对“自己的请求”开放，授权与
+  // 上面的元数据详情完全同一份 SQL scope；响应带 no-store（见 onSend）。
+  fastify.get('/api-requests/:id/context', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const context = await userApiRequestRepository.getContextForUser(id, request.user.userId);
+    if (!context) {
+      return reply.code(404).send(notFound('id', '请求记录不存在'));
+    }
+    request.log.info({ userId: request.user.userId, apiRequestId: id }, 'Personal request context read');
+    return context;
+  });
+
+  // 会话回放：响应形态与管理端 /api-requests/:id/session 一致，锚点与候选序列
+  // 都经过同一份 scope + 同密钥过滤；不可见与不存在同为 404。
+  fastify.get('/api-requests/:id/session', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const session = await userApiRequestRepository.getSessionForUser(id, request.user.userId);
+    if (!session) {
+      return reply.code(404).send(notFound('id', '请求记录不存在'));
+    }
+    return session;
   });
 }
 
@@ -232,13 +250,13 @@ export async function userAccessAdminRoutes(fastify: FastifyInstance) {
     }
 
     const result = await userVirtualKeyRepository.bind(
-      body.userId,
+      user.id,
       body.virtualKeyIds,
     );
 
     const operator = request.user.username;
     memoryLogger.info(
-      `用户 ${user.username}(${body.userId}) 绑定虚拟密钥: 新增 ${result.bound.length} 个${
+      `用户 ${user.username}(${user.id}) 绑定虚拟密钥: 新增 ${result.bound.length} 个${
         result.alreadyBound.length > 0
           ? `，已绑定 ${result.alreadyBound.length} 个（幂等跳过）`
           : ''
@@ -247,7 +265,7 @@ export async function userAccessAdminRoutes(fastify: FastifyInstance) {
     );
 
     return {
-      userId: body.userId,
+      userId: user.id,
       bound: result.bound,
       alreadyBound: result.alreadyBound,
     };

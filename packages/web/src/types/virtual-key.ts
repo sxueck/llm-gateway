@@ -17,6 +17,8 @@ export interface VirtualKeyFormValue {
   /** null = 未设置替换值 */
   zeroTemperatureReplacement: number | null;
   piiProtectionEnabled: boolean;
+  /** 专属用户 ID；null = 共享密钥。仅在创建自动生成密钥时可选，编辑既有密钥时始终为 null */
+  personalOwnerId: string | null;
 }
 
 export function createDefaultVirtualKeyForm(): VirtualKeyFormValue {
@@ -25,6 +27,7 @@ export function createDefaultVirtualKeyForm(): VirtualKeyFormValue {
     modelIds: [],
     keyType: 'auto',
     customKey: '',
+    personalOwnerId: null,
     rateLimit: null,
     enabled: true,
     cacheEnabled: false,

@@ -43,6 +43,7 @@ function makeVirtualKey(overrides: Partial<VirtualKey> = {}): VirtualKey {
     zero_temperature_replacement: null,
     pii_protection_enabled: 0,
     context_normalization_enabled: 0,
+    personal_owner_id: null,
     created_at: 1_700_000_000_000,
     updated_at: 1_700_000_000_000,
     ...overrides,

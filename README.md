@@ -64,6 +64,7 @@ OpenAI 兼容客户端的 Base URL 填 `http://localhost:13030/v1`，API Key 填
 | 任务 | 指南 |
 | --- | --- |
 | 部署与运维 | [Docker 部署](docs/docker-deployment.md) · [源码运行与构建](docs/source-installation.md) · [环境变量](docs/environment-variables.md) · [数据库升级](docs/database-v2-upgrade.md) |
+| 开通普通用户工作区 | [专属密钥、个人用量与请求诊断](docs/personal-workspace.md) |
 | 管理虚拟密钥额度 | [额度查询与手动清零](docs/quota-summary-api.md) |
 | 配置模型路由 | [负载均衡与故障转移](docs/load-balancing-modes.md) · [Jev 专家路由配置](docs/environment-variables.md#jev-专家路由) |
 | 接入 API | [Anthropic Messages](docs/anthropic-api.md) · [Agent Search 代码检索](docs/agent-search-api.md) |

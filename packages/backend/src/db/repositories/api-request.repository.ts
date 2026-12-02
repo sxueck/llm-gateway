@@ -19,12 +19,17 @@ import {
   type OpsFilters,
 } from "./ops-metrics.repository.js";
 import {
-  SESSION_GAP_MS,
   SESSION_MAX_REQUESTS,
   SESSION_SCAN_LIMIT,
   SESSION_HEURISTIC_LOOKBACK_MS,
   SESSION_HEURISTIC_LOOKAHEAD_MS,
 } from "../utils/session.js";
+import {
+  buildExplicitSession,
+  buildHeuristicSession,
+  type ApiRequestSession,
+  type ApiRequestSessionEntry,
+} from "../utils/session-grouping.js";
 
 function getDisableLoggingCondition(): string {
   return "(ar.virtual_key_id IS NULL OR vk.id IS NULL OR vk.disable_logging IS NULL OR vk.disable_logging = 0)";
@@ -787,19 +792,11 @@ export const apiRequestRepository = {
    * 启发式口径的天花板：同 NAT/共享 IP 会被并成一个会话，客户端换 IP 会断开；
    * 会话开头超出 24h 回溯窗口或扫描上限时如实标记 truncated。`anchorIndex`
    * 为 -1 表示锚点不在返回序列里（会话超过 SESSION_MAX_REQUESTS 或扫描上限）。
+   *
+   * 切段与截断的纯逻辑在 utils/session-grouping.ts，与个人端 getSessionForUser
+   * 共用；这里只负责本端的授权 WHERE（disable_logging 口径）与候选 SQL。
    */
-  async getSession(id: string): Promise<{
-    sessionId: string | null;
-    strategy: "explicit" | "heuristic";
-    requests: Array<{
-      id: string;
-      created_at: number;
-      model: string | null;
-      status: string;
-    }>;
-    anchorIndex: number;
-    truncated: boolean;
-  } | undefined> {
+  async getSession(id: string): Promise<ApiRequestSession | undefined> {
     const pool = getDatabase();
     const conn = await pool.getConnection();
     try {
@@ -814,16 +811,6 @@ export const apiRequestRepository = {
       const anchor = (anchorRows as any[])[0];
       if (!anchor) return undefined;
 
-      const withTruncation = (rows: any[]) => {
-        const truncated = rows.length > SESSION_MAX_REQUESTS;
-        const requests = rows.slice(0, SESSION_MAX_REQUESTS);
-        return {
-          requests,
-          truncated,
-          anchorIndex: requests.findIndex((row) => row.id === id),
-        };
-      };
-
       if (anchor.session_id) {
         // 会话标识由客户端提供，可能撞值：限定同密钥并套用 disable_logging 口径，
         // 不把其他密钥（或已禁止日志的密钥）的记录混进同一序列。
@@ -837,11 +824,11 @@ export const apiRequestRepository = {
            LIMIT ?`,
           [anchor.session_id, anchor.virtual_key_id, SESSION_MAX_REQUESTS + 1],
         );
-        return {
-          sessionId: anchor.session_id,
-          strategy: "explicit" as const,
-          ...withTruncation(rows as any[]),
-        };
+        return buildExplicitSession(
+          rows as ApiRequestSessionEntry[],
+          id,
+          anchor.session_id,
+        );
       }
 
       // `<=>` 是 MySQL 的空值安全等号：ip 为 NULL（早期未采集）的行仍需同组。
@@ -863,46 +850,8 @@ export const apiRequestRepository = {
         ],
       );
 
-      // 按 gap 切段后取包含锚点的那一段（升序，保留会话开头）。
-      const scanned = rows as any[];
-      const anchorPosition = scanned.findIndex((row) => row.id === id);
-      if (anchorPosition === -1) {
-        // 窗口内锚点之前已有多于 SESSION_SCAN_LIMIT 条请求，扫描被截断，
-        // 分段不可重建；如实返回空序列，不把扫描到的旧段误当会话开头。
-        return {
-          sessionId: null,
-          strategy: "heuristic" as const,
-          requests: [],
-          anchorIndex: -1,
-          truncated: true,
-        };
-      }
-      let run: any[] = [];
-      for (let index = 0; index <= anchorPosition; index += 1) {
-        const row = scanned[index];
-        if (run.length > 0 && row.created_at - run[run.length - 1].created_at > SESSION_GAP_MS) {
-          run = [];
-        }
-        run.push(row);
-      }
-      // 向后延伸同一段（锚点后面的请求属于同一会话，直到出现 gap）。
-      for (let index = anchorPosition + 1; index < scanned.length; index += 1) {
-        const row = scanned[index];
-        const previous = scanned[index - 1];
-        if (row.created_at - previous.created_at > SESSION_GAP_MS) break;
-        run.push(row);
-      }
-
-      const result = withTruncation(run);
-      // 会话起点顶到扫描窗口边界：真实开头可能在 24h 回溯窗口之外，如实标记。
-      if (result.requests.length > 0 && result.requests[0].id === scanned[0].id) {
-        result.truncated = true;
-      }
-      return {
-        sessionId: null,
-        strategy: "heuristic" as const,
-        ...result,
-      };
+      // 按 gap 切段后取包含锚点的那一段（升序，保留会话开头）：纯逻辑与个人端共用。
+      return buildHeuristicSession(rows as ApiRequestSessionEntry[], id);
     } finally {
       conn.release();
     }
