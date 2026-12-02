@@ -1,5 +1,20 @@
 <template>
   <main class="auth-page" :class="{ 'is-login-success': loginSucceeded }">
+    <div class="auth-ambient" aria-hidden="true">
+      <div class="auth-ambient__orb auth-ambient__orb--tl" />
+      <div class="auth-ambient__orb auth-ambient__orb--br" />
+      <svg class="auth-ambient__ripples" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" fill="none">
+        <circle cx="960" cy="180" r="140" stroke="currentColor" stroke-width="0.75" opacity="0.55" />
+        <circle cx="960" cy="180" r="240" stroke="currentColor" stroke-width="0.75" opacity="0.4" />
+        <circle cx="960" cy="180" r="350" stroke="currentColor" stroke-width="0.75" opacity="0.26" />
+        <circle cx="960" cy="180" r="470" stroke="currentColor" stroke-width="0.75" opacity="0.14" />
+      </svg>
+    </div>
+
+    <div class="auth-topbar">
+      <LanguageSwitcher />
+    </div>
+
     <div class="auth-container">
       <div class="auth-brand">
         <p class="brand-name">{{ t('layout.appName') }}</p>
@@ -49,6 +64,7 @@
               />
               <Button
                 type="button"
+                class="auth-password__toggle"
                 severity="secondary"
                 variant="text"
                 :aria-label="t('auth.showPassword', 'Show password')"
@@ -80,6 +96,8 @@
           </div>
         </form>
       </Panel>
+
+      <p class="auth-footer">{{ t('auth.footer') }}</p>
     </div>
   </main>
 </template>
@@ -96,6 +114,7 @@ import { useSystemConfig } from '@/composables/useSystemConfig'
 import { useNotify } from '@/composables/useNotify'
 import PageHeader from '@/components/PageHeader.vue'
 import Panel from '@/components/ui/Panel.vue'
+import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 
 const router = useRouter()
 const notify = useNotify()

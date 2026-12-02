@@ -9,6 +9,7 @@ vi.mock('@/composables/useSystemConfig', () => ({ useSystemConfig: () => ({ allo
 vi.mock('@/composables/useNotify', () => ({
   useNotify: () => ({ success: mocks.success, error: mocks.error }),
 }))
+vi.mock('@/components/LanguageSwitcher.vue', () => ({ default: {} }))
 
 import LoginView from './LoginView.vue'
 
