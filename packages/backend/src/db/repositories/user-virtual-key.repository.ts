@@ -190,17 +190,4 @@ export const userVirtualKeyRepository = {
     }
   },
 
-  async isBound(userId: string, virtualKeyId: string): Promise<boolean> {
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
-    try {
-      const [rows] = await conn.query(
-        'SELECT 1 AS bound FROM user_virtual_keys WHERE user_id = ? AND virtual_key_id = ? LIMIT 1',
-        [userId, virtualKeyId],
-      );
-      return (rows as unknown[]).length > 0;
-    } finally {
-      conn.release();
-    }
-  },
 };

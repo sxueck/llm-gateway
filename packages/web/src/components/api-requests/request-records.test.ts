@@ -24,7 +24,7 @@ const request: ApiRequest = {
   id: 'request-1', model: 'sample-model', status: 'success', response_time: 123, tffb_ms: 31,
   created_at: 1_700_000_000_000, provider_id: 'provider-1', provider_name: 'sample-provider',
   virtual_key_id: 'key-1', virtual_key_name: 'sample-virtual-key', session_id: 'sample-session',
-  ip: '192.0.2.80', user_agent: 'sample-ua', request_body: '{"content":"request-payload"}',
+  ip: '192.0.2.80', user_agent: 'sample-ua', request_body: '{"messages":[{"role":"user","content":"request-payload"}]}',
   response_body: '{"content":"response-payload"}', error_message: null, prompt_tokens: 4,
   completion_tokens: 5, total_tokens: 9, cached_tokens: 0, cache_hit: 0,
   compression_original_tokens: 16, compression_saved_tokens: 7, request_type: 'chat',
@@ -40,7 +40,7 @@ async function render(component: () => ReturnType<typeof h>) {
 const tableProps = { requests: [request], loading: false, page: 1, pageSize: 20, total: 1 }
 
 describe('shared request records', () => {
-  it('gives both table audiences a keyboard-accessible way to open details without showing admin columns to personal users', async () => {
+  it('opens details from the request time without showing request IDs or previews in either table', async () => {
     const personal = await render(() => h(RequestTable, tableProps))
     const admin = await render(() => h(RequestTable, { ...tableProps, admin: true }))
     for (const html of [personal, admin]) {
@@ -48,11 +48,14 @@ describe('shared request records', () => {
       expect(html).toContain('sample-virtual-key')
       expect(html).toContain('apiRequests.colCacheRate')
       expect(html).toContain('0%')
-      expect(html).toContain('aria-label="apiRequests.requestDetail request-1"')
+      expect(html).toMatch(/<button[^>]*aria-label="apiRequests\.requestDetail 1700000000000"[^>]*>1700000000000<\/button>/)
+      expect(html).not.toContain('apiRequests.requestId')
+      expect(html).not.toContain('apiRequests.requestPreview')
+      expect(html).not.toContain('request-payload')
       expect(html).not.toContain('apiRequests.colSession')
       expect(html).not.toContain('sample-session')
     }
-    for (const label of ['apiRequests.requestId', 'apiRequests.colProvider', 'apiRequests.tffb', 'apiRequests.saved']) {
+    for (const label of ['apiRequests.colProvider', 'apiRequests.tffb', 'apiRequests.saved']) {
       expect(admin).toContain(label)
       expect(personal).not.toContain(label)
     }
@@ -82,6 +85,10 @@ describe('shared request records', () => {
     const personal = await render(() => h(RequestDetailDrawer, { request: cachedRequest, visible: true }, slots))
     const admin = await render(() => h(RequestDetailDrawer, { request: cachedRequest, visible: true, admin: true }, slots))
     for (const html of [personal, admin]) {
+      expect(html).toContain('apiRequests.requestId')
+      expect(html).toContain(request.id)
+      expect(html).toContain('apiRequests.requestPreview')
+      expect(html).toContain('apiRequests.requestBody')
       expect(html).toContain('request-payload')
       expect(html).toContain('response-payload')
       expect(html).toContain('sample-virtual-key')

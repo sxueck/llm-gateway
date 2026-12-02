@@ -120,7 +120,7 @@
                   />
                 </div>
                 <div class="event-column">
-                  <div class="event-column-title">{{ t('apiGuide.requestBody') }}</div>
+                  <div class="event-column-title">{{ t('apiRequests.requestBody') }}</div>
                   <CodeBlock
                     :code="formatJson(event.requestBody)"
                     language="json"

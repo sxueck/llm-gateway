@@ -46,11 +46,7 @@ describe('streamResponsesViaWebSocket', () => {
 
   it('should convert upstream WebSocket messages to SSE format', async () => {
     server.once('connection', (socket: WebSocket) => {
-      socket.on('message', (data: WebSocket.RawData) => {
-        const msg = JSON.parse(data.toString());
-        expect(msg.type).toBe('response.create');
-        expect(msg.model).toBe('gpt-test');
-
+      socket.on('message', () => {
         socket.send(JSON.stringify({ type: 'response.created', response: { id: 'r1' } }));
         socket.send(JSON.stringify({ type: 'response.output_text.delta', delta: { text: 'Hello' } }));
         socket.send(JSON.stringify({

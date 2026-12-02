@@ -76,6 +76,9 @@
           <DescriptionItem v-if="admin && request.user_agent" :label="t('apiRequests.detailClient')" wide>
             <span class="detail__ua">{{ request.user_agent }}</span>
           </DescriptionItem>
+          <DescriptionItem :label="t('apiRequests.requestPreview')" wide>
+            <span class="cell-text detail__preview">{{ getRequestPreview(request) }}</span>
+          </DescriptionItem>
         </DescriptionList>
       </Panel>
 
@@ -108,7 +111,7 @@ import DescriptionItem from '@/components/ui/DescriptionItem.vue'
 import DescriptionList from '@/components/ui/DescriptionList.vue'
 import Panel from '@/components/ui/Panel.vue'
 import { formatJson, formatTimestamp } from '@/utils/common'
-import { formatCacheRate, formatMs, formatTokens, getRequestCacheRate, getRequestCachedTokens, getRequestParams, getRequestTokens } from '@/utils/api-request-display'
+import { formatCacheRate, formatMs, formatTokens, getRequestCacheRate, getRequestCachedTokens, getRequestParams, getRequestPreview, getRequestTokens } from '@/utils/api-request-display'
 
 const visible = defineModel<boolean>('visible', { required: true })
 const props = defineProps<{ request: ApiRequest | null; admin?: boolean; busy?: boolean }>()
@@ -160,6 +163,11 @@ const truncatedError = computed(() => {
 
 .detail__ua {
   font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.detail__preview {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

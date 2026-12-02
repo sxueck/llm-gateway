@@ -28,17 +28,6 @@ export const expertRoutingConfigRepository = {
     }
   },
 
-  async getEnabled() {
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
-    try {
-      const [rows] = await conn.query('SELECT * FROM expert_routing_configs WHERE enabled = 1 ORDER BY created_at DESC');
-      return rows;
-    } finally {
-      conn.release();
-    }
-  },
-
   async create(data: {
     id: string;
     name: string;

@@ -8,6 +8,7 @@
 .stats-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--color-edge);
@@ -18,7 +19,8 @@
 .stats-strip > :slotted(*) {
   min-width: 0;
   background: var(--color-surface);
-  box-shadow: 1px 0 0 var(--color-line), 0 1px 0 var(--color-line);
+  /* Paint in the gap without tinting any unfilled grid cells. */
+  box-shadow: 0 0 0 1px var(--color-line);
 }
 
 @media (max-width: 900px) {

@@ -66,7 +66,7 @@ describe('apiRequestRepository.getStats', () => {
   it('combines summary and detail segments via effective-time columns', async () => {
     mocks.connection.query
       .mockResolvedValueOnce([
-        [row({ total_effective_time: 9000, effective_time_count: 3, legacy_token_semantics: 1 })],
+        [row({ total_effective_time: 9000, effective_time_count: 3 })],
       ])
       .mockResolvedValueOnce([
         [row({ total_effective_time: 4000, effective_time_count: 2 })],
@@ -78,15 +78,7 @@ describe('apiRequestRepository.getStats', () => {
     });
 
     expect(stats.avgResponseTime).toBe(2600);
-    expect(stats.legacyTokenSemantics).toBe(false);
-    expect(String(mocks.connection.query.mock.calls[0][0])).not.toContain('schema_migrations');
     expect(mocks.connection.query).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not flag a period without legacy cache-hit summaries', async () => {
-    mocks.connection.query.mockResolvedValue([[row()]]);
-    const stats = await apiRequestRepository.getStats();
-    expect(stats.legacyTokenSemantics).toBe(false);
   });
 
   it('returns 0 average when no timing data exists', async () => {

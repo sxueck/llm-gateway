@@ -233,7 +233,6 @@ export const apiRequestRepository = {
               ELSE s.response_time_count
             END) as effective_time_count
           FROM api_request_daily_summaries s
-          LEFT JOIN virtual_keys vk ON s.virtual_key_id = vk.id
           WHERE s.summary_date >= DATE(FROM_UNIXTIME(? / 1000) + INTERVAL 8 HOUR)
             AND s.summary_date <= DATE(FROM_UNIXTIME(? / 1000) + INTERVAL 8 HOUR)`,
           [startTime, lastSummaryDay.getTime()],
@@ -279,7 +278,6 @@ export const apiRequestRepository = {
             SUM(CASE WHEN ar.cache_hit = 1 THEN 1 ELSE 0 END) as cache_hits,
             SUM(CASE WHEN ar.cached_tokens > 0 THEN 1 ELSE 0 END) as prompt_cache_hits
           FROM api_requests ar
-          LEFT JOIN virtual_keys vk ON ar.virtual_key_id = vk.id
           WHERE ar.created_at >= ? AND ar.created_at < ?`,
           [detailStartTime, endTime],
         );
@@ -317,25 +315,6 @@ export const apiRequestRepository = {
         cacheSavedTokens: 0,
         legacyTokenSemantics: false,
       };
-    } finally {
-      conn.release();
-    }
-  },
-
-  async getByVirtualKey(virtualKeyId: string, limit: number = 100) {
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
-    try {
-      const [rows] = await conn.query(
-        `SELECT ar.*
-         FROM api_requests ar
-         LEFT JOIN virtual_keys vk ON ar.virtual_key_id = vk.id
-         WHERE ar.virtual_key_id = ? AND ${getDisableLoggingCondition()}
-         ORDER BY ar.created_at DESC
-         LIMIT ?`,
-        [virtualKeyId, limit],
-      );
-      return rows;
     } finally {
       conn.release();
     }
@@ -1412,196 +1391,6 @@ export const apiRequestRepository = {
       const result = rows as any[];
       if (result.length === 0) return 0;
       return result[0].pii_protection_count || 0;
-    } finally {
-      conn.release();
-    }
-  },
-
-  async getPerformanceMetrics(options: { startTime: number; endTime: number }) {
-    const { startTime, endTime } = options;
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
-    try {
-      const loggingCondition = getDisableLoggingCondition();
-
-      // Query aggregated data by provider_id + model
-      const [rows] = await conn.query(
-        `SELECT
-          ar.provider_id,
-          p.name as provider_name,
-          ar.model,
-          COUNT(*) as request_count,
-          SUM(CASE WHEN ar.status = 'success' THEN 1 ELSE 0 END) as success_count,
-          SUM(CASE WHEN ar.status = 'error' THEN 1 ELSE 0 END) as failure_count,
-          AVG(CASE WHEN ar.tffb_ms >= 0 THEN ar.tffb_ms END) as avg_tffb_ms,
-          COUNT(CASE WHEN ar.tffb_ms >= 0 THEN 1 END) as valid_tffb_count,
-          AVG(CASE WHEN ar.response_time > 0 THEN ar.response_time END) as avg_response_time_ms,
-          COUNT(CASE WHEN ar.response_time > 0 THEN 1 END) as valid_response_time_count,
-          AVG(CASE
-            WHEN ar.completion_tokens > 0 AND ar.response_time > 0
-            THEN CASE
-              WHEN ar.tffb_ms IS NOT NULL AND ar.tffb_ms >= 0 AND (ar.response_time - ar.tffb_ms) > 0
-                AND ar.completion_tokens / ((ar.response_time - ar.tffb_ms) / 1000.0) <= 1000
-              THEN ar.completion_tokens / ((ar.response_time - ar.tffb_ms) / 1000.0)
-              WHEN (ar.tffb_ms IS NULL OR ar.tffb_ms < 0 OR (ar.response_time - ar.tffb_ms) <= 0)
-                AND ar.completion_tokens / (ar.response_time / 1000.0) <= 1000
-              THEN ar.completion_tokens / (ar.response_time / 1000.0)
-              ELSE NULL
-            END
-            ELSE NULL
-          END) as avg_output_speed,
-          COUNT(CASE
-            WHEN ar.completion_tokens > 0 AND ar.response_time > 0
-            THEN CASE
-              WHEN ar.tffb_ms IS NOT NULL AND ar.tffb_ms >= 0 AND (ar.response_time - ar.tffb_ms) > 0
-                AND ar.completion_tokens / ((ar.response_time - ar.tffb_ms) / 1000.0) <= 1000
-              THEN 1
-              WHEN (ar.tffb_ms IS NULL OR ar.tffb_ms < 0 OR (ar.response_time - ar.tffb_ms) <= 0)
-                AND ar.completion_tokens / (ar.response_time / 1000.0) <= 1000
-              THEN 1
-              ELSE NULL
-            END
-            ELSE NULL
-          END) as valid_speed_count,
-          SUM(ar.prompt_tokens) as prompt_tokens,
-          SUM(ar.completion_tokens) as completion_tokens,
-          SUM(ar.cached_tokens) as cached_tokens,
-          SUM(ar.total_tokens) as total_tokens
-        FROM api_requests ar
-        LEFT JOIN providers p ON ar.provider_id = p.id
-        LEFT JOIN virtual_keys vk ON ar.virtual_key_id = vk.id
-        LEFT JOIN models m ON vk.model_id = m.id
-        WHERE ar.created_at >= ? AND ar.created_at < ? AND ar.model IS NOT NULL AND ${loggingCondition}
-          AND (m.is_virtual IS NULL OR m.is_virtual = 0)
-          AND (m.expert_routing_id IS NULL)
-        GROUP BY ar.provider_id, ar.model, p.name
-        ORDER BY request_count DESC`,
-        [startTime, endTime],
-      );
-
-      const items = (rows as any[]).map((row) => ({
-        providerId: row.provider_id,
-        providerName: row.provider_name || "未知供应商",
-        model: row.model,
-        requestCount: Number(row.request_count) || 0,
-        successCount: Number(row.success_count) || 0,
-        failureCount: Number(row.failure_count) || 0,
-        availability:
-          row.request_count > 0
-            ? Number(row.success_count) / Number(row.request_count)
-            : 0,
-        avgTffbMs: row.avg_tffb_ms !== null ? Number(row.avg_tffb_ms) : null,
-        validTffbCount: Number(row.valid_tffb_count) || 0,
-        avgResponseTimeMs:
-          row.avg_response_time_ms !== null
-            ? Number(row.avg_response_time_ms)
-            : null,
-        validResponseTimeCount: Number(row.valid_response_time_count) || 0,
-        avgOutputSpeed:
-          row.avg_output_speed !== null ? Number(row.avg_output_speed) : null,
-        validSpeedCount: Number(row.valid_speed_count) || 0,
-        promptTokens: Number(row.prompt_tokens) || 0,
-        completionTokens: Number(row.completion_tokens) || 0,
-        cachedTokens: Number(row.cached_tokens) || 0,
-        totalTokens: Number(row.total_tokens) || 0,
-      }));
-
-      // Calculate summary from items
-      const totalRequests = items.reduce(
-        (sum, item) => sum + item.requestCount,
-        0,
-      );
-      const successCount = items.reduce(
-        (sum, item) => sum + item.successCount,
-        0,
-      );
-      const failureCount = items.reduce(
-        (sum, item) => sum + item.failureCount,
-        0,
-      );
-
-      // Calculate overall averages (weighted by valid sample count, not request count)
-      const validTffbItems = items.filter(
-        (i) => i.avgTffbMs !== null && i.validTffbCount > 0,
-      );
-      const validResponseTimeItems = items.filter(
-        (i) => i.avgResponseTimeMs !== null && i.validResponseTimeCount > 0,
-      );
-      const validSpeedItems = items.filter(
-        (i) => i.avgOutputSpeed !== null && i.validSpeedCount > 0,
-      );
-
-      const avgTffbMs =
-        validTffbItems.length > 0
-          ? validTffbItems.reduce(
-              (sum, i) => sum + (i.avgTffbMs ?? 0) * i.validTffbCount,
-              0,
-            ) / validTffbItems.reduce((sum, i) => sum + i.validTffbCount, 0)
-          : null;
-
-      const avgResponseTimeMs =
-        validResponseTimeItems.length > 0
-          ? validResponseTimeItems.reduce(
-              (sum, i) =>
-                sum + (i.avgResponseTimeMs ?? 0) * i.validResponseTimeCount,
-              0,
-            ) /
-            validResponseTimeItems.reduce(
-              (sum, i) => sum + i.validResponseTimeCount,
-              0,
-            )
-          : null;
-
-      const avgOutputSpeed =
-        validSpeedItems.length > 0
-          ? validSpeedItems.reduce(
-              (sum, i) => sum + (i.avgOutputSpeed ?? 0) * i.validSpeedCount,
-              0,
-            ) / validSpeedItems.reduce((sum, i) => sum + i.validSpeedCount, 0)
-          : null;
-
-      // Generate filters from items (same source ensures consistency)
-      const providerMap = new Map<string, { label: string; value: string }>();
-      const modelSet = new Set<string>();
-
-      for (const item of items) {
-        const providerValue = item.providerId ?? "__unknown_provider__";
-        if (!providerMap.has(providerValue)) {
-          providerMap.set(providerValue, {
-            label: item.providerName,
-            value: providerValue,
-          });
-        }
-        modelSet.add(item.model);
-      }
-
-      const providers = Array.from(providerMap.values()).sort((a, b) =>
-        a.label.localeCompare(b.label),
-      );
-      const models = Array.from(modelSet)
-        .map((m) => ({ label: m, value: m }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-
-      return {
-        items,
-        summary: {
-          totalRequests,
-          successCount,
-          failureCount,
-          successRate: totalRequests > 0 ? successCount / totalRequests : 0,
-          avgTffbMs,
-          validTffbCount: validTffbItems.reduce(
-            (sum, i) => sum + i.validTffbCount,
-            0,
-          ),
-          avgOutputSpeed,
-          avgResponseTimeMs,
-        },
-        filters: {
-          providers,
-          models,
-        },
-      };
     } finally {
       conn.release();
     }

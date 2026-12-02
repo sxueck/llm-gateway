@@ -123,15 +123,4 @@ export const modelRepository = {
     }
   },
 
-  async countByProviderId(providerId: string): Promise<number> {
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
-    try {
-      const [rows] = await conn.query('SELECT COUNT(*) as count FROM models WHERE provider_id = ?', [providerId]);
-      const result = rows as any[];
-      return result[0].count;
-    } finally {
-      conn.release();
-    }
-  },
 };

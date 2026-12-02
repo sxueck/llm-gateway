@@ -348,31 +348,4 @@ export const expertRoutingLogRepository = {
     }
   },
 
-  async getGlobalStatistics(startTime: number) {
-    const pool = getDatabase();
-    const conn = await pool.getConnection();
-    try {
-      const [rows] = await conn.query(
-        `SELECT
-          COUNT(*) as total_requests,
-          AVG(classification_time) as avg_classification_time
-        FROM expert_routing_logs
-        WHERE created_at >= ?`,
-        [startTime]
-      );
-      const result = rows as any[];
-      if (result.length === 0) {
-        return {
-          totalRequests: 0,
-          avgClassificationTime: 0,
-        };
-      }
-      return {
-        totalRequests: result[0].total_requests || 0,
-        avgClassificationTime: Math.round(result[0].avg_classification_time || 0),
-      };
-    } finally {
-      conn.release();
-    }
-  },
 };

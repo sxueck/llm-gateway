@@ -12,8 +12,8 @@ import { appConfig } from "../../config/index.js";
  * - prompt/completion/total tokens cover cache_hit = 0 rows only;
  * - cached_tokens / cache_hit_count / prompt_cache_hit_count cover all rows;
  * - tffb validity is tffb_ms >= 0; response_time validity is > 0;
- * - output speed is the per-row speed from getPerformanceMetrics (AVG of
- *   row speeds), stored as sum + sample count.
+ * - output speed uses the same per-request samples as the ops metrics detail
+ *   queries, stored as sum + sample count.
  *
  * A bucket is aggregated only once its whole hour is sealed AND still fully
  * covered by retained detail rows (bucket start >= detail retention start),

@@ -34,9 +34,6 @@
       </div>
     </Message>
     <Message v-if="loadError && stats" severity="error">{{ loadError }}</Message>
-    <Message v-if="stats?.legacyTokenSemantics || (isTokenCardFlipped && statsAllTime?.legacyTokenSemantics)" severity="warn">
-      {{ t('dashboard.legacyTokenWarning') }}
-    </Message>
 
     <StatsStrip :aria-label="t('dashboard.signals')" :aria-busy="requestLoading">
       <div class="dashboard-kpi">

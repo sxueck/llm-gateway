@@ -174,49 +174,6 @@ export interface ThreatIpStats {
   lastUpdated: number | null;
 }
 
-export interface PerformanceMetricItem {
-  providerId: string | null;
-  providerName: string;
-  model: string;
-  requestCount: number;
-  successCount: number;
-  failureCount: number;
-  availability: number;
-  avgTffbMs: number | null;
-  avgResponseTimeMs: number | null;
-  avgOutputSpeed: number | null;
-  promptTokens: number;
-  completionTokens: number;
-  cachedTokens: number;
-  totalTokens: number;
-}
-
-export interface PerformanceMetricsSummary {
-  totalRequests: number;
-  successCount: number;
-  failureCount: number;
-  successRate: number;
-  avgTffbMs: number | null;
-  validTffbCount: number;
-  avgOutputSpeed: number | null;
-  avgResponseTimeMs: number | null;
-}
-
-export interface PerformanceMetricsFilter {
-  label: string;
-  value: string;
-}
-
-export interface PerformanceMetricsResponse {
-  period: string;
-  summary: PerformanceMetricsSummary;
-  items: PerformanceMetricItem[];
-  filters: {
-    providers: PerformanceMetricsFilter[];
-    models: PerformanceMetricsFilter[];
-  };
-}
-
 export type AgentRunStatus =
   | "queued"
   | "running"
@@ -533,7 +490,6 @@ const ADMIN_REQUEST_SOURCES_LOOKUP_PATH = adminConfigPath(
 );
 const ADMIN_ROUTING_CONFIGS_PATH = adminConfigPath("/routing-configs");
 const ADMIN_SYSTEM_SETTINGS_PATH = adminConfigPath("/system-settings");
-const ADMIN_PERFORMANCE_METRICS_PATH = adminConfigPath("/performance-metrics");
 const ADMIN_AGENT_RUNS_PATH = "/admin/agent-runs";
 const ADMIN_ROUTING_STATUS_PATH = adminConfigPath("/routing-status");
 const ADMIN_TRAFFIC_ANALYSIS_PATH = adminConfigPath("/stats/traffic-analysis");
@@ -601,10 +557,6 @@ export const configApi = {
     data: UpdateSystemSettingsRequest,
   ): Promise<DeleteResponse> {
     return request.post(ADMIN_SYSTEM_SETTINGS_PATH, data);
-  },
-
-  getPerformanceMetrics(): Promise<PerformanceMetricsResponse> {
-    return request.get(ADMIN_PERFORMANCE_METRICS_PATH);
   },
 
   getAgentRunMonitoring(params?: {

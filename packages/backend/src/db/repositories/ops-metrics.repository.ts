@@ -80,7 +80,7 @@ export function filterConditions(
   };
 }
 
-/** Per-request output speed, identical CASE to getPerformanceMetrics. */
+/** Per-request output speed; use the same sample rules as the hourly summaries. */
 const DETAIL_SPEED_SUM = `COALESCE(SUM(CASE
               WHEN ar.completion_tokens > 0 AND ar.response_time > 0
               THEN CASE

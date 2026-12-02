@@ -17,32 +17,17 @@
       :pt="{ tableContainer: { tabindex: 0, role: 'region', 'aria-label': t('apiRequests.records') } }"
       :current-page-report-template="pageReportTemplate"
       paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink RowsPerPageDropdown CurrentPageReport"
-      :table-style="admin ? 'min-width: 1320px' : 'min-width: 1040px'"
+      :table-style="admin ? 'min-width: 1200px' : 'min-width: 960px'"
       class="requests-table"
       @page="event => emit('page-change', event)"
       @row-click="onRowClick"
     >
-      <Column v-if="admin" :header="t('apiRequests.requestId')" style="min-width: 124px">
-        <template #body="{ data }">
-          <button
-            type="button"
-            class="idlink"
-            :title="data.id"
-            :aria-label="t('apiRequests.requestDetail') + ' ' + data.id"
-            @click.stop="emit('open', data.id)"
-          >
-            {{ shortId(data.id) }}
-          </button>
-        </template>
-      </Column>
       <Column field="created_at" :header="t('apiRequests.requestTime')" style="min-width: 150px">
         <template #body="{ data }">
-          <time v-if="admin" class="num">{{ formatTimestamp(data.created_at) }}</time>
           <button
-            v-else
             type="button"
-            class="idlink"
-            :aria-label="t('apiRequests.requestDetail') + ' ' + data.id"
+            class="detail-link num"
+            :aria-label="t('apiRequests.requestDetail') + ' ' + formatTimestamp(data.created_at)"
             @click.stop="emit('open', data.id)"
           >
             {{ formatTimestamp(data.created_at) }}
@@ -114,11 +99,6 @@
           </div>
         </template>
       </Column>
-      <Column :header="t('apiRequests.requestPreview')" style="min-width: 180px">
-        <template #body="{ data }">
-          <span class="cell-muted preview" :title="getRequestPreview(data)">{{ getRequestPreview(data) }}</span>
-        </template>
-      </Column>
       <template #empty>
         <div class="empty">{{ t('common.noData') }}</div>
       </template>
@@ -142,7 +122,6 @@ import {
   getRequestCacheRate,
   getRequestCachedTokens,
   getRequestParams,
-  getRequestPreview,
   getRequestTokens,
   getRequestTotalInputTokens
 } from '@/utils/api-request-display'
@@ -168,8 +147,6 @@ const { t } = useI18n()
 const pageReportTemplate = computed(() =>
   t('apiRequests.pageReport', { first: '{first}', last: '{last}', total: '{totalRecords}' })
 )
-
-const shortId = (id: string) => (id.length > 16 ? `${id.slice(0, 14)}…` : id)
 
 // ---- 模型展示：附带推理深度 ----
 const toDisplayDepth = (raw: unknown): string | null => {
@@ -283,7 +260,7 @@ function onRowClick(event: DataTableRowClickEvent) {
   color: var(--color-neutral-600);
 }
 
-.idlink {
+.detail-link {
   border: 0;
   padding: 2px 0;
   background: none;
@@ -293,12 +270,12 @@ function onRowClick(event: DataTableRowClickEvent) {
   cursor: pointer;
 }
 
-.idlink:hover {
+.detail-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.idlink:focus-visible {
+.detail-link:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
@@ -334,15 +311,6 @@ function onRowClick(event: DataTableRowClickEvent) {
 .tokens__saving {
   color: var(--color-primary);
   font-weight: 600;
-}
-
-.preview {
-  display: inline-block;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-  font-size: 12.5px;
 }
 
 .empty {

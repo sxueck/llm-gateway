@@ -57,7 +57,6 @@ const files = [
   'src/views/AlertRulesView.vue',
   'src/views/ModelsView.vue',
   'src/components/BatchModelAdder.vue',
-  'src/components/ProviderOverview.vue',
   'src/components/ModelPresetSelector.vue',
   'src/components/ModelAttributesEditor.vue',
   'src/components/ModelTester.vue',

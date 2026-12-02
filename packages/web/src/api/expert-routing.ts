@@ -338,10 +338,6 @@ export const expertRoutingApi = {
     return request.post(`/admin/expert-routing/${encodeURIComponent(id)}/simulate`, input);
   },
 
-  getBandPreview(id: string): Promise<BandPreviewResponse> {
-    return request.get(`/admin/expert-routing/${id}/bands/preview`);
-  },
-
   previewBands(
     id: string | null | undefined,
     experts: Array<Omit<ExpertTarget, "band"> & { band?: Band }>,

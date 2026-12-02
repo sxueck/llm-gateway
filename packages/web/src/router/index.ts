@@ -218,11 +218,6 @@ const router = createRouter({
           }),
         },
         { path: 'operations-monitoring', redirect: legacy('/monitoring/operations-monitoring') },
-        {
-          // 旧的性能页已并入运营监控，保留一层兼容跳转。
-          path: 'performance-monitoring',
-          redirect: '/monitoring/operations-monitoring',
-        },
         { path: 'traffic-analysis', redirect: legacy('/monitoring/traffic-analysis') },
         { path: 'expert-routing', redirect: legacy('/experimental/expert-routing') },
         {

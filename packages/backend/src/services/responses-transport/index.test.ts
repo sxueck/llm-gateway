@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { WebSocketServer, WebSocket } from 'ws';
-import {
-  WS_CLOSE_CODES,
-} from './constants.js';
 import { resolveTransportMode } from './mode-resolver.js';
 import { writeEventsToSse } from './downstream-sse-writer.js';
 import { writeEventsToWebSocket } from './downstream-ws-writer.js';
@@ -102,18 +99,6 @@ describe('downstream-ws-writer', () => {
     expect(socket.close).not.toHaveBeenCalled();
     expect(result.terminalEventReceived).toBe(true);
     expect(result.tokenUsage.totalTokens).toBe(2);
-  });
-
-  it('closes on terminal when closeOnTerminal is true', async () => {
-    const socket = createMockSocket();
-    async function* events() {
-      yield { type: 'response.completed' } as any;
-      yield { type: '__stream_result', __result: { tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 }, terminalEventReceived: true, transportMode: 'ws_to_http_sse' } } as any;
-    }
-
-    const result = await writeEventsToWebSocket(events(), { socket, closeOnTerminal: true });
-    expect(socket.close).toHaveBeenCalledWith(WS_CLOSE_CODES.NORMAL, 'stream_complete');
-    expect(result.terminalEventReceived).toBe(true);
   });
 });
 
