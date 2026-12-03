@@ -9,7 +9,7 @@ let workspace: string;
 
 const manifest: WorkerPluginManifest = {
   schema_version: '1',
-  id: 'com.llm-gateway.code-search',
+  id: 'com.llm-gateway.test-plugin',
   name: 'Code Search',
   version: '1.0.0',
   runtime: { kind: 'pi-worker' },

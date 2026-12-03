@@ -1,5 +1,6 @@
 import { extractJson, lightValidateResult, normalizeResult } from './json-output.js';
 import { Reporter } from './reporter.js';
+import { SearchEvidence } from './search-evidence.js';
 import {
   Budget,
   TOOL_DEFINITIONS,
@@ -55,6 +56,10 @@ const SUBMIT_TOOL_DEF = {
   },
 } as const;
 
+function usesRankedSearch(manifest: WorkerPluginManifest): boolean {
+  return manifest.id === 'com.llm-gateway.code-search';
+}
+
 export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
   const reporter = new Reporter(config.baseUrl, config.runId, config.serviceToken, config.fetchImpl);
   const fetchImpl = config.fetchImpl ?? fetch;
@@ -69,6 +74,14 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
     budget,
     deadline,
   );
+  const evidence = usesRankedSearch(config.manifest) ? new SearchEvidence() : undefined;
+  if (evidence) {
+    toolCtx.rankedSearch = { query: config.query, record: (path, line) => evidence.record(path, line) };
+  }
+  const validateResult = (value: unknown): string[] => {
+    const errors = lightValidateResult(value);
+    return errors.length || !evidence ? errors : evidence.validate(value);
+  };
 
   const allowedTools = config.manifest.tool_policy.allow
     .filter((name) => name in TOOL_IMPLEMENTATIONS)
@@ -78,7 +91,7 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
   // 首条用户消息携带深度 2 的 <repo_structure> 全局地图（WarpGrep 协议设计），
   // 让 turn 1 的检索直接瞄准目标，省掉对根目录的盲探索；run 参数紧随其后，
   // 任务本体放最后，保持“地图→参数→任务”的注意力顺序。
-  const repoStructure = await listRepoStructure(toolCtx, 2, 1000);
+  const repoStructure = await listRepoStructure(toolCtx, 2, evidence ? 160 : 1000);
   const firstUserParts = [`<repo_structure>\n${repoStructure}\n</repo_structure>`];
   if (config.params && Object.keys(config.params).length > 0) {
     firstUserParts.push(
@@ -183,19 +196,21 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
     const toolCalls = assistantMessage.tool_calls ?? [];
     if (toolCalls.length === 0) {
       const text = assistantMessage.content ?? '';
+      let feedback = '';
       if (text.trim().length > 0) {
         const extracted = extractJson(text);
         if (extracted.ok) {
-          const errors = lightValidateResult(extracted.value);
+          const errors = validateResult(extracted.value);
           if (errors.length === 0) {
             await submitValidated(reporter, config, extracted.value, stats);
             return;
           }
+          if (evidence) feedback = ` Fix the result first: ${errors.join('; ')}.`;
         }
       }
       messages.push({
         role: 'user',
-        content: 'Call the submit_result tool with the final JSON result. Do not reply with plain text.',
+        content: `Call the submit_result tool with the final JSON result. Do not reply with plain text.${feedback}`,
       });
       continue;
     }
@@ -230,7 +245,7 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
         }
 
         if (value !== null) {
-          const errors = lightValidateResult(value);
+          const errors = validateResult(value);
           if (errors.length === 0) {
             messages.push(toolResult(call.id, 'accepted'));
             await submitValidated(reporter, config, value, stats);

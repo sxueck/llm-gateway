@@ -19,7 +19,7 @@ Agent Search 是网关提供的**只读跨文件代码检索**能力：其将一
 ## 前置条件
 
 1. **虚拟密钥**：在 Web UI 或 `/api/admin/virtual-keys` 创建一个启用状态的虚拟密钥。
-2. **内置插件已 seed**：`com.llm-gateway.code-search@1.0.6` 在后端启动时自动发布（幂等 seed），无需手动操作。可用管理端 `GET /api/admin/worker-plugins` 查看当前可用版本，创建 run 时填的 `version` 必须与已发布版本一致。
+2. **内置插件已 seed**：`com.llm-gateway.code-search@1.0.9` 在后端启动时自动发布（幂等 seed），无需手动操作（同时也会内置 seed `com.llm-gateway.plan-mode@0.1.0`）。可用管理端 `GET /api/admin/worker-plugins` 查看当前可用版本。使用 `latest` 可解析到最新可运行版本；若固定了旧版本，需要显式升级。请同时部署新版后端和 `craft-worker` 镜像，以启用新版提示词、排序、证据校验和 ripgrep 正则支持。
 3. **模型 profile 已配置**：插件固定使用模型 profile `search-fast`（`allow_client_override: false`，客户端不可覆盖）。网关中必须存在一个**名称恰好为 `search-fast` 且启用**的模型（`models` 表按 `name` 精确匹配，不走别名），建议将其绑定到一个快速、非 reasoning 的模型上，否则检索会很慢。未配置时创建 run 会返回 `model_profile_not_configured`。
 4. **Docker 可用**：每个 run 由网关通过 dockerode 启动一个一次性容器（`craft-worker-<runId>`）执行。compose 部署已带 `/var/run/docker.sock` 挂载；二进制部署需要本机 Docker。
 
@@ -135,7 +135,11 @@ curl -X POST http://localhost:3000/api/agent/searches \
     "plugin": { "id": "com.llm-gateway.code-search", "version": "latest" },
     "source": { "type": "snapshot", "snapshot_id": "snap_xxx" },
     "query": "请求从 /v1/chat/completions 进入后是如何路由到具体 provider 的？",
-    "options": {}
+    "options": {
+      "params": {
+        "breadth": "medium"
+      }
+    }
   }'
 ```
 
@@ -144,7 +148,8 @@ curl -X POST http://localhost:3000/api/agent/searches \
 - `plugin.id` / `plugin.version`：插件坐标；`version` 传具体已发布版本，或 `"latest"`（服务端解析为最新可运行版本——非 draft/revoked 中 created_at 最新者；run 记录保存解析后的具体版本）。
 - `source.type`：目前仅支持 `"snapshot"`。
 - `query`：检索问题（1–8000 字符）。好的 query 是具体的行为/调用链问题，而不是关键词堆砌。
-- `options.model_profile`：一般不要传；插件固定 `search-fast` 且禁止覆盖，传了会返回 `model_profile_override_forbidden`（403）。
+- `options.params`：可选，键值对字典（最多 4 个键），键名和枚举值均按插件 `role.params` 声明校验。`code-search` 支持可选参数 `breadth`：`"quick"`（单轮定向定位）、`"medium"`（默认，适度探索与核实）、`"thorough"`（覆盖备选命名与多位置）。
+- `options.model_profile`：可选。`code-search` 固定 `search-fast` 且 `allow_client_override: false`——不传或传同名 `"search-fast"` 均可，传入其他值会返回 `model_profile_override_forbidden`（403）；对开启了 `allow_client_override: true` 的插件（如 `plan-mode`）可用于覆盖默认模型 profile。
 
 响应 `202`（异步受理）：
 
@@ -152,7 +157,7 @@ curl -X POST http://localhost:3000/api/agent/searches \
 {
   "run_id": "asr_xxx",
   "status": "queued",
-  "plugin": { "id": "com.llm-gateway.code-search", "version": "1.0.6", "digest": "sha256:..." },
+  "plugin": { "id": "com.llm-gateway.code-search", "version": "1.0.9", "digest": "sha256:..." },
   "model_profile": "search-fast",
   "events_url": "/api/agent/searches/asr_xxx/events",
   "result_url": "/api/agent/searches/asr_xxx",
@@ -166,6 +171,8 @@ curl -X POST http://localhost:3000/api/agent/searches \
 | --- | --- | --- |
 | 400 | `unknown_plugin` | 插件 id/version 未发布 |
 | 403 | `plugin_revoked` | 插件已被吊销 |
+| 400 | `invalid_run_param` | `options.params` 包含插件未声明的键、非法枚举值或缺少必填参数 |
+| 403 | `model_profile_override_forbidden` | 插件禁止客户端覆盖 `model_profile` |
 | 400 | `model_profile_not_configured` | 网关没有名为 `search-fast` 的启用模型 |
 | 409 | `snapshot_not_ready` | 快照未 finalize |
 | 410 | `snapshot_expired` | 快照已过期 |
@@ -188,13 +195,14 @@ curl http://localhost:3000/api/agent/searches/asr_xxx \
 {
   "run_id": "asr_xxx",
   "status": "completed",
-  "plugin": { "id": "...", "version": "1.0.6", "digest": "sha256:..." },
+  "plugin": { "id": "...", "version": "1.0.9", "digest": "sha256:..." },
   "source": { "type": "snapshot", "snapshot_id": "snap_xxx", "commit": "a1b2c3d" },
   "model_profile": "search-fast",
   "created_at": 1735603200000,
   "started_at": 1735603203000,
   "completed_at": 1735603212000,
   "expires_at": 1735689600000,
+  "cancellation_requested_at": null,
   "error": null,
   "usage": { "turns": 4, "tool_calls": 7, "input_tokens": 31204, "output_tokens": 1203, "cost": 0.0018 },
   "result": {
@@ -218,7 +226,7 @@ curl http://localhost:3000/api/agent/searches/asr_xxx \
 }
 ```
 
-- `status` 生命周期：`queued → running → completed / failed / cancelled / timed_out / budget_exceeded`；终止态超过 `expires_at`（创建后 24h，且每次 run 消费都会续期——见 Step 1）后返回 `expired`，且 `result` 不再可读——请及时取回结果。
+- `status` 生命周期：`queued → running → completed / failed / cancelled / timed_out / budget_exceeded`；run 结果的 `expires_at` 固定为创建后 24 小时，**不随查询续期**（滑动续期仅适用于快照，见 Step 1）；终止态超过 `expires_at` 后返回 `expired`，且 `result` 不再可读——请及时取回结果。
 - `result.files[].path` 为仓库根相对路径；`start_line`/`end_line` 是 agent 实际读过的行区间。
 - `result` 只有 `completed` 时非空；失败时看 `error.code` / `error.message`。
 
@@ -252,12 +260,13 @@ curl -X POST http://localhost:3000/api/agent/searches/asr_xxx/cancel \
 
 ## 配额与行为说明
 
-由插件 `execution_policy` 决定（v1.0.6）：
+Code Search v1.0.9 的预算和检索行为：
 
-- 最多 **8 轮**对话、总超时 **120 秒**。
-- 读预算：最多 **60 个文件 / 累计 9000 行**；结果输出上限 **4000 tokens**。
-- 收敛机制：turn 预算的最后 1/4 起禁用发现类工具（grep_search / glob_files / list_directory），只允许 read_file 窄窗口和 submit_result，防止 agent 漫游耗尽预算。
-- `grep_search` 每文件最多返回 5 条匹配（带 `…N more` 提示），支持 `context_lines`（0–3）一次取上下文。
+- 最多 **8 轮**对话、总超时 **120 秒**。读预算为 **60 次文件读取 / 累计 9000 行**，结果上限 **4000 tokens**。可通过 `options.params.breadth`（`quick` / `medium` / `thorough`）在 8 轮预算内调节探索深度；已有足够证据时直接提交，最后一轮仅提交结果。
+- `grep_search` 使用 ripgrep 正则语法（如 `(?i)name` 表示不区分大小写）。它先限制每个文件的候选数量，再按定义、调用、路径和查询意图排序。每次最多返回 **24 条匹配**、每文件最多 **3 条**；`context_lines`（0–3）可同时拿到相邻行。标记 `capped` 说明不是穷尽结果，需要时应缩小路径或模式。
+- Worker 核对 `files` 中的每个引用范围是否都出现在本次 `grep_search` 或 `read_file` 的输出中。仍使用原结果结构；这项校验不判断 `summary` 的推理是否正确。
+
+参见 [Pi Auto 测试集与实测结果](code-search-evaluation.md)。
 
 ## 端到端示例
 
@@ -301,7 +310,7 @@ echo "snapshot ready"
 
 RUN=$(curl -sf -X POST "$GW/api/agent/searches" \
   -H "Authorization: Bearer $VKEY" -H "Content-Type: application/json" \
-  -d "{\"plugin\":{\"id\":\"com.llm-gateway.code-search\",\"version\":\"1.0.6\"},\"source\":{\"type\":\"snapshot\",\"snapshot_id\":\"$SNAP_ID\"},\"query\":$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$QUERY")}")
+  -d "{\"plugin\":{\"id\":\"com.llm-gateway.code-search\",\"version\":\"latest\"},\"source\":{\"type\":\"snapshot\",\"snapshot_id\":\"$SNAP_ID\"},\"query\":$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$QUERY")}")
 RUN_ID=$(echo "$RUN" | python3 -c 'import sys,json;print(json.load(sys.stdin)["run_id"])')
 echo "run: $RUN_ID"
 

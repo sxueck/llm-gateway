@@ -1,8 +1,10 @@
 import { spawn } from 'child_process';
-import { readdir, readFile, realpath, stat } from 'fs/promises';
+import { readdir, readFile, realpath } from 'fs/promises';
 import type { Dirent } from 'fs';
+import { availableParallelism } from 'os';
 import path from 'path';
 import { globToRegExp } from '@llm-gateway/shared';
+import { formatRankedGrep, RG_MATCHES_PER_FILE } from './ranked-grep.js';
 
 const MAX_TOOL_OUTPUT_CHARS = 24_000;
 const MAX_GREP_RESULTS = 200;
@@ -46,6 +48,10 @@ export interface ToolContext {
   excludeMatchers: RegExp[];
   budget: Budget;
   deadline: number;
+  rankedSearch?: {
+    query: string;
+    record: (path: string, line: number) => void;
+  };
 }
 
 export function createToolContext(root: string, excludeGlobs: string[], budget: Budget, deadline: number): ToolContext {
@@ -92,13 +98,7 @@ function isExcluded(ctx: ToolContext, relPath: string): boolean {
   return ctx.excludeMatchers.some((re) => suffixes.some((s) => re.test(s)));
 }
 
-interface WalkedFile {
-  rel: string;
-  abs: string;
-  size: number;
-}
-
-async function walkFiles(ctx: ToolContext, dirRel: string, out: WalkedFile[], cap: number): Promise<void> {
+async function walkFiles(ctx: ToolContext, dirRel: string, out: string[], cap: number): Promise<void> {
   if (out.length >= cap || Date.now() > ctx.deadline) return;
   const absDir = dirRel ? path.join(ctx.root, dirRel) : ctx.root;
   let entries: Dirent[];
@@ -114,12 +114,7 @@ async function walkFiles(ctx: ToolContext, dirRel: string, out: WalkedFile[], ca
     if (entry.isDirectory()) {
       await walkFiles(ctx, rel, out, cap);
     } else if (entry.isFile()) {
-      try {
-        const info = await stat(path.join(ctx.root, rel));
-        out.push({ rel, abs: path.join(ctx.root, rel), size: info.size });
-      } catch {
-        // 竞态删除等，跳过
-      }
+      out.push(rel);
     }
   }
 }
@@ -194,12 +189,8 @@ export async function grepSearch(ctx: ToolContext, params: Record<string, unknow
     { name: 'glob', type: 'string' },
     { name: 'context_lines', type: 'number', min: 0, max: MAX_GREP_CONTEXT_LINES },
   ]);
+  // Let ripgrep validate its own syntax, including flags such as (?i).
   const pattern = String(params.pattern);
-  try {
-    new RegExp(pattern); // 保留原有 JS 正则校验语义
-  } catch (e) {
-    throw new ToolError(`invalid regex: ${e instanceof Error ? e.message : String(e)}`);
-  }
   const scopeRel = params.path ? await resolveWithinRoot(ctx, String(params.path)) : '.';
   if (scopeRel === null) throw new ToolError(`path "${params.path}" is outside the workspace or excluded`);
 
@@ -212,6 +203,11 @@ export async function grepSearch(ctx: ToolContext, params: Record<string, unknow
     '--no-ignore',
     '--max-filesize', `${Math.floor(MAX_GREP_FILE_BYTES / (1024 * 1024))}M`,
   ];
+  if (ctx.rankedSearch) {
+    // Limit per-file output and per-process fan-out; the worker can run multiple greps in parallel.
+    args.push('--no-config', '--json', '--max-count', String(RG_MATCHES_PER_FILE),
+      '--threads', String(Math.min(4, availableParallelism())));
+  }
   if (params.glob) args.push('-g', String(params.glob));
   const contextLines = params.context_lines === undefined ? 0 : Math.floor(Number(params.context_lines));
   if (contextLines > 0) args.push('-C', String(contextLines));
@@ -229,7 +225,10 @@ export async function grepSearch(ctx: ToolContext, params: Record<string, unknow
     throw new ToolError(`grep_search failed: ripgrep unavailable (${e instanceof Error ? e.message : String(e)})`);
   }
   if (res.code === 2 && !res.aborted) {
-    throw new ToolError(`invalid regex or search error: ${res.stderr.trim().split('\n')[0] || 'ripgrep exited with 2'}`);
+    throw new ToolError(`invalid regex or search error: ${res.stderr.trim().slice(0, 400) || 'ripgrep exited with 2'}`);
+  }
+  if (ctx.rankedSearch) {
+    return formatRankedGrep(res.stdout, res.aborted || res.code === null, ctx.rankedSearch.query, contextLines, ctx.rankedSearch.record);
   }
 
   // 每文件限额防止热点灌满结果；grep 不计 read budget，避免宽检索耗尽后续读取额度。
@@ -298,7 +297,7 @@ export async function readFileTool(ctx: ToolContext, params: Record<string, unkn
   }
   const lines = content.split('\n');
   const offset = params.offset ? Math.floor(Number(params.offset)) : 1;
-  const limit = params.limit ? Math.floor(Number(params.limit)) : DEFAULT_READ_LINES;
+  const limit = params.limit ? Math.floor(Number(params.limit)) : ctx.rankedSearch ? 80 : DEFAULT_READ_LINES;
   const remainingLines = ctx.budget.maxTotalReadLines - ctx.budget.totalReadLines;
   if (remainingLines <= 0) {
     throw new ToolError(`read budget exhausted (max ${ctx.budget.maxFilesRead} files / ${ctx.budget.maxTotalReadLines} lines)`);
@@ -308,9 +307,17 @@ export async function readFileTool(ctx: ToolContext, params: Record<string, unkn
     throw new ToolError(`read budget exhausted (max ${ctx.budget.maxFilesRead} files / ${ctx.budget.maxTotalReadLines} lines)`);
   }
 
-  const numbered = slice.map((line, i) => `${offset + i}: ${line.slice(0, 400)}`).join('\n');
+  const numbered = slice.map((line, i) => `${offset + i}: ${line.slice(0, 400)}`);
   const header = `${rel} lines ${offset}-${offset + slice.length - 1} of ${lines.length}\n`;
-  return truncateOutput(header + numbered).text;
+  if (ctx.rankedSearch) {
+    let chars = header.length;
+    for (const [i, line] of numbered.entries()) {
+      chars += line.length + (i > 0 ? 1 : 0);
+      if (chars > MAX_TOOL_OUTPUT_CHARS) break;
+      ctx.rankedSearch.record(rel, offset + i);
+    }
+  }
+  return truncateOutput(header + numbered.join('\n')).text;
 }
 
 export async function listDirectory(ctx: ToolContext, params: Record<string, unknown>): Promise<string> {
@@ -336,13 +343,14 @@ export async function listDirectory(ctx: ToolContext, params: Record<string, unk
 export async function globFiles(ctx: ToolContext, params: Record<string, unknown>): Promise<string> {
   assertParams(params, [{ name: 'pattern', type: 'string', required: true }]);
   const re = globToRegExp(String(params.pattern));
-  const files: WalkedFile[] = [];
-  await walkFiles(ctx, '', files, 20_000);
+  const files: string[] = [];
+  const scanLimit = 20_000;
+  await walkFiles(ctx, '', files, scanLimit);
   const matches = files
-    .filter((f) => re.test(f.rel) || re.test(f.rel.split('/').pop()!))
-    .slice(0, MAX_GLOB_RESULTS)
-    .map((f) => f.rel);
-  const header = `${matches.length} match(es)${matches.length >= MAX_GLOB_RESULTS ? ' (capped)' : ''}\n`;
+    .filter((file) => re.test(file) || re.test(file.split('/').pop()!))
+    .slice(0, MAX_GLOB_RESULTS);
+  const capped = matches.length >= MAX_GLOB_RESULTS || files.length >= scanLimit || Date.now() > ctx.deadline;
+  const header = `${matches.length} match(es)${capped ? ' (capped)' : ''}\n`;
   return truncateOutput(header + matches.join('\n')).text;
 }
 
@@ -350,6 +358,8 @@ export async function globFiles(ctx: ToolContext, params: Record<string, unknown
 export async function listRepoStructure(ctx: ToolContext, maxDepth: number, cap: number): Promise<string> {
   const lines: string[] = ['.'];
   let omitted = 0;
+  let chars = 1;
+  const pending: { dir: string; depth: number }[] = [];
   const visit = async (dirRel: string, depth: number): Promise<void> => {
     if (depth > maxDepth) return;
     const absDir = dirRel ? path.join(ctx.root, dirRel) : ctx.root;
@@ -359,25 +369,38 @@ export async function listRepoStructure(ctx: ToolContext, maxDepth: number, cap:
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => (ctx.rankedSearch ? Number(b.isDirectory()) - Number(a.isDirectory()) : 0) || a.name.localeCompare(b.name));
     for (const entry of entries) {
       const rel = dirRel ? `${dirRel}/${entry.name}` : entry.name;
       // 目录需连带子树一起判排除：`node_modules/**` 不匹配目录本身，但匹配其子路径
       if (isExcluded(ctx, rel) || (entry.isDirectory() && isExcluded(ctx, `${rel}/`))) continue;
-      if (lines.length >= cap) {
+      if (lines.length >= cap || (ctx.rankedSearch && chars + rel.length + 2 > 6000)) {
         omitted++;
         continue;
       }
       if (entry.isDirectory()) {
         lines.push(`${rel}/`);
-        await visit(rel, depth + 1);
+        chars += rel.length + 2;
+        if (ctx.rankedSearch) {
+          if (depth < maxDepth) pending.push({ dir: rel, depth: depth + 1 });
+        } else {
+          await visit(rel, depth + 1);
+        }
       } else if (entry.isFile()) {
         lines.push(rel);
+        chars += rel.length + 1;
       }
     }
   };
   await visit('', 1);
-  if (omitted > 0) lines.push(`… ${omitted} more entries (truncated at ${cap})`);
+  for (const entry of pending) {
+    if (lines.length >= cap || chars >= 6000 || Date.now() > ctx.deadline) {
+      lines.push('… (repository map capped)');
+      return lines.join('\n');
+    }
+    await visit(entry.dir, entry.depth);
+  }
+  if (omitted > 0) lines.push(ctx.rankedSearch ? '… (repository map capped)' : `… ${omitted} more entries (truncated at ${cap})`);
   return lines.join('\n');
 }
 
@@ -397,7 +420,7 @@ export const TOOL_DEFINITIONS = [
       parameters: {
         type: 'object',
         properties: {
-          pattern: { type: 'string', description: 'JavaScript regular expression' },
+          pattern: { type: 'string', description: 'Ripgrep regular expression, e.g. (?i)name for case-insensitive search' },
           path: { type: 'string', description: 'Optional directory scope (workspace-relative)' },
           glob: { type: 'string', description: 'Optional file glob filter, e.g. "*.ts"' },
           context_lines: {
