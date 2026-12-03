@@ -56,9 +56,11 @@ const SUBMIT_TOOL_DEF = {
   },
 } as const;
 
-function usesRankedSearch(manifest: WorkerPluginManifest): boolean {
-  return manifest.id === 'com.llm-gateway.code-search';
-}
+const RANKED_SEARCH_FIELDS = new Map<string, readonly string[]>([
+  ['com.llm-gateway.code-search', []],
+  ['com.llm-gateway.impact-trace', ['callers']],
+  ['com.llm-gateway.test-locator', ['reference_patterns']],
+]);
 
 export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
   const reporter = new Reporter(config.baseUrl, config.runId, config.serviceToken, config.fetchImpl);
@@ -74,13 +76,14 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
     budget,
     deadline,
   );
-  const evidence = usesRankedSearch(config.manifest) ? new SearchEvidence() : undefined;
+  const extraEvidenceFields = RANKED_SEARCH_FIELDS.get(config.manifest.id);
+  const evidence = extraEvidenceFields ? new SearchEvidence() : undefined;
   if (evidence) {
     toolCtx.rankedSearch = { query: config.query, record: (path, line) => evidence.record(path, line) };
   }
   const validateResult = (value: unknown): string[] => {
     const errors = lightValidateResult(value);
-    return errors.length || !evidence ? errors : evidence.validate(value);
+    return errors.length || !evidence ? errors : evidence.validate(value, extraEvidenceFields);
   };
 
   const allowedTools = config.manifest.tool_policy.allow

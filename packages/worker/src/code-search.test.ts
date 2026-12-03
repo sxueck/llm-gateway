@@ -2,7 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { WorkerPluginManifest } from '@llm-gateway/shared';
 import { CODE_SEARCH_MANIFEST, CODE_SEARCH_OUTPUT_SCHEMA, CODE_SEARCH_PROMPT_MD } from '../../backend/src/agent/plugins/code-search.js';
+import { IMPACT_TRACE_MANIFEST, IMPACT_TRACE_OUTPUT_SCHEMA, IMPACT_TRACE_PROMPT_MD } from '../../backend/src/agent/plugins/impact-trace.js';
+import { TEST_LOCATOR_MANIFEST, TEST_LOCATOR_OUTPUT_SCHEMA, TEST_LOCATOR_PROMPT_MD } from '../../backend/src/agent/plugins/test-locator.js';
 import { runSearchAgent } from './agent.js';
 
 let workspace: string;
@@ -28,14 +31,18 @@ function cite(path: string, start_line: number, end_line = start_line) {
   };
 }
 
-function submit(result: ReturnType<typeof cite>) {
+function submit(result: unknown) {
   return tool('submit', 'submit_result', { result });
 }
 
 type Message = { role: string; content: string; tool_call_id?: string };
 type Step = (messages: Message[]) => ReturnType<typeof tool>[] | string;
 
-async function run(query: string, steps: Step[], version = CODE_SEARCH_MANIFEST.version) {
+type Plugin = { manifest: WorkerPluginManifest; schema: unknown; prompt: string };
+
+async function run(query: string, steps: Step[], plugin: Plugin = {
+  manifest: CODE_SEARCH_MANIFEST, schema: CODE_SEARCH_OUTPUT_SCHEMA, prompt: CODE_SEARCH_PROMPT_MD,
+}) {
   const reports: Record<string, unknown>[] = [];
   let turn = 0;
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -52,9 +59,9 @@ async function run(query: string, steps: Step[], version = CODE_SEARCH_MANIFEST.
   };
   await runSearchAgent({
     runId: 'search', query, modelProfile: 'search-fast',
-    manifest: { ...CODE_SEARCH_MANIFEST, version },
-    promptMd: CODE_SEARCH_PROMPT_MD,
-    outputSchemaJson: JSON.stringify(CODE_SEARCH_OUTPUT_SCHEMA),
+    manifest: plugin.manifest,
+    promptMd: plugin.prompt,
+    outputSchemaJson: JSON.stringify(plugin.schema),
     workspaceRoot: workspace,
     baseUrl: 'http://gateway.test', serviceToken: 'test', fetchImpl,
   });
@@ -167,5 +174,43 @@ describe('Code Search ranked retrieval', () => {
       },
     ]);
     expect(reports).toMatchObject([{ kind: 'completed', result: { files: [{ start_line: 1, end_line: 1 }] } }]);
+  });
+});
+
+describe('Plugin-specific evidence', () => {
+  const file = 'src/session.test.ts';
+  const range = { path: file, start_line: 2, end_line: 3 };
+
+  it.each([
+    {
+      field: 'callers',
+      plugin: { manifest: IMPACT_TRACE_MANIFEST, schema: IMPACT_TRACE_OUTPUT_SCHEMA, prompt: IMPACT_TRACE_PROMPT_MD },
+      details: {
+        callers: [{ ...range, symbol: 'refreshSession', relationship: 'caller', note: 'calls refreshSession' }],
+        affected_tests: [{ path: file, reason: 'covers refreshSession' }],
+      },
+    },
+    {
+      field: 'reference_patterns',
+      plugin: { manifest: TEST_LOCATOR_MANIFEST, schema: TEST_LOCATOR_OUTPUT_SCHEMA, prompt: TEST_LOCATOR_PROMPT_MD },
+      details: {
+        reference_patterns: [{ ...range, pattern: 'it() block' }],
+        test_files: [{ path: file, kind: 'unit', reason: 'calls refreshSession', match_confidence: 'direct' }],
+      },
+    },
+  ])('rejects $field until the cited lines are shown, even with files: []', async ({ field, plugin, details }) => {
+    await save(file, 'import { refreshSession } from "./session";\nit("refreshes", () => {\n  refreshSession();\n});\n');
+    const result = { status: 'completed', summary: 'Found refreshSession.', files: [], ...details };
+    const reports = await run('Locate refreshSession references', [
+      () => [tool('find', 'glob_files', { pattern: file })],
+      () => [submit(result)],
+      (messages) => {
+        expect(output(messages, 'find')).toContain(file);
+        expect(output(messages, 'submit')).toContain(`rejected: ${field}[0] must cite a path and line range shown`);
+        return [tool('window', 'read_file', { path: file, offset: 2, limit: 2 })];
+      },
+      () => [submit(result)],
+    ], plugin);
+    expect(reports).toMatchObject([{ kind: 'completed', result }]);
   });
 });

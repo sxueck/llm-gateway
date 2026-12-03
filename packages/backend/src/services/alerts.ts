@@ -23,6 +23,7 @@ import { costMappingService } from './cost-mapping.js';
 import { modelPresetsService } from './model-presets.js';
 import { memoryLogger } from './logger.js';
 import { searchRunScheduler } from '../agent/run/scheduler.js';
+import { getSearchRunConcurrency } from '../agent/run/settings.js';
 
 export type AlertLevel = 'error' | 'warning' | 'info';
 
@@ -195,7 +196,7 @@ async function checkWorkerRuntime(): Promise<SystemAlert[]> {
     });
   }
 
-  const concurrency = Number(process.env.AGENT_SEARCH_CONCURRENCY || 2);
+  const concurrency = getSearchRunConcurrency();
   const depth = searchRunScheduler.queueDepth();
   if (depth >= concurrency && totals.queued > 0) {
     alerts.push({
@@ -404,7 +405,7 @@ export async function savePromptCacheAlertRule(
 export async function getAlertRulesSnapshot(): Promise<AlertRulesSnapshot> {
   const promptCache = await getPromptCacheAlertRule();
   const workerConfigured = isWorkerConfigured();
-  const workerConcurrency = Number(process.env.AGENT_SEARCH_CONCURRENCY || 2);
+  const workerConcurrency = getSearchRunConcurrency();
 
   const rules: AlertRuleDescriptor[] = [
     {

@@ -436,3 +436,20 @@ describe('采集健壮性', () => {
     expect(alerts[alerts.length - 1].level).toBe('warning');
   });
 });
+
+it.each([[undefined, 4], ['8', 8]] as const)(
+  '队列饱和判断和规则快照遵循并发配置 %s', async (configured, concurrency) => {
+    if (configured === undefined) delete process.env.AGENT_SEARCH_CONCURRENCY;
+    else process.env.AGENT_SEARCH_CONCURRENCY = configured;
+    listImages.mockResolvedValue([{ RepoTags: [IMAGE] }]);
+    getRunTotals.mockResolvedValue({ runs: 5, completed: 0, failed: 0, queued: 5 });
+    const findAlert = async () => (await collectAlerts({ fresh: true })).find(a => a.code === 'worker_queue_saturated');
+
+    queueDepth.mockReturnValue(concurrency - 1);
+    expect(await findAlert()).toBeUndefined();
+    queueDepth.mockReturnValue(concurrency);
+    expect((await findAlert())?.params).toEqual({ depth: concurrency, concurrency, queued: 5 });
+    expect((await getAlertRulesSnapshot()).rules.find(r => r.code === 'worker_queue_saturated')?.params?.concurrency)
+      .toBe(concurrency);
+  },
+);

@@ -162,6 +162,12 @@ describe("plugin store: seed", () => {
     expect(validatePluginBundle(bundle)).toEqual([]);
   });
 
+  it("publishes impact-trace and test-locator at startup", async () => {
+    await seedBuiltinPlugins();
+    expect(mocks.rows.get("com.llm-gateway.impact-trace@1.0.0")?.status).toBe("published");
+    expect(mocks.rows.get("com.llm-gateway.test-locator@1.0.0")?.status).toBe("published");
+  });
+
   it("refuses to overwrite a stored version whose digest differs (immutability)", async () => {
     await seedBuiltinPlugins();
     const row = mocks.rows.get(FIXTURE_KEY);

@@ -60,6 +60,8 @@ async function cleanupOrphanWorkspaces(): Promise<number> {
   let removed = 0;
   const cutoff = Date.now() - SNAPSHOT_RETENTION_MS;
   for (const entry of entries) {
+    // 预热槽位按进程归属回收；空闲容器仍在使用的目录也可能很久未更新。
+    if (entry === '.warm-pool') continue;
     const dir = path.join(base, entry);
     try {
       const info = await stat(dir);
@@ -74,11 +76,16 @@ async function cleanupOrphanWorkspaces(): Promise<number> {
   return removed;
 }
 
-export function startAgentSearchCleanup(): void {
+export function startAgentSearchCleanup(cleanupWarmSlots?: () => Promise<void>): void {
   if (cleanupJob) return;
-  // 滑动 TTL 下过期是常态而非异常，cron 频率直接决定磁盘回收滞后：
-  // 每 30 分钟一次意味着过期后最多再占 30 分钟。
+  const sweepWarmSlots = () => {
+    void cleanupWarmSlots?.().catch((e: unknown) => {
+      memoryLogger.warn(`Warm worker cleanup failed: ${e}`, 'AgentSearch');
+    });
+  };
+  sweepWarmSlots();
   cleanupJob = cron.schedule('*/5 * * * *', async () => {
+    sweepWarmSlots();
     try {
       await runAgentSearchCleanup();
     } catch (e) {

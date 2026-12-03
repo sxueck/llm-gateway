@@ -487,6 +487,24 @@ describe("SearchRunScheduler", () => {
     }
   });
 
+  it("does not start queued runs when a worker exits during shutdown", async () => {
+    process.env.AGENT_SEARCH_CONCURRENCY = "1";
+    const scheduler = new SearchRunScheduler();
+    const executor = new FakeExecutor();
+    scheduler.setExecutor(executor);
+    await seedRun("asr_active");
+    await seedRun("asr_queued");
+    scheduler.enqueue("asr_active");
+    scheduler.enqueue("asr_queued");
+    await waitFor(() => executor.exitedResolvers.length === 1);
+
+    await scheduler.shutdownExecutor();
+    executor.exitedResolvers[0]({ code: 1, signal: null });
+    await waitFor(() => stat(path.join(workspaceBase, "asr_active")).then(() => false, () => true));
+    expect(mocks.agentSearchRunRepository.getById).not.toHaveBeenCalledWith("asr_queued");
+    expect(mocks.runs.get("asr_queued").status).toBe("queued");
+  });
+
   it("rejects an invalid structured result instead of storing it", async () => {
     const scheduler = new SearchRunScheduler();
     scheduler.setExecutor(new FakeExecutor());

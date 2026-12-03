@@ -18,6 +18,18 @@ import {
   PLAN_MODE_PROMPT_MD,
 } from "./plan-mode.js";
 import {
+  IMPACT_TRACE_INPUT_SCHEMA,
+  IMPACT_TRACE_MANIFEST,
+  IMPACT_TRACE_OUTPUT_SCHEMA,
+  IMPACT_TRACE_PROMPT_MD,
+} from "./impact-trace.js";
+import {
+  TEST_LOCATOR_INPUT_SCHEMA,
+  TEST_LOCATOR_MANIFEST,
+  TEST_LOCATOR_OUTPUT_SCHEMA,
+  TEST_LOCATOR_PROMPT_MD,
+} from "./test-locator.js";
+import {
   agentSearchRunDb,
   systemConfigDb,
   userPluginEnrollmentDb,
@@ -124,6 +136,18 @@ export const BUILTIN_PLUGIN_BUNDLES: PluginBundle[] = [
     PLAN_MODE_PROMPT_MD,
     PLAN_MODE_INPUT_SCHEMA,
     PLAN_MODE_OUTPUT_SCHEMA,
+  ),
+  bundle(
+    IMPACT_TRACE_MANIFEST,
+    IMPACT_TRACE_PROMPT_MD,
+    IMPACT_TRACE_INPUT_SCHEMA,
+    IMPACT_TRACE_OUTPUT_SCHEMA,
+  ),
+  bundle(
+    TEST_LOCATOR_MANIFEST,
+    TEST_LOCATOR_PROMPT_MD,
+    TEST_LOCATOR_INPUT_SCHEMA,
+    TEST_LOCATOR_OUTPUT_SCHEMA,
   ),
 ];
 

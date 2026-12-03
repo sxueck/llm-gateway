@@ -9,6 +9,7 @@ import { agentSearchRunDb, agentSearchUsageDb } from "../../db/index.js";
 import { memoryLogger } from "../../services/logger.js";
 import { runEventHub } from "./run-events.js";
 import { prepareWorkspace, readRunQuery, validateRunParams } from "./run.service.js";
+import { getSearchRunConcurrency } from "./settings.js";
 import type {
   RunExecutor,
   ExecutorHandle,
@@ -65,10 +66,20 @@ export class SearchRunScheduler {
   private queue: string[] = [];
   private active = new Map<string, ActiveRun>();
   private starting = new Set<string>();
-  private concurrency = Number(process.env.AGENT_SEARCH_CONCURRENCY || 2);
+  private concurrency = getSearchRunConcurrency();
+  private stopping = false;
 
   setExecutor(executor: RunExecutor): void {
     this.executor = executor;
+  }
+
+  stopScheduling(): void {
+    this.stopping = true;
+  }
+
+  async shutdownExecutor(): Promise<void> {
+    this.stopScheduling();
+    await this.executor?.close?.();
   }
 
   queueDepth(): number {
@@ -97,6 +108,7 @@ export class SearchRunScheduler {
   /** 同步循环：starting 槽位在启动注册前即被占用，并发上限不会被突刺击穿。 */
   private pump(): void {
     while (
+      !this.stopping &&
       this.active.size + this.starting.size < this.concurrency &&
       this.queue.length > 0
     ) {
@@ -264,6 +276,9 @@ export class SearchRunScheduler {
       await runEventHub.append(runId, "worker.started", {
         executor: this.executor.name,
       });
+      if (this.stopping) {
+        throw new RunErrorLike("gateway_restarted", "gateway shut down before the worker started");
+      }
       handle = await this.executor.start(ctx);
       active.executorHandle = handle;
 

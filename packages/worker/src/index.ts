@@ -1,7 +1,10 @@
-import { readFile } from 'fs/promises';
+import { constants } from 'fs';
+import { access, readFile } from 'fs/promises';
+import path from 'path';
 import { runSearchAgent } from './agent.js';
 import { Reporter } from './reporter.js';
-import type { WorkerPluginManifest } from '@llm-gateway/shared';
+import { waitForWarmDispatch } from './warm-dispatch.js';
+import { WARM_WORKER_READY, type WorkerPluginManifest } from '@llm-gateway/shared';
 
 interface PluginFile {
   run_id: string;
@@ -19,11 +22,32 @@ interface PluginFile {
 }
 
 async function main(): Promise<void> {
-  const pluginFile = process.env.AGENT_PLUGIN_FILE;
-  const runId = process.env.AGENT_RUN_ID;
-  const baseUrl = process.env.AGENT_GATEWAY_INTERNAL_URL;
-  const token = process.env.AGENT_SERVICE_TOKEN;
-  const workspaceRoot = process.env.AGENT_WORKSPACE_ROOT || '/workspace/repo';
+  const warmDispatchFile = process.env.AGENT_WARM_DISPATCH_FILE;
+  let pluginFile = process.env.AGENT_PLUGIN_FILE;
+  let runId = process.env.AGENT_RUN_ID;
+  let baseUrl = process.env.AGENT_GATEWAY_INTERNAL_URL;
+  let token = process.env.AGENT_SERVICE_TOKEN;
+  let workspaceRoot = process.env.AGENT_WORKSPACE_ROOT || '/workspace/repo';
+
+  if (warmDispatchFile) {
+    const controller = new AbortController();
+    const onIdleSignal = () => {
+      controller.abort();
+      process.exit(0);
+    };
+    process.once('SIGTERM', onIdleSignal);
+    process.once('SIGINT', onIdleSignal);
+    await access(path.dirname(warmDispatchFile), constants.R_OK | constants.X_OK);
+    process.stdout.write(`${WARM_WORKER_READY}\n`);
+    const dispatched = await waitForWarmDispatch(warmDispatchFile, 50, controller.signal);
+    process.off('SIGTERM', onIdleSignal);
+    process.off('SIGINT', onIdleSignal);
+    runId = dispatched.run_id;
+    token = dispatched.service_token;
+    baseUrl = dispatched.gateway_internal_url;
+    pluginFile = dispatched.plugin_file;
+    workspaceRoot = dispatched.workspace_root;
+  }
 
   if (!pluginFile || !runId || !baseUrl || !token) {
     console.error('missing required env: AGENT_PLUGIN_FILE/AGENT_RUN_ID/AGENT_GATEWAY_INTERNAL_URL/AGENT_SERVICE_TOKEN');

@@ -48,6 +48,7 @@ import { agentSearchRoutes } from "./routes/agent/searches.js";
 import { agentInternalRoutes } from "./routes/agent/internal.js";
 import { agentMonitoringRoutes } from "./routes/agent/monitoring.js";
 import { searchRunScheduler } from "./agent/run/scheduler.js";
+import { MAX_WARM_POOL_SIZE, parseWarmPoolSize } from "./agent/run/settings.js";
 import { memoryLogger } from "./services/logger.js";
 import {
   runWithQuotaContext,
@@ -192,15 +193,31 @@ startContextNormalizationCleanup();
 startLoginLockoutCleanup();
 
 // Agent Search：固定执行器并恢复重启前遗留的 run（确定性失败，不挂起）。
+let cleanupWarmSlots: (() => Promise<void>) | undefined;
 if (process.env.AGENT_WORKER_IMAGE) {
   const { createDockerExecutor } = await import("./agent/run/executors.js");
-  searchRunScheduler.setExecutor(
-    createDockerExecutor(process.env.AGENT_WORKER_IMAGE),
+  const configuredSize = parseWarmPoolSize(process.env.AGENT_WORKER_WARM_POOL_SIZE);
+  if (configuredSize === undefined) {
+    memoryLogger.warn(`AGENT_WORKER_WARM_POOL_SIZE must be an integer from 0 to ${MAX_WARM_POOL_SIZE}; warm pool disabled`, "AgentSearch");
+  }
+  const warmPoolSize = configuredSize ?? 0;
+  const workspaceBase =
+    process.env.AGENT_WORKSPACE_DIR ||
+    resolve(process.cwd(), "data", "agent-workspaces");
+  const dockerExecutor = createDockerExecutor(
+    process.env.AGENT_WORKER_IMAGE,
+    undefined,
+    { warmPoolSize, workspaceBase },
   );
+  searchRunScheduler.setExecutor(dockerExecutor);
+  cleanupWarmSlots = dockerExecutor.cleanupWarmSlots;
   memoryLogger.info(
-    `Agent search executor: docker (${process.env.AGENT_WORKER_IMAGE})`,
+    `Agent search executor: docker (${process.env.AGENT_WORKER_IMAGE}, warmPool=${warmPoolSize})`,
     "AgentSearch",
   );
+  if (warmPoolSize > 0) {
+    void dockerExecutor.warmUp?.();
+  }
 } else if (process.env.AGENT_WORKER_LOCAL === "1") {
   const { createLocalProcessExecutor } =
     await import("./agent/run/executors.js");
@@ -216,8 +233,8 @@ if (process.env.AGENT_WORKER_IMAGE) {
   );
 }
 await searchRunScheduler.recoverAtBoot();
-const { startAgentSearchCleanup } = await import("./agent/run/cleanup.js");
-startAgentSearchCleanup();
+const { startAgentSearchCleanup, stopAgentSearchCleanup } = await import("./agent/run/cleanup.js");
+startAgentSearchCleanup(cleanupWarmSlots);
 
 // Load request header forwarding config before serving traffic.
 await requestHeaderForwardingService.reloadConfig();
@@ -560,8 +577,12 @@ const gracefulShutdown = async (signal: string) => {
     requestCache.destroy();
     memoryLogger.info("请求缓存已清理", "System");
 
+    stopAgentSearchCleanup();
+    searchRunScheduler.stopScheduling();
     await fastify.close();
     memoryLogger.info("Fastify 服务已关闭", "System");
+
+    await searchRunScheduler.shutdownExecutor();
 
     // Persist the day's un-flushed usage before the pool goes away. A failed
     // quota flush must not skip closing the database pool.
