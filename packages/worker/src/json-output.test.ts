@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractJson, lightValidateResult } from './json-output.js';
+import { extractJson, lightValidateResult, normalizeResult } from './json-output.js';
 
 describe('extractJson', () => {
   it('parses direct JSON', () => {
@@ -77,5 +77,39 @@ describe('lightValidateResult', () => {
       files: [{ path: 'a.ts', start_line: 3, reason: 'r' }],
     });
     expect(errors.join(' ')).toContain('together');
+  });
+});
+
+describe('normalizeResult', () => {
+  it('truncates over-long summary, reason, evidence, and list items while preserving extras', () => {
+    const normalized = normalizeResult({
+      status: 'completed',
+      summary: 's'.repeat(4500),
+      files: Array.from({ length: 55 }, (_, i) => ({
+        path: `${'p'.repeat(1100)}_${i}`,
+        start_line: 1,
+        end_line: 2,
+        reason: 'r'.repeat(2300),
+        evidence: 'e'.repeat(4400),
+      })),
+      uncertainties: Array.from({ length: 25 }, () => 'u'.repeat(1200)),
+      next_questions: Array.from({ length: 25 }, () => 'q'.repeat(1200)),
+      custom_field: { kept: true },
+    });
+
+    expect((normalized.summary as string).length).toBeLessThanOrEqual(4000);
+    expect(normalized.summary as string).toContain('[truncated]');
+    const files = normalized.files as Array<Record<string, unknown>>;
+    expect(files).toHaveLength(50);
+    expect((files[0].path as string).length).toBeLessThanOrEqual(1024);
+    expect((files[0].reason as string).length).toBeLessThanOrEqual(2000);
+    expect((files[0].evidence as string).length).toBeLessThanOrEqual(4000);
+    const uncertainties = normalized.uncertainties as string[];
+    const nextQuestions = normalized.next_questions as string[];
+    expect(uncertainties).toHaveLength(20);
+    expect(uncertainties[0].length).toBeLessThanOrEqual(1000);
+    expect(nextQuestions).toHaveLength(20);
+    expect(nextQuestions[0].length).toBeLessThanOrEqual(1000);
+    expect(normalized.custom_field).toEqual({ kept: true });
   });
 });

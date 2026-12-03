@@ -373,4 +373,62 @@ describe('runSearchAgent', () => {
     );
     expect(user.content).not.toContain('<run_params>');
   });
+
+  it('omits discovery tools in convergence turns and exposes only submit_result on the final turn', async () => {
+    const { impl, calls } = fakeFetch([
+      () => jsonRes(assistantToolCall([{ id: 'g1', name: 'grep_search', args: { pattern: '401' } }])),
+      () => jsonRes(assistantToolCall([{ id: 'g2', name: 'grep_search', args: { pattern: 'refresh' } }])),
+      () => jsonRes(assistantToolCall([{ id: 'r1', name: 'read_file', args: { path: 'src/a.ts', offset: 1, limit: 1 } }])),
+      () => jsonRes(assistantToolCall([{ id: 's1', name: 'submit_result', args: { result: validResult } }])),
+    ]);
+    await run(impl);
+
+    const completions = calls.filter((c) => c.url.endsWith('/completions'));
+    expect(completions).toHaveLength(4);
+    const toolNames = (turnIdx: number) => completions[turnIdx].body.tools.map((t: any) => t.function.name);
+    expect(toolNames(0)).toContain('grep_search');
+    expect(toolNames(2)).toEqual(['read_file', 'submit_result']);
+    expect(toolNames(3)).toEqual(['submit_result']);
+    const finalNudge = completions[3].body.messages.find(
+      (m: any) => m.role === 'user' && m.content.includes('Final turn:'),
+    );
+    expect(finalNudge).toBeDefined();
+  });
+
+  it('normalizes an over-long summary before sending the completed report', async () => {
+    const longResult = { ...validResult, summary: 'x'.repeat(4500) };
+    const { impl, calls } = fakeFetch([
+      () => jsonRes(assistantToolCall([{ id: 's1', name: 'submit_result', args: { result: longResult } }])),
+    ]);
+    await run(impl);
+
+    const report = calls.find((c) => c.url.endsWith('/report'));
+    expect(report?.body.kind).toBe('completed');
+    expect(report?.body.result.summary.length).toBeLessThanOrEqual(4000);
+    expect(report?.body.result.summary).toContain('[truncated]');
+  });
+
+  it('retries transient 503/429 model failures and fails immediately with body detail on 400', async () => {
+    let transientCalls = 0;
+    const transientFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.endsWith('/completions')) return jsonRes({});
+      transientCalls += 1;
+      if (transientCalls === 1) return new Response('rate limited', { status: 429 });
+      if (transientCalls === 2) return new Response('upstream unavailable', { status: 503 });
+      return jsonRes(assistantToolCall([{ id: 's1', name: 'submit_result', args: { result: validResult } }]));
+    };
+    await run(transientFetch);
+    expect(transientCalls).toBe(3);
+
+    let badReqCalls = 0;
+    const badReqFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.endsWith('/completions')) return jsonRes({});
+      badReqCalls += 1;
+      return new Response('{"error":{"message":"invalid tool schema"}}', { status: 400 });
+    };
+    await expect(run(badReqFetch)).rejects.toThrow('model call failed: 400: {"error":{"message":"invalid tool schema"}}');
+    expect(badReqCalls).toBe(1);
+  });
 });

@@ -140,7 +140,7 @@ export const CODE_SEARCH_OUTPUT_SCHEMA = {
   required: ["status", "summary", "files"],
   properties: {
     status: { type: "string", enum: ["completed"] },
-    summary: { type: "string" },
+    summary: { type: "string", maxLength: 4000 },
     files: {
       type: "array",
       maxItems: 50,
@@ -151,14 +151,14 @@ export const CODE_SEARCH_OUTPUT_SCHEMA = {
           path: { type: "string" },
           start_line: { type: "integer", minimum: 1 },
           end_line: { type: "integer", minimum: 1 },
-          reason: { type: "string" },
-          evidence: { type: "string" },
+          reason: { type: "string", maxLength: 2000 },
+          evidence: { type: "string", maxLength: 4000 },
         },
         additionalProperties: false,
       },
     },
-    uncertainties: { type: "array", items: { type: "string" } },
-    next_questions: { type: "array", items: { type: "string" } },
+    uncertainties: { type: "array", maxItems: 20, items: { type: "string", maxLength: 1000 } },
+    next_questions: { type: "array", maxItems: 20, items: { type: "string", maxLength: 1000 } },
   },
   additionalProperties: false,
 } as const;

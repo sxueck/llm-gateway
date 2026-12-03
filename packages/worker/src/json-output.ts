@@ -99,3 +99,54 @@ export function lightValidateResult(value: unknown): string[] {
   }
   return errors;
 }
+
+const TRUNCATION_SUFFIX = '… [truncated]';
+const MAX_SUMMARY_CHARS = 4000;
+const MAX_FILES_COUNT = 50;
+const MAX_PATH_CHARS = 1024;
+const MAX_REASON_CHARS = 2000;
+const MAX_EVIDENCE_CHARS = 4000;
+const MAX_LIST_ITEMS = 20;
+const MAX_LIST_ITEM_CHARS = 1000;
+
+function truncateString(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const keep = Math.max(0, max - TRUNCATION_SUFFIX.length);
+  return `${value.slice(0, keep)}${TRUNCATION_SUFFIX}`.slice(0, max);
+}
+
+function normalizeStringList(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .slice(0, MAX_LIST_ITEMS)
+    .map((item) => truncateString(item, MAX_LIST_ITEM_CHARS));
+}
+
+/**
+ * Clamp string lengths and array sizes to the gateway's Zod ceilings so a
+ * completed search run never gets rejected at report time over a verbose field.
+ */
+export function normalizeResult(value: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...value };
+  if (typeof out.summary === 'string') {
+    out.summary = truncateString(out.summary, MAX_SUMMARY_CHARS);
+  }
+  if (Array.isArray(out.files)) {
+    out.files = out.files.slice(0, MAX_FILES_COUNT).map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const f = { ...(entry as Record<string, unknown>) };
+      if (typeof f.path === 'string') f.path = truncateString(f.path, MAX_PATH_CHARS);
+      if (typeof f.reason === 'string') f.reason = truncateString(f.reason, MAX_REASON_CHARS);
+      if (typeof f.evidence === 'string') f.evidence = truncateString(f.evidence, MAX_EVIDENCE_CHARS);
+      return f;
+    });
+  }
+  if ('uncertainties' in out) {
+    out.uncertainties = normalizeStringList(out.uncertainties);
+  }
+  if ('next_questions' in out) {
+    out.next_questions = normalizeStringList(out.next_questions);
+  }
+  return out;
+}

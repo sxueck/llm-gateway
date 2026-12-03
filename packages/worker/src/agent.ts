@@ -1,4 +1,4 @@
-import { extractJson, lightValidateResult } from './json-output.js';
+import { extractJson, lightValidateResult, normalizeResult } from './json-output.js';
 import { Reporter } from './reporter.js';
 import {
   Budget,
@@ -150,7 +150,14 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
     }
     stats.turns = turn;
 
-    if (turn === convergeTurn && !convergeNudged) {
+    const isFinalTurn = exec.max_turns >= 2 && turn === exec.max_turns;
+    if (isFinalTurn) {
+      messages.push({
+        role: 'user',
+        content:
+          'Final turn: all inspection tools are now disabled. Call submit_result now with the best evidence you have gathered and list any gaps in uncertainties.',
+      });
+    } else if (turn === convergeTurn && !convergeNudged) {
       convergeNudged = true;
       messages.push({
         role: 'user',
@@ -158,7 +165,13 @@ export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {
       });
     }
 
-    const choice = await callModel(fetchImpl, config, messages, [...allowedTools, SUBMIT_TOOL_DEF], turn, deadline);
+    const turnTools = isFinalTurn
+      ? [SUBMIT_TOOL_DEF]
+      : turn >= convergeTurn
+        ? [...allowedTools.filter((t) => !DISCOVERY_TOOLS.has(t.function.name)), SUBMIT_TOOL_DEF]
+        : [...allowedTools, SUBMIT_TOOL_DEF];
+
+    const choice = await callModel(fetchImpl, config, messages, turnTools, turn, deadline, now);
     if (choice === null) {
       await failRun('model_call_failed', 'no completion choice returned');
       return;
@@ -262,7 +275,7 @@ async function submitValidated(
   result: unknown,
   stats: WorkerRunStats,
 ): Promise<void> {
-  const payload = { ...(result as Record<string, unknown>) };
+  const payload = normalizeResult(result as Record<string, unknown>);
   payload.run_id = config.runId;
   await reporter.report({
     kind: 'completed',
@@ -284,6 +297,16 @@ function safeParseParams(args: string): Record<string, unknown> {
   }
 }
 
+const MODEL_RETRY_BACKOFFS_MS = [500, 1500];
+
+function isTransientStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+}
+
 async function callModel(
   fetchImpl: typeof fetch,
   config: WorkerRunConfig,
@@ -291,28 +314,54 @@ async function callModel(
   tools: unknown[],
   turn: number,
   deadline: number,
+  now: () => number,
 ): Promise<{ message: ChatMessage } | null> {
-  const remaining = Math.max(1000, deadline - Date.now());
-  const res = await fetchImpl(`${config.baseUrl}/api/internal/agent/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-agent-service-token': config.serviceToken,
-    },
-    body: JSON.stringify({
-      run_id: config.runId,
-      model_profile: config.modelProfile,
-      turn,
-      messages,
-      tools,
-      max_tokens: config.manifest.execution_policy.max_result_tokens,
-    }),
-    signal: AbortSignal.timeout(remaining),
+  const url = `${config.baseUrl}/api/internal/agent/completions`;
+  const bodyJson = JSON.stringify({
+    run_id: config.runId,
+    model_profile: config.modelProfile,
+    turn,
+    messages,
+    tools,
+    max_tokens: config.manifest.execution_policy.max_result_tokens,
   });
-  if (!res.ok) {
-    throw new Error(`model call failed: ${res.status}`);
+
+  for (let attempt = 0; ; attempt++) {
+    const remaining = Math.max(1000, deadline - now());
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-agent-service-token': config.serviceToken,
+        },
+        body: bodyJson,
+        signal: AbortSignal.timeout(remaining),
+      });
+    } catch (error) {
+      const backoff = MODEL_RETRY_BACKOFFS_MS[attempt];
+      if (!isAbortError(error) && backoff !== undefined && now() + backoff < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, backoff));
+        continue;
+      }
+      throw error;
+    }
+
+    if (res.ok) {
+      const body = (await res.json()) as { choices?: { message: ChatMessage }[] };
+      const choice = body?.choices?.[0];
+      return choice ?? null;
+    }
+
+    const backoff = MODEL_RETRY_BACKOFFS_MS[attempt];
+    if (isTransientStatus(res.status) && backoff !== undefined && now() + backoff < deadline) {
+      await res.text().catch(() => '');
+      await new Promise((resolve) => setTimeout(resolve, backoff));
+      continue;
+    }
+
+    const detail = (await res.text().catch(() => '')).trim().slice(0, 500);
+    throw new Error(detail ? `model call failed: ${res.status}: ${detail}` : `model call failed: ${res.status}`);
   }
-  const body = (await res.json()) as { choices?: { message: ChatMessage }[] };
-  const choice = body?.choices?.[0];
-  return choice ?? null;
 }
