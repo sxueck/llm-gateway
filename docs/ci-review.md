@@ -19,27 +19,66 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 
 ## 在 CI 中运行
 
-先用同一虚拟密钥为要审核的提交[上传并 finalize 快照](agent-search-api.md#step-1上传代码快照)，保存 `snapshot_id`。快照可以包含相关依赖文件；用查询指定本次变更中需要审计的路径和重点。客户端不会自行上传工作区，也不会从服务端返回的链接跳转。
+三个客户端脚本都放在 CI 信任的代码路径，使用 Node.js 24 运行：`scripts/ci-review-scope.mjs` 按提交范围生成审计查询，`scripts/ci-snapshot.mjs` 把 `git ls-files` 的文件上传并 finalize 为快照，`scripts/ci-review.mjs` 发起审计并输出报告。客户端只把源码当作快照数据上传，不执行源码，也不从服务端返回的链接跳转。
 
-将 `scripts/ci-review.mjs` 放在 CI 信任的代码路径，使用 Node.js 24 运行。以下 GitHub Actions 步骤假定上一步 `snapshot` 已输出 `snapshot_id`，且可信代码已签出：
+`.github/workflows/docker.yml` 的 `review` job 是参考实现：`docker`、`worker` 两个镜像 job 都 `needs: review`，审计退出码非 0 时不构建也不推送；报告以 artifact `ci-review-report` 保留 14 天。checkout 需要 `fetch-depth: 0`，核心步骤如下：
 
 ```yaml
-- name: Audit repository snapshot
+- name: Resolve audit scope
+  id: scope
+  env:
+    CI_REVIEW_QUERY: ${{ vars.CI_REVIEW_QUERY }}
+    CI_REVIEW_BASE: ${{ vars.CI_REVIEW_BASE }}
+    REVIEW_BEFORE: ${{ github.event.before }}
+    REVIEW_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  run: |
+    query="$CI_REVIEW_QUERY"
+    if [ -z "$query" ]; then query=$(node scripts/ci-review-scope.mjs); fi
+    delim="REVIEW_SCOPE_$RANDOM"
+    {
+      echo "query<<$delim"
+      echo "$query"
+      echo "$delim"
+    } >> "$GITHUB_OUTPUT"
+
+- name: Upload snapshot
+  id: snapshot
+  if: steps.scope.outputs.query != ''
+  env:
+    GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+    GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
+  run: |
+    snapshot_id=$(node scripts/ci-snapshot.mjs)
+    echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
+
+- name: Audit snapshot
+  if: steps.scope.outputs.query != ''
   env:
     GATEWAY_URL: ${{ vars.GATEWAY_URL }}
     GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
     REVIEW_SNAPSHOT_ID: ${{ steps.snapshot.outputs.snapshot_id }}
-    REVIEW_QUERY: 'Review src/retry.ts and src/retry.test.ts for retry limits, cancellation, and regressions.'
-    REVIEW_MODEL_PROFILE: ci-audit-deep
+    REVIEW_QUERY: ${{ steps.scope.outputs.query }}
   run: node scripts/ci-review.mjs > ci-review.json
 ```
 
-不要在能执行不受信任的 PR 代码的 job 中注入密钥。审计源码作为快照数据传入，不需要执行源码。`GATEWAY_URL` 应填写受信任网关的 origin（不含路径）。客户端仅允许环回地址使用 HTTP，远程网关必须使用 HTTPS。
+范围基准依次为：`CI_REVIEW_BASE` → 推送前的提交（分支推送，取 `github.event.before` 与 `HEAD` 的 merge-base）→ 默认分支上的分叉点（新分支、tag、手动触发）。查询列出范围内的提交、变更文件和删除文件；二进制、锁文件和进不了快照的路径（平台禁传、空文件、超过 10 MB）不列。落在默认分支上的 tag 没有新改动，查询为空，上传和审计步骤跳过，`review` 直接通过。超过 60 个路径时只列前 60 个（文档排最后），审计器通常返回 `partial`：用 `CI_REVIEW_BASE` 缩小范围或用 `CI_REVIEW_QUERY` 固定范围后重跑。
+
+| GitHub 配置 | 用途 |
+| --- | --- |
+| `vars.GATEWAY_URL`、`secrets.GATEWAY_CI_VIRTUAL_KEY` | 受信任网关 origin 及专用虚拟密钥；必填 |
+| `vars.CI_REVIEW_MODEL_PROFILE` | 可选；不设时用网关名单首项 |
+| `vars.CI_REVIEW_FAIL_ON` | 可选；默认 `high` |
+| `vars.CI_REVIEW_BASE` | 可选；覆盖自动推断的范围基准（分支、tag 或提交） |
+| `vars.CI_REVIEW_QUERY` | 可选；整段替换查询，设置后不再按提交范围生成 |
+
+不要在能执行不受信任的 PR 代码的 job 中注入密钥：`docker.yml` 只由 push 和手动触发，脚本来自被推送的分支，不要给它加 `pull_request` 触发。`GATEWAY_URL` 应填写受信任网关的 origin（不含路径）。客户端仅允许环回地址使用 HTTP，远程网关必须使用 HTTPS。
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `GATEWAY_URL`、`GATEWAY_VIRTUAL_KEY` | 受信任网关地址及虚拟密钥；必填 |
-| `REVIEW_SNAPSHOT_ID`、`REVIEW_QUERY` | 已 finalize 的快照 ID 及审计范围；必填 |
+| `GATEWAY_URL`、`GATEWAY_VIRTUAL_KEY` | 受信任网关地址及虚拟密钥；三个脚本共用；必填 |
+| `REVIEW_BASE`、`REVIEW_BEFORE`、`REVIEW_DEFAULT_BRANCH` | `ci-review-scope.mjs` 的范围候选，依次尝试；`node scripts/ci-review-scope.mjs [repo-dir]` 把查询写到 stdout，无改动时不输出 |
+| `SNAPSHOT_TIMEOUT_SECONDS` | `ci-snapshot.mjs` 的上传总超时，1–3600 秒，默认 600 秒；stdout 只输出 `snapshot_id` |
+| `REVIEW_SNAPSHOT_ID`、`REVIEW_QUERY` | `ci-review.mjs` 的已 finalize 快照 ID 及审计范围；必填 |
 | `REVIEW_MODEL_PROFILE` | 可选；不传时使用插件默认 profile |
 | `REVIEW_PLUGIN_VERSION` | 可选；默认 `1.1.0` |
 | `REVIEW_FAIL_ON` | 阻断阈值，`low` / `medium` / `high` / `critical`，默认 `high` |

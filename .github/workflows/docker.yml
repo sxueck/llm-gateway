@@ -11,7 +11,79 @@ on:
   workflow_dispatch:
 
 jobs:
+  # CI Review（com.llm-gateway.review）：审计本次改动，退出码非 0 时 docker / worker 不构建也不推送。
+  review:
+    name: CI Review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # 审计范围按 git 历史计算：推送前的提交、默认分支和 tag 都要在本地
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24.22.1'
+
+      # 范围基准依次为 CI_REVIEW_BASE → 推送前的提交（分支推送）→ 默认分支上的分叉点（新分支、tag、手动触发）。
+      # 落在默认分支上的 tag 没有新改动：query 为空，后面的上传和审计步骤跳过。
+      - name: Resolve audit scope
+        id: scope
+        env:
+          CI_REVIEW_QUERY: ${{ vars.CI_REVIEW_QUERY }}
+          CI_REVIEW_BASE: ${{ vars.CI_REVIEW_BASE }}
+          CI_REVIEW_MODEL_PROFILE: ${{ vars.CI_REVIEW_MODEL_PROFILE }}
+          CI_REVIEW_FAIL_ON: ${{ vars.CI_REVIEW_FAIL_ON }}
+          REVIEW_BEFORE: ${{ github.event.before }}
+          REVIEW_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -n "$CI_REVIEW_MODEL_PROFILE" ]; then
+            echo "REVIEW_MODEL_PROFILE=$CI_REVIEW_MODEL_PROFILE" >> "$GITHUB_ENV"
+          fi
+          echo "REVIEW_FAIL_ON=${CI_REVIEW_FAIL_ON:-high}" >> "$GITHUB_ENV"
+          query="$CI_REVIEW_QUERY"
+          if [ -z "$query" ]; then query=$(node scripts/ci-review-scope.mjs); fi
+          delim="REVIEW_SCOPE_$RANDOM"
+          {
+            echo "query<<$delim"
+            echo "$query"
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload snapshot
+        id: snapshot
+        if: steps.scope.outputs.query != ''
+        env:
+          GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
+        run: |
+          snapshot_id=$(node scripts/ci-snapshot.mjs)
+          echo "snapshot_id=$snapshot_id" >> "$GITHUB_OUTPUT"
+
+      - name: Audit snapshot
+        if: steps.scope.outputs.query != ''
+        env:
+          GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+          GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
+          REVIEW_SNAPSHOT_ID: ${{ steps.snapshot.outputs.snapshot_id }}
+          REVIEW_QUERY: ${{ steps.scope.outputs.query }}
+        run: node scripts/ci-review.mjs > ci-review.json
+
+      - name: Upload audit report
+        if: always() && hashFiles('ci-review.json') != ''
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: ci-review-report
+          path: ci-review.json
+          retention-days: 14
+
   docker:
+    needs: review
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -60,6 +132,7 @@ jobs:
   # Agent Search Worker 镜像 craft-worker（packages/worker）：多阶段自包含构建，
   # 镜像内只含单文件 dist/index.js；网关侧 AGENT_WORKER_IMAGE 引用同名 tag。
   worker:
+    needs: review
     runs-on: ubuntu-24.04
     permissions:
       contents: read

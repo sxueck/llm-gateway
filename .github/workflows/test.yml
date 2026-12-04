@@ -44,7 +44,7 @@ jobs:
           npm run test -w @llm-gateway/backend -- --no-file-parallelism
           npx vitest run --root packages/web
           npx vitest run --root packages/worker
-          node --test scripts/ci-review.test.mjs
+          node --test scripts/ci-review.test.mjs scripts/ci-review-scope.test.mjs scripts/ci-snapshot.test.mjs
         env:
           NODE_ENV: test
           JWT_SECRET: ci-test-only-jwt-secret-must-be-at-least-32-characters
