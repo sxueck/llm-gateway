@@ -56,9 +56,9 @@ async function changes(cwd, base) {
     const status = tokens[i++];
     if (status[0] === 'R' || status[0] === 'C') i++; // 重命名/复制只保留新路径
     const file = tokens[i++];
-    if (status[0] === 'D') deleted.push(file);
-    // 进不了快照的文件审计器读不到，列出来只会被判为覆盖不完整。
-    else if (snapshotExclusion(file, (await stat(path.join(cwd, file))).size) === null) changed.push(file);
+    const isDeleted = status[0] === 'D';
+    const size = isDeleted ? undefined : (await stat(path.join(cwd, file))).size;
+    if (!snapshotExclusion(file, size)) (isDeleted ? deleted : changed).push(file);
   }
   return { changed, deleted };
 }

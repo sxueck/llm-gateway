@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -120,6 +120,26 @@ test('uploads the tracked files the gateway accepts, records the rest as exclude
   assert.equal(finalize.url, `/api/agent/snapshots/${id}/finalize`);
   // Fastify 拒绝带 application/json 却无 body 的请求。
   assert.equal(finalize.type, undefined);
+});
+
+test('skips objects in hidden directories at any depth but uploads standalone dotfiles', async (t) => {
+  const { dir } = await fixture();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const omitted = ['.github/ISSUE_TEMPLATE/bug_report.md', 'packages/x/.cache/note.md'];
+  for (const file of [...omitted, '.dockerignore']) {
+    const target = path.join(dir, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, 'fixture\n');
+  }
+  await exec('git', ['add', '-f', '--', ...omitted, '.dockerignore'], { cwd: dir });
+
+  const result = await run(dir);
+  assert.equal(result.code, 0, result.stderr);
+  const manifest = JSON.parse(result.seen[0].body).manifest;
+  const uploaded = result.seen.filter(({ method }) => method === 'PUT')
+    .map(({ url }) => decodeURIComponent(url.split('/objects/')[1])).sort();
+  assert.deepEqual(uploaded, ['.dockerignore', 'a.ts', 'packages/x/b.ts']);
+  assert.deepEqual(manifest.excluded.filter(({ path }) => omitted.includes(path)).map(({ path }) => path), omitted);
 });
 
 test('fails with the gateway error code and message without printing the key', async () => {

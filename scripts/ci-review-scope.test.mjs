@@ -110,6 +110,21 @@ test('audits the whole repository when no commit range can be determined', async
   assert.match(result.stdout, /^No commit range could be determined for this run; audit the main source packages/);
 });
 
+test('excludes changes and deletions in hidden directories from the query but keeps a standalone dotfile', async (t) => {
+  const { cwd, commit } = await fixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const base = await commit('add issue template', { '.github/ISSUE_TEMPLATE/bug_report.md': 'template\n' });
+  await commit('update repository files', {
+    '.github/ISSUE_TEMPLATE/bug_report.md': null,
+    'packages/x/.cache/note.md': 'fixture\n',
+    '.dockerignore': '*.log\n',
+  });
+  const result = await run(cwd, { REVIEW_BEFORE: base });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Changed files \(1\):\n- \.dockerignore\n/);
+  assert.doesNotMatch(result.stdout, /\.github|\.cache|Deleted files/);
+});
+
 test('caps the path list at 60 with docs last and leaves out lockfiles', async () => {
   const { cwd, commit } = await fixture();
   const bulk = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`f${String(i).padStart(2, '0')}.ts`, 'x\n']));

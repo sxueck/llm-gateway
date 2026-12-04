@@ -13,6 +13,7 @@ export function snapshotExclusion(file, size) {
   if (FORBIDDEN_PATHS.some((pattern) => segments.some((_, i) => pattern.test(segments.slice(i).join('/'))))) {
     return 'platform-forbidden path';
   }
+  if (segments.slice(0, -1).some((directory) => directory.startsWith('.'))) return 'hidden directory';
   if (size === 0) return 'empty file';
   if (size > MAX_FILE_BYTES) return 'exceeds the 10 MB snapshot file limit';
   return null;

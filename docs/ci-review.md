@@ -21,6 +21,8 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 
 三个客户端脚本都放在 CI 信任的代码路径，使用 Node.js 24 运行：`scripts/ci-review-scope.mjs` 按提交范围生成审计查询，`scripts/ci-snapshot.mjs` 把 `git ls-files` 的文件上传并 finalize 为快照，`scripts/ci-review.mjs` 发起审计并输出报告。客户端只把源码当作快照数据上传，不执行源码，也不从服务端返回的链接跳转。
 
+快照跳过任意层级以 `.` 开头的目录（如 `.github/` 和 `packages/web/.cache/`），只把其中的文件路径记入 `manifest.excluded`，不上传文件内容，也不把这些路径列入自动生成的审计范围。`.dockerignore` 等不在隐藏目录内的点文件仍按原有规则上传。若一次提交只改了隐藏目录，自动范围为空，CI 会跳过审计。
+
 `.github/workflows/docker.yml` 的 `review` job 是参考实现：`docker`、`worker` 两个镜像 job 都 `needs: review`，审计退出码非 0 时不构建也不推送；报告以 artifact `ci-review-report` 保留 14 天。checkout 需要 `fetch-depth: 0`，核心步骤如下：
 
 ```yaml
