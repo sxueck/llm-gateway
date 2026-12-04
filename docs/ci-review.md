@@ -45,7 +45,7 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
   id: snapshot
   if: steps.scope.outputs.query != ''
   env:
-    GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+    GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
     GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
   run: |
     snapshot_id=$(node scripts/ci-snapshot.mjs)
@@ -54,7 +54,7 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 - name: Audit snapshot
   if: steps.scope.outputs.query != ''
   env:
-    GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+    GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
     GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
     REVIEW_SNAPSHOT_ID: ${{ steps.snapshot.outputs.snapshot_id }}
     REVIEW_QUERY: ${{ steps.scope.outputs.query }}
@@ -65,7 +65,7 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 
 | GitHub 配置 | 用途 |
 | --- | --- |
-| `vars.GATEWAY_URL`、`secrets.GATEWAY_CI_VIRTUAL_KEY` | 受信任网关 origin 及专用虚拟密钥；必填 |
+| `secrets.GATEWAY_URL`、`secrets.GATEWAY_CI_VIRTUAL_KEY` | 受信任网关 origin 及专用虚拟密钥；必填 |
 | `vars.CI_REVIEW_MODEL_PROFILE` | 可选；不设时用网关名单首项 |
 | `vars.CI_REVIEW_FAIL_ON` | 可选；默认 `high` |
 | `vars.CI_REVIEW_BASE` | 可选；覆盖自动推断的范围基准（分支、tag 或提交） |
