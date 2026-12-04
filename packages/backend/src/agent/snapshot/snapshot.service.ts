@@ -1,5 +1,5 @@
-import { createHash } from 'crypto';
-import { mkdir, rm, writeFile, readFile, stat } from 'fs/promises';
+import { createHash, randomBytes } from 'crypto';
+import { mkdir, rename, rm, writeFile, readFile, stat } from 'fs/promises';
 import path from 'path';
 import { nanoid } from 'nanoid';
 import {
@@ -9,6 +9,12 @@ import {
   type CreateSnapshotRequest,
   type SnapshotManifest,
 } from '@llm-gateway/shared';
+import {
+  ObjectBundleError,
+  expandObjectBundle,
+  parseObjectBundle,
+  type ObjectBundleObject,
+} from './object-bundle.js';
 import { repositorySnapshotDb } from '../../db/index.js';
 import { memoryLogger } from '../../services/logger.js';
 import type { RepositorySnapshot } from '../../db/types.js';
@@ -38,7 +44,10 @@ export type SnapshotOperationError = {
     | 'invalid_manifest'
     | 'unknown_file'
     | 'hash_mismatch'
-    | 'incomplete';
+    | 'incomplete'
+    | 'invalid_bundle'
+    | 'duplicate_file'
+    | 'bundle_too_large';
   message: string;
 };
 
@@ -56,6 +65,27 @@ function objectPath(id: string, sha256: string): string {
   // sha256 已由 schema 保证为 64 位 hex，此处再防御一次，杜绝路径注入。
   if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('invalid object hash');
   return path.join(snapshotDir(id), 'objects', `${sha256}.enc`);
+}
+
+/**
+ * 摘要寻址对象的唯一落盘入口：同一目录写临时文件后 rename，读者永远看不到
+ * 半截密文；并发上传（单文件/批量/复用）同一摘要时后写者原子覆盖。
+ */
+async function writeObjectAtomic(
+  id: string,
+  sha256: string,
+  dek: Buffer,
+  plaintext: Buffer,
+): Promise<void> {
+  const target = objectPath(id, sha256);
+  const temp = `${target}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    await writeFile(temp, encryptBlob(dek, plaintext));
+    await rename(temp, target);
+  } catch (e) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw e;
+  }
 }
 
 /**
@@ -209,9 +239,8 @@ async function reuseObjects(
     try {
       const plain = decryptBlob(baseDek, await readFile(objectPath(baseSnapshotId, file.sha256)));
       if (createHash('sha256').update(plain).digest('hex') !== file.sha256) throw new Error('hash mismatch');
-      const target = objectPath(newId, file.sha256);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, encryptBlob(newDek, plain));
+      await mkdir(path.join(snapshotDir(newId), 'objects'), { recursive: true });
+      await writeObjectAtomic(newId, file.sha256, newDek, plain);
       reused.push(file.path);
     } catch (e) {
       // 单个对象读不到/解不开时退回上传该文件，不让整个 create 失败。
@@ -242,8 +271,7 @@ async function loadDek(row: RepositorySnapshot): Promise<Buffer> {
   return unwrapDek(masterKey, row.dek_encrypted);
 }
 
-export async function readManifest(row: RepositorySnapshot): Promise<SnapshotManifest> {
-  const dek = await loadDek(row);
+async function readManifestWithDek(row: RepositorySnapshot, dek: Buffer): Promise<SnapshotManifest> {
   try {
     return JSON.parse(decryptText(dek, row.manifest_encrypted));
   } catch {
@@ -254,12 +282,11 @@ export async function readManifest(row: RepositorySnapshot): Promise<SnapshotMan
   }
 }
 
-export async function putObject(
-  id: string,
-  principal: SnapshotPrincipal,
-  relPath: string,
-  content: Buffer,
-): Promise<void> {
+export async function readManifest(row: RepositorySnapshot): Promise<SnapshotManifest> {
+  return readManifestWithDek(row, await loadDek(row));
+}
+
+async function getUploadSnapshot(id: string, principal: SnapshotPrincipal): Promise<RepositorySnapshot> {
   const row = await getOwnedSnapshot(id, principal);
   if (row.status !== 'uploading') {
     throw new SnapshotError({ code: 'invalid_state', message: `snapshot ${id} is ${row.status}` });
@@ -267,10 +294,21 @@ export async function putObject(
   if (Date.now() > row.expires_at) {
     throw new SnapshotError({ code: 'expired', message: `snapshot ${id} expired` });
   }
+  return row;
+}
+
+export async function putObject(
+  id: string,
+  principal: SnapshotPrincipal,
+  relPath: string,
+  content: Buffer,
+): Promise<void> {
+  const row = await getUploadSnapshot(id, principal);
   if (!isSafeSnapshotPath(relPath)) {
     throw new SnapshotError({ code: 'unknown_file', message: 'unsafe object path' });
   }
-  const manifest = await readManifest(row);
+  const dek = await loadDek(row);
+  const manifest = await readManifestWithDek(row, dek);
   const entry = manifest.files.find((f) => f.path === relPath);
   if (!entry) {
     throw new SnapshotError({ code: 'unknown_file', message: `${relPath} is not in the snapshot manifest` });
@@ -286,11 +324,35 @@ export async function putObject(
     });
   }
 
+  await writeObjectAtomic(id, entry.sha256, dek, content);
+}
+
+/**
+ * 批量上传：属主/状态/有效期校验先于解压；整批解压并逐帧校验通过后才落盘，
+ * 任何一帧失败都不会留下部分对象。一批只读一次 DEK 与 manifest。
+ */
+export async function putObjectBundle(
+  id: string,
+  principal: SnapshotPrincipal,
+  compressed: Buffer,
+): Promise<void> {
+  const row = await getUploadSnapshot(id, principal);
   const dek = await loadDek(row);
-  const enc = encryptBlob(dek, content);
-  const target = objectPath(id, entry.sha256);
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, enc);
+  const manifest = await readManifestWithDek(row, dek);
+
+  let objects: ObjectBundleObject[];
+  try {
+    objects = parseObjectBundle(await expandObjectBundle(compressed), manifest);
+  } catch (e) {
+    if (e instanceof ObjectBundleError) {
+      throw new SnapshotError({ code: e.code, message: e.message });
+    }
+    throw e;
+  }
+
+  for (const object of objects) {
+    await writeObjectAtomic(id, object.sha256, dek, object.content);
+  }
 }
 
 export async function finalizeSnapshot(

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL('./ci-snapshot.mjs', import.meta.url));
@@ -154,6 +155,63 @@ test('fails with the gateway error code and message without printing the key', a
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /HTTP 400 \(expected 204\): hash_mismatch sha256 mismatch for a\.ts/);
   assert.ok(!result.stderr.includes(key));
+});
+
+test('negotiates gzip, packs unique objects across batches, retries once and logs confirmed progress', async (t) => {
+  const { dir, files } = await fixture();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const large = Buffer.alloc(8 * 1024 * 1024 + 1, 'X');
+  await writeFile(path.join(dir, 'large.ts'), large);
+  await writeFile(path.join(dir, 'duplicate.ts'), files['a.ts']);
+  await exec('git', ['add', '--', 'large.ts', 'duplicate.ts'], { cwd: dir });
+  let retriedBody;
+  let manifest;
+  const result = await run(dir, {}, (req, res, body) => {
+    if (req.url === '/api/agent/snapshots') {
+      manifest = JSON.parse(body).manifest;
+      res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify({
+        snapshot_id: id, status: 'uploading', object_bundle_format: 'sha256-gzip-v1',
+        upload_paths: manifest.files.map(({ path }) => path).filter((name) => name !== 'packages/x/b.ts'),
+      }));
+      return true;
+    }
+    if (req.method === 'PUT' && !retriedBody) {
+      retriedBody = body;
+      res.writeHead(503).end();
+      return true;
+    }
+    return false;
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, `${id}\n`);
+  assert.match(result.stderr, /retrying batch .* HTTP 503/);
+  assert.match(result.stderr, /3\/3 files, 2\/2 batches confirmed, \d+ payload bytes confirmed/);
+  const puts = result.seen.filter(({ method }) => method === 'PUT');
+  assert.equal(puts.length, 3);
+  assert.ok(puts.every(({ url, type }) => url === `/api/agent/snapshots/${id}/object-bundles` && type === 'application/gzip'));
+  assert.equal(puts.filter(({ body }) => body.equals(retriedBody)).length, 2);
+  const a = manifest.files.find(({ path }) => path === 'a.ts');
+  const b = manifest.files.find(({ path }) => path === 'large.ts');
+  const frames = [Buffer.concat([Buffer.from(a.sha256, 'hex'), Buffer.from(files['a.ts'])]),
+    Buffer.concat([Buffer.from(b.sha256, 'hex'), large])];
+  assert.equal(new Set(puts.map(({ body }) => frames.findIndex((expected) => expected.equals(gunzipSync(body))))).size, 2);
+  assert.ok(puts.every(({ body }) => frames.some((expected) => expected.equals(gunzipSync(body)))));
+  assert.ok(puts.reduce((sum, { body }) => sum + body.length, 0) < large.length / 10);
+  assert.equal(result.seen.at(-1).url, `/api/agent/snapshots/${id}/finalize`);
+});
+
+test('never follows a rejected upload redirect or finalizes a failed snapshot', async (t) => {
+  const { dir } = await fixture();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = await run(dir, {}, (req, res) => {
+    if (req.method !== 'PUT') return false;
+    res.writeHead(307, { location: '/ignore-this-redirect' }).end();
+    return true;
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /returned HTTP 307/);
+  assert.doesNotMatch(result.stderr, /retrying/);
+  assert.ok(result.seen.every(({ url }) => !url.includes('ignore-this-redirect') && !url.endsWith('/finalize')));
 });
 
 test('rejects a GATEWAY_URL that is not an origin before contacting the gateway', async () => {

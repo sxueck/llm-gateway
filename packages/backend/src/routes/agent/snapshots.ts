@@ -7,12 +7,17 @@ import {
 import { authenticateVirtualKey, extractVirtualKeyAuthHeader } from '../proxy/auth.js';
 import type { VirtualKeyAuthResult } from '../proxy/auth.js';
 import {
+  OBJECT_BUNDLE_FORMAT,
+  SNAPSHOT_BUNDLE_MAX_COMPRESSED_BYTES,
+} from '../../agent/snapshot/object-bundle.js';
+import {
   SnapshotError,
   createSnapshot,
   deleteSnapshot,
   finalizeSnapshot,
   getOwnedSnapshot,
   putObject,
+  putObjectBundle,
   readManifest,
 } from '../../agent/snapshot/snapshot.service.js';
 
@@ -25,6 +30,9 @@ const SNAPSHOT_ERROR_STATUS: Record<string, number> = {
   unknown_file: 400,
   hash_mismatch: 400,
   incomplete: 400,
+  invalid_bundle: 400,
+  duplicate_file: 400,
+  bundle_too_large: 413,
 };
 
 function sendSnapshotError(reply: FastifyReply, e: unknown) {
@@ -64,6 +72,13 @@ export async function agentSnapshotRoutes(fastify: FastifyInstance) {
     (_req, body, done) => done(null, body),
   );
 
+  // 批量对象上传：压缩体上限 11 MiB；解压输出在 service 内另有硬上限。
+  fastify.addContentTypeParser(
+    'application/gzip',
+    { parseAs: 'buffer', bodyLimit: SNAPSHOT_BUNDLE_MAX_COMPRESSED_BYTES },
+    (_req, body, done) => done(null, body),
+  );
+
   fastify.post('/', {
     bodyLimit: 32 * 1024 * 1024,
     handler: async (request, reply) => {
@@ -92,6 +107,8 @@ export async function agentSnapshotRoutes(fastify: FastifyInstance) {
           reused_paths: reuse.reused,
           /** 仍须 PUT 的路径全集（未提供 base 时为全部条目）。 */
           upload_paths: reuse.missing,
+          /** 批量上传协议：`sha256-gzip-v1`（PUT /:id/object-bundles，application/gzip）。 */
+          object_bundle_format: OBJECT_BUNDLE_FORMAT,
           object_upload_path_template: `/api/agent/snapshots/${row.id}/objects/{file_path}`,
           finalize_url: `/api/agent/snapshots/${row.id}/finalize`,
         });
@@ -121,6 +138,27 @@ export async function agentSnapshotRoutes(fastify: FastifyInstance) {
       }
       try {
         await putObject(id, { virtualKeyId: auth.virtualKey.id }, relPath, request.body);
+        return reply.code(204).send();
+      } catch (e) {
+        return sendSnapshotError(reply, e);
+      }
+    },
+  });
+
+  fastify.put('/:id/object-bundles', {
+    bodyLimit: SNAPSHOT_BUNDLE_MAX_COMPRESSED_BYTES,
+    handler: async (request, reply) => {
+      const auth = await requireVirtualKey(request, reply);
+      if (!auth) return reply;
+      const { id } = request.params as { id: string };
+      const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (contentType !== 'application/gzip' || !Buffer.isBuffer(request.body)) {
+        return reply.code(415).send({
+          error: { message: 'object bundles must be application/gzip', type: 'invalid_request_error', param: null, code: 'unsupported_media_type' },
+        });
+      }
+      try {
+        await putObjectBundle(id, { virtualKeyId: auth.virtualKey.id }, request.body);
         return reply.code(204).send();
       } catch (e) {
         return sendSnapshotError(reply, e);

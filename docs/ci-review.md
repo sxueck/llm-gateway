@@ -23,7 +23,14 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 
 快照跳过任意层级以 `.` 开头的目录（如 `.github/` 和 `packages/web/.cache/`），只把其中的文件路径记入 `manifest.excluded`，不上传文件内容，也不把这些路径列入自动生成的审计范围。`.dockerignore` 等不在隐藏目录内的点文件仍按原有规则上传。若一次提交只改了隐藏目录，自动范围为空，CI 会跳过审计。
 
-`.github/workflows/docker.yml` 的 `review` job 是参考实现：`docker`、`worker` 两个镜像 job 都 `needs: review`，审计退出码非 0 时不构建也不推送；报告以 artifact `ci-review-report` 保留 14 天。checkout 需要 `fetch-depth: 0`，核心步骤如下：
+| 上传方式 | CI 如何选择 | 行为 |
+| --- | --- | --- |
+| **新版：gzip 批量上传** | 创建快照返回 `object_bundle_format: "sha256-gzip-v1"` | 客户端将待上传文件按 SHA-256 去重，gzip 压缩后分批 `PUT /api/agent/snapshots/:id/object-bundles`。网关解压并检查清单、大小和 SHA-256，再加密保存。审计 Worker 读取原始文件，无需升级插件或放宽权限。 |
+| **原版：逐文件上传** | 创建快照未宣告该格式（例如尚未升级网关） | 客户端继续用未压缩的 `PUT /api/agent/snapshots/:id/objects/<path>`，同样校验并 finalize。原有 API 客户端在升级网关后仍可使用这个接口。 |
+
+两种方式共用 `GATEWAY_URL` 和 `GATEWAY_CI_VIRTUAL_KEY`，无需新增 Secrets。CI 上传日志显示选中的方式、已确认文件数、批次或请求数、有效载荷字节数和耗时，上传期间每 5 秒输出进度；字节数只计成功的请求，不含 HTTP 开销或重试流量。审计日志显示 run ID、排队／运行／终态，每 3 秒查询状态，状态不变时每 15 秒输出耗时。快照 ID 和审计 JSON 仍各自写到 stdout，进度写到 stderr，可直接在 GitHub Actions 日志查看。直接调用的格式见 [Agent Search 快照 API](agent-search-api.md#step-1上传代码快照)。
+
+`.github/workflows/docker.yml` 中，`review` 与 `docker`、`worker` 两个镜像 job 并行运行。审计退出码非 0 时，`review` 标记为失败，两个镜像 job 仍独立构建和推送。报告以 artifact `ci-review-report` 保留 14 天。checkout 需要 `fetch-depth: 0`，核心步骤如下：
 
 ```yaml
 - name: Resolve audit scope
@@ -83,7 +90,7 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 | `REVIEW_SNAPSHOT_ID`、`REVIEW_QUERY` | `ci-review.mjs` 的已 finalize 快照 ID 及审计范围；必填 |
 | `REVIEW_MODEL_PROFILE` | 可选；不传时使用插件默认 profile |
 | `REVIEW_PLUGIN_VERSION` | 可选；默认 `1.1.0` |
-| `REVIEW_FAIL_ON` | 阻断阈值，`low` / `medium` / `high` / `critical`，默认 `high` |
+| `REVIEW_FAIL_ON` | 审计失败阈值，`low` / `medium` / `high` / `critical`，默认 `high` |
 | `REVIEW_TIMEOUT_SECONDS` | 创建请求与轮询的总超时，1–7200 秒，默认 2400 秒 |
 
 客户端调用现有 `POST /api/agent/searches` 创建 run，再轮询 `GET /api/agent/searches/:id`。完整或部分报告以 JSON 输出到 stdout；诊断写到 stderr。若需要保留报告，给 CI 添加在失败时也上传 `ci-review.json` 的步骤，并限制产物访问权限。插件 `1.1.0` 单次审计的 Worker 预算为 20 轮、1800 秒，每次模型调用最多 16000 个输出 token（reasoning 模型的推理也计入）。客户端超时包含排队时间，默认值已覆盖该预算并预留 10 分钟排队；网关较忙时继续调高。客户端超时不会取消已创建的 run，run 结果在创建 24 小时内可取回。

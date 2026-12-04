@@ -2,7 +2,9 @@ import { mkdtemp, readFile, readdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { createHash } from 'crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gzipSync } from 'zlib';
+import Fastify from 'fastify';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   const rows = new Map<string, any>();
@@ -42,7 +44,14 @@ vi.mock('../../db/index.js', () => ({
 vi.mock('../../services/logger.js', () => ({
   memoryLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock('../../routes/proxy/auth.js', () => ({
+  extractVirtualKeyAuthHeader: (headers: { authorization?: string }) => headers.authorization?.slice(7),
+  authenticateVirtualKey: async (id?: string) => id
+    ? { virtualKey: { id } }
+    : { error: { code: 401, body: { error: 'missing key' } } },
+}));
 
+import { agentSnapshotRoutes } from '../../routes/agent/snapshots.js';
 import {
   buildWorkspace,
   createSnapshot,
@@ -276,4 +285,91 @@ describe('snapshot lifecycle', () => {
     await mocks.repositorySnapshotRepository.extendExpiry(row.id, original - 1_000_000);
     expect(mocks.rows.get(row.id).expires_at).toBe(renewed);
   });
+});
+
+async function snapshotApi() {
+  const app = Fastify();
+  onTestFinished(() => app.close());
+  await app.register(agentSnapshotRoutes, { prefix: '/api/agent/snapshots' });
+  return app;
+}
+
+const snapshotRoute = '/api/agent/snapshots';
+const ownerHeader = { authorization: 'Bearer vk-1' };
+const gzipHeaders = { ...ownerHeader, 'content-type': 'application/gzip' };
+const frame = (sha256: string, bytes: Buffer) => Buffer.concat([Buffer.from(sha256, 'hex'), bytes]);
+
+it('accepts gzip batches and original object PUTs in the same snapshot, including batch replay', async () => {
+  const app = await snapshotApi();
+  const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+  const files = paths.map((p) => file(p, `// content of ${p}\n`));
+  const created = await app.inject({ method: 'POST', url: snapshotRoute, headers: ownerHeader, payload: {
+    source: 'pi_local_worktree', repository: { display_name: 'api test' },
+    manifest: { format_version: 1, files, excluded: [] },
+  } });
+  expect(created.statusCode).toBe(201);
+  const { snapshot_id: id, object_bundle_format } = created.json();
+  expect(object_bundle_format).toBe('sha256-gzip-v1');
+  const base = `${snapshotRoute}/${id}`;
+  const payload = gzipSync(Buffer.concat(files.slice(0, 2).map((entry) => frame(entry.sha256, contentFor(entry)))));
+  const upload = () => app.inject({ method: 'PUT', url: `${base}/object-bundles`, headers: gzipHeaders, payload });
+  expect((await upload()).statusCode).toBe(204);
+  expect((await upload()).statusCode).toBe(204);
+  const single = await app.inject({ method: 'PUT', url: `${base}/objects/src%2Fc.ts`,
+    headers: { ...ownerHeader, 'content-type': 'application/octet-stream' }, payload: contentFor(files[2]) });
+  expect(single.statusCode).toBe(204);
+  const finalized = await app.inject({ method: 'POST', url: `${base}/finalize`, headers: ownerHeader });
+  expect(finalized.statusCode).toBe(200);
+  expect(finalized.json().status).toBe('ready');
+  expect((await upload()).statusCode).toBe(409);
+
+  const objects = path.join(storageDir, id, 'objects');
+  expect((await readdir(objects)).sort()).toEqual(files.map(({ sha256 }) => `${sha256}.enc`).sort());
+  expect(await readFile(path.join(objects, `${files[0].sha256}.enc`))).not.toEqual(contentFor(files[0]));
+  const workspace = path.join(storageDir, 'workspace');
+  await buildWorkspace(id, workspace);
+  for (const entry of files) expect(await readFile(path.join(workspace, entry.path))).toEqual(contentFor(entry));
+});
+
+it('checks ownership and rejects malformed gzip or frames before publishing any objects', async () => {
+  const app = await snapshotApi();
+  const { row, files: [a, b] } = await makeSnapshot(['a.ts', 'b.ts']);
+  const url = `${snapshotRoute}/${row.id}/object-bundles`;
+  const good = frame(a.sha256, contentFor(a));
+  const invalid = Buffer.from('not gzip');
+  const foreign = await app.inject({ method: 'PUT', url, headers: { ...gzipHeaders, authorization: 'Bearer vk-2' }, payload: invalid });
+  expect(foreign.statusCode).toBe(404);
+  const wrongType = await app.inject({ method: 'PUT', url, headers: { ...ownerHeader, 'content-type': 'application/octet-stream' }, payload: invalid });
+  expect(wrongType.statusCode).toBe(415);
+  for (const [payload, code] of [
+    [invalid, 'invalid_bundle'],
+    [gzipSync(good).subarray(0, -1), 'invalid_bundle'],
+    [gzipSync(Buffer.alloc(0)), 'invalid_bundle'],
+    [gzipSync(Buffer.concat([good, frame(b.sha256, contentFor(b).subarray(0, -1))])), 'invalid_bundle'],
+    [gzipSync(Buffer.concat([good, frame(b.sha256, Buffer.alloc(b.size, 'x'))])), 'hash_mismatch'],
+    [gzipSync(Buffer.concat([good, good])), 'duplicate_file'],
+    [gzipSync(Buffer.alloc(33)), 'unknown_file'],
+  ] as const) {
+    const response = await app.inject({ method: 'PUT', url, headers: gzipHeaders, payload });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe(code);
+  }
+  expect(await readdir(path.join(storageDir, row.id, 'objects'))).toEqual([]);
+});
+
+it('returns 413 at the compressed and expanded limits and accepts a maximum-sized object', async () => {
+  const app = await snapshotApi();
+  const bytes = Buffer.alloc(10 * 1024 * 1024, 'a');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const { row } = await createSnapshot({ virtualKeyId: 'vk-1' }, {
+    source: 'pi_local_worktree', repository: { display_name: 'api test' },
+    manifest: { format_version: 1, files: [{ path: 'a.ts', sha256, size: bytes.length }], excluded: [] },
+  });
+  const url = `${snapshotRoute}/${row.id}/object-bundles`;
+  const put = (payload: Buffer) => app.inject({ method: 'PUT', url, headers: gzipHeaders, payload });
+  expect((await put(Buffer.alloc(11 * 1024 * 1024 + 1))).statusCode).toBe(413);
+  const tooBig = await put(gzipSync(Buffer.alloc(bytes.length + 33)));
+  expect(tooBig.statusCode).toBe(413);
+  expect(tooBig.json().error.code).toBe('bundle_too_large');
+  expect((await put(gzipSync(frame(sha256, bytes)))).statusCode).toBe(204);
 });

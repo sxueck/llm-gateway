@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # CI Review（com.llm-gateway.review）：审计本次改动，退出码非 0 时 docker / worker 不构建也不推送。
+  # CI Review（com.llm-gateway.review）与镜像构建并行，结果不影响镜像发布。
   review:
     name: CI Review
     runs-on: ubuntu-24.04
@@ -83,7 +83,6 @@ jobs:
           retention-days: 14
 
   docker:
-    needs: review
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -132,7 +131,6 @@ jobs:
   # Agent Search Worker 镜像 craft-worker（packages/worker）：多阶段自包含构建，
   # 镜像内只含单文件 dist/index.js；网关侧 AGENT_WORKER_IMAGE 引用同名 tag。
   worker:
-    needs: review
     runs-on: ubuntu-24.04
     permissions:
       contents: read

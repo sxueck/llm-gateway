@@ -61,6 +61,9 @@ async function review(config) {
   const { origin, key, version, profile, snapshotId, query, timeout, failOn } = config;
   const signal = AbortSignal.timeout(timeout * 1000);
   const path = '/api/agent/searches';
+  const started = Date.now();
+  let previousStatus;
+  let lastProgress = 0;
   const matchesPlugin = (plugin) => plugin?.id === pluginId && plugin.version === version;
 
   async function request(endpoint, method, expected, body) {
@@ -91,6 +94,7 @@ async function review(config) {
   }
 
   try {
+    console.error('CI Review: creating audit run');
     const created = await request(path, 'POST', 202, {
       plugin: { id: pluginId, version },
       source: { type: 'snapshot', snapshot_id: snapshotId },
@@ -103,6 +107,17 @@ async function review(config) {
       throw new Error('Invalid gateway run creation response');
     }
 
+    const progress = (status) => {
+      const now = Date.now();
+      if (status !== previousStatus || now - lastProgress >= 15_000) {
+        console.error(`CI Review ${id}: ${status} (${Math.floor((now - started) / 1000)}s elapsed)`);
+        previousStatus = status;
+        lastProgress = now;
+      }
+    };
+    console.error(`CI Review ${id}: run created`);
+    if (created.status === 'queued' || created.status === 'running') progress(created.status);
+
     while (true) {
       const run = await request(`${path}/${id}`, 'GET', 200);
       if (run?.run_id !== id || !matchesPlugin(run.plugin) || run.model_profile !== created.model_profile ||
@@ -110,15 +125,22 @@ async function review(config) {
         throw new Error('Gateway run identity or audit inputs did not match');
       }
       if (run.status === 'completed') {
+        progress(run.status);
         const report = run.result;
         if (!isReview(report, id, snapshotId)) throw new Error('Invalid audit report');
         process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
         if (report.coverage === 'partial') throw new Error('Audit coverage is partial');
-        return report.findings.some(({ severity }) => severityOrder.indexOf(severity) >= failOn) ? 1 : 0;
+        const blocked = report.findings.some(({ severity }) => severityOrder.indexOf(severity) >= failOn);
+        console.error(`CI Review ${id}: ${blocked ? 'not passed' : 'passed'} (${report.findings.length} findings)`);
+        return blocked ? 1 : 0;
       }
-      if (failedStates.includes(run.status)) throw new Error(`Gateway run ended with status ${run.status}`);
+      if (failedStates.includes(run.status)) {
+        progress(run.status);
+        throw new Error(`Gateway run ended with status ${run.status}`);
+      }
       if (run.status !== 'queued' && run.status !== 'running') throw new Error('Unknown gateway run status');
-      await sleep(1000, undefined, { signal });
+      progress(run.status);
+      await sleep(3000, undefined, { signal });
     }
   } catch (error) {
     if (signal.aborted) throw new Error('Timed out waiting for the gateway audit', { cause: error });

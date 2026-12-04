@@ -67,6 +67,24 @@ test('starts the pinned review with a model override and reads the canonical pol
   ]);
 });
 
+test('streams queued and running progress to stderr and keeps stdout as the JSON report', async () => {
+  let polls = 0;
+  const model_profile = 'search-fast';
+  const result = await run({ reply: (req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.method === 'POST') {
+      res.writeHead(202).end(JSON.stringify({ run_id: id, plugin, model_profile, status: 'queued' }));
+    } else {
+      const status = polls++ === 0 ? 'running' : 'completed';
+      res.end(JSON.stringify({ run_id: id, plugin, model_profile, source, status, result: completed }));
+    }
+  } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), completed);
+  assert.match(result.stderr, new RegExp(`${id}: queued .*elapsed.*\\n.*${id}: running .*elapsed.*\\n.*${id}: completed`));
+  assert.match(result.stderr, /passed \(0 findings\)/);
+});
+
 test('uses inclusive block threshold and keeps the JSON report on failure', async () => {
   const result = { ...completed, findings: [finding] };
   const blocked = await run({ result });

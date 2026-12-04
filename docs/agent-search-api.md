@@ -96,12 +96,17 @@ curl -X POST http://localhost:3000/api/agent/snapshots \
   "file_count": 120,
   "total_size": 345678,
   "expires_at": 1735689600000,
+  "object_bundle_format": "sha256-gzip-v1",
   "object_upload_path_template": "/api/agent/snapshots/snap_xxx/objects/{file_path}",
   "finalize_url": "/api/agent/snapshots/snap_xxx/finalize"
 }
 ```
 
-### 1.2 逐个上传文件内容
+### 1.2 上传文件内容：逐文件 PUT 或 gzip 批量 PUT
+
+两种方式可以用于同一快照，均只上传创建响应中 `upload_paths` 指定的对象。确认上传成功后再 finalize。`scripts/ci-snapshot.mjs` 仅在收到 `object_bundle_format: "sha256-gzip-v1"` 时选择 gzip 批量上传；未宣告时使用逐文件上传。
+
+#### 原版：逐文件上传
 
 `PUT /api/agent/snapshots/:id/objects/<url-encoded 相对路径>`，body 为原始文件字节（`application/octet-stream`）。服务端校验 sha256，不匹配返回 `hash_mismatch`。
 
@@ -110,6 +115,35 @@ curl -X PUT "http://localhost:3000/api/agent/snapshots/snap_xxx/objects/src%2Fin
   -H "Authorization: Bearer $VKEY" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @src/index.ts
+```
+
+#### 新版：gzip 批量上传
+
+`PUT /api/agent/snapshots/:id/object-bundles`，请求头 `Content-Type: application/gzip`，body 为 gzip 压缩的二进制批次。解压后依次拼接以下记录，不加分隔符或路径：
+
+1. 对象 SHA-256 的 32 个原始字节（不是 64 字符的十六进制字符串）。
+2. 对象的完整原始内容，长度取快照清单中该 SHA-256 对应的 `size`。
+
+每批压缩后最多 11 MiB，解压后最多 10 MiB + 32 字节（含每条记录的 SHA-256）。客户端通常以 8 MiB 为批次目标；允许超过目标的单个文件独立成批。内容相同的文件只发送一份对象。网关核对快照归属、状态、容量、记录边界和 SHA-256，校验通过后加密保存，成功返回 `204`。同一个对象批次可重新发送；不要把 POST 创建快照或 POST 创建审计任务作为同样的重试操作。
+
+以下示例从两个已列在清单中且内容不同的文件生成并上传一个批次：
+
+```bash
+node -e '
+  const { readFileSync } = require("node:fs");
+  const { createHash } = require("node:crypto");
+  const { gzipSync } = require("node:zlib");
+  const frames = process.argv.slice(1).flatMap((file) => {
+    const data = readFileSync(file);
+    return [createHash("sha256").update(data).digest(), data];
+  });
+  process.stdout.write(gzipSync(Buffer.concat(frames), { level: 3 }));
+' src/a.ts src/b.ts > snapshot-objects.gz
+
+curl -f -X PUT "$GW/api/agent/snapshots/$SNAP_ID/object-bundles" \
+  -H "Authorization: Bearer $VKEY" \
+  -H "Content-Type: application/gzip" \
+  --data-binary @snapshot-objects.gz
 ```
 
 ### 1.3  finalize
