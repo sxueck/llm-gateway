@@ -4,7 +4,7 @@ export const REVIEW_MANIFEST: WorkerPluginManifest = {
   schema_version: "1",
   id: "com.llm-gateway.review",
   name: "CI Review",
-  version: "1.0.0",
+  version: "1.1.0",
   description:
     "Read-only CI audit of a repository snapshot, with evidence, severity, and remediation for each finding.",
   runtime: { kind: "pi-worker", min_pi_version: "0.85.1" },
@@ -24,17 +24,14 @@ export const REVIEW_MANIFEST: WorkerPluginManifest = {
     exclude_globs: [".env", ".env.*", ".git/**", "node_modules/**", "dist/**", "build/**"],
   },
   execution_policy: {
-    max_turns: 12,
-    timeout_seconds: 180,
+    max_turns: 20,
+    timeout_seconds: 1800,
     max_files_read: 80,
     max_total_read_lines: 12_000,
-    max_result_tokens: 5000,
+    // 模型调用的输出上限也包含推理 token，为最终报告留出空间。
+    max_result_tokens: 16_000,
   },
-  model_policy: {
-    profile: "search-fast",
-    allow_client_override: true,
-    allowed_profiles: ["search-fast", "search-deep"],
-  },
+  model_policy: { profile_source: "deployment", allow_client_override: true },
 };
 
 export const REVIEW_PROMPT_MD = `# CI code audit

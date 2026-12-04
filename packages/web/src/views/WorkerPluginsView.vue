@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
         <Column :header="t('workerPlugins.colRuntime')" style="min-width: 190px">
           <template #body="{ data: row }">
             <div class="configuration-summary">
-              <code class="configuration-profile">{{ row.model_profile }}</code>
+              <code class="configuration-profile">{{ row.model_profile ?? t('workerPlugins.modelProfileNotConfigured') }}</code>
               <span>{{ t('workerPlugins.toolCount', { count: row.tools.length }) }}</span>
               <span>{{ t('workerPlugins.turnBudget', { turns: row.max_turns, seconds: row.timeout_seconds }) }}</span>
             </div>
@@ -398,7 +398,7 @@ onBeforeUnmount(() => {
 
         <DescriptionList single>
           <DescriptionItem :label="t('workerPlugins.modelProfile')">
-            {{ selectedPlugin.model_profile }}
+            {{ selectedPlugin.model_profile ?? t('workerPlugins.modelProfileNotConfigured') }}
           </DescriptionItem>
           <DescriptionItem
             v-if="selectedPlugin.allow_client_override && selectedPlugin.allowed_profiles?.length"

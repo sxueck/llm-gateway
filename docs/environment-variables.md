@@ -93,6 +93,12 @@ LLM Gateway 的运行时配置只有两个真实来源：**环境变量**（部�
 | `NO_PROXY`                    | 空     | 例外主机列表（逗号分隔，支持 `*` 通配），命中的地址不走代理。 |
 | `HTTP_KEEP_ALIVE_MAX_SOCKETS` | `64`   | 上游 HTTP keep-alive agent 的最大 socket 数。                 |
 
+## Agent Worker
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `AGENT_WORKER_MODEL_PROFILES` | 未设置 | JSON 对象：键为插件 ID，值为非空且无重复的网关模型名数组。首项为默认模型，数组为可选名单。只适用于 manifest 声明 `model_policy.profile_source: "deployment"` 的插件版本，例如 [Review 1.1.0](ci-review.md)。修改后重启后端。 |
+
 ## Jev 专家路由
 
 | 变量 | 默认值 | 说明 |

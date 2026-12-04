@@ -49,7 +49,7 @@ interface ModelPolicy {
 /** 模拟 resolvePlugin 的返回：未声明白名单的存量 manifest 没有该键（而非 undefined 占位）。 */
 function pluginWith(policy: ModelPolicy) {
   const { allowed_profiles, ...rest } = policy;
-  const manifest: Record<string, unknown> = { id: 'com.llm-gateway.review', version: '1.0.0' };
+  const manifest: Record<string, unknown> = { id: 'com.llm-gateway.review', version: '1.1.0' };
   manifest.model_policy = allowed_profiles ? { ...rest, allowed_profiles } : rest;
   return { manifest, digest: 'sha256:' + 'a'.repeat(64), files: {} };
 }

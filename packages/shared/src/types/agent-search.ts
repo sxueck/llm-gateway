@@ -23,33 +23,70 @@ export const pluginWorkspacePolicySchema = z.object({
 
 export const pluginExecutionPolicySchema = z.object({
   max_turns: z.number().int().min(1).max(20),
-  timeout_seconds: z.number().int().min(10).max(600),
+  // CI 审计类插件按 reasoning 模型的输出速度放宽墙钟上限；调度器另加 60 秒 margin 后才强制结束。
+  timeout_seconds: z.number().int().min(10).max(3600),
   max_files_read: z.number().int().min(1).max(200),
   max_total_read_lines: z.number().int().min(100).max(100_000),
   max_result_tokens: z.number().int().min(256).max(32_000),
 });
 
+/**
+ * `deployment`：manifest 不声明 profile/allowed_profiles，profile 列表由部署方通过
+ * 网关配置 AGENT_WORKER_MODEL_PROFILES 提供（首项为默认，列表即 override 白名单）。
+ * 省略时保持旧契约：必须声明 profile，digest 不变。
+ */
+export const modelProfileListSchema = z
+  .array(z.string().min(1).max(128))
+  .min(1)
+  .refine((profiles) => new Set(profiles).size === profiles.length, {
+    message: "must not contain duplicate profile names",
+  });
+
 export const pluginModelPolicySchema = z
   .object({
-    profile: z.string().min(1),
+    /** 省略（即 "manifest"）为旧契约；"deployment" 时不得声明 profile/allowed_profiles。 */
+    profile_source: z.literal("deployment").optional(),
+    profile: z.string().min(1).optional(),
     allow_client_override: z.boolean().default(false),
-    /**
-     * 可选的 override 白名单：allow_client_override 为 true 时客户端只能在列表内选取
-     * model_profile（run 入口在查模型前拒绝越界值）；出现时必须包含 profile 默认值。
-     * 省略时保持旧契约且不参与 digest（optional 而非 default，解析输出不会补出该键）。
-     */
-    allowed_profiles: z
-      .array(z.string().min(1).max(128))
-      .min(1)
-      .refine((profiles) => new Set(profiles).size === profiles.length, {
-        message: "must not contain duplicate profile names",
-      })
-      .optional(),
+    /** 静态白名单须包含默认 profile；部署模式的名单由后端环境变量提供。 */
+    allowed_profiles: modelProfileListSchema.optional(),
   })
-  .refine((policy) => policy.allowed_profiles?.includes(policy.profile) ?? true, {
-    message: "must contain the default profile",
-    path: ["allowed_profiles"],
+  .superRefine((policy, ctx) => {
+    if (policy.profile_source === "deployment") {
+      if (policy.profile !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["profile"],
+          message: "must not be set when profile_source is deployment",
+        });
+      }
+      if (policy.allowed_profiles !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["allowed_profiles"],
+          message: "must not be set when profile_source is deployment",
+        });
+      }
+      return;
+    }
+    if (policy.profile === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["profile"],
+        message: "Required unless profile_source is deployment",
+      });
+      return;
+    }
+    if (policy.allowed_profiles && !policy.allowed_profiles.includes(policy.profile)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["allowed_profiles"],
+        message: "must contain the default profile",
+      });
+    }
   });
+
+export type PluginModelPolicy = z.infer<typeof pluginModelPolicySchema>;
 
 /**
  * 插件声明的可调 run 参数（qoder 的 search breadth / plan perspective 模式）：

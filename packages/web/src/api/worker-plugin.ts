@@ -8,9 +8,10 @@ export interface WorkerPluginVersion {
   description: string | null;
   status: "draft" | "published" | "deprecated" | "revoked";
   changelog: string | null;
-  model_profile: string;
+  model_profile: string | null;
   allow_client_override: boolean;
-  /** 仅当 manifest 声明了 override 白名单时存在。 */
+  profile_source?: "deployment";
+  /** 生效的 override 白名单，未配置时省略。 */
   allowed_profiles?: string[];
   tools: string[];
   max_turns: number;

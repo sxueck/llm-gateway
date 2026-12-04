@@ -10,7 +10,7 @@ const exec = promisify(execFile);
 const script = fileURLToPath(new URL('./ci-review.mjs', import.meta.url));
 const id = 'asr_ci_1';
 const snapshot = 'snap_ci_1';
-const plugin = { id: 'com.llm-gateway.review', version: '1.0.0' };
+const plugin = { id: 'com.llm-gateway.review', version: '1.1.0' };
 const source = { type: 'snapshot', snapshot_id: snapshot };
 const key = 'ci-local-test-key';
 const file = { path: 'limits.ts', start_line: 1, end_line: 2, reason: 'Defines the retry budget.' };
@@ -96,7 +96,7 @@ test('does not pass partial coverage, a malformed report, or a failed run', asyn
 
 test('rejects mismatched plugin, model, or snapshot metadata on the polled run', async () => {
   for (const runFields of [
-    { plugin: { ...plugin, version: '1.0.1' } },
+    { plugin: { ...plugin, version: '1.1.1' } },
     { model_profile: 'search-deep' },
     { source: { ...source, snapshot_id: 'snap_different' } },
   ]) {
@@ -122,6 +122,17 @@ test('times out even if the HTTP request hangs', async () => {
   assert.equal(result.code, 2);
   assert.match(result.stderr, /Timed out/);
   assert.equal(result.stdout, '');
+});
+
+test('accepts a timeout up to 7200 seconds and rejects larger or non-integer values', async () => {
+  const accepted = await run({ env: { REVIEW_TIMEOUT_SECONDS: '7200' } });
+  assert.equal(accepted.code, 0, accepted.stderr);
+  for (const REVIEW_TIMEOUT_SECONDS of ['7201', '0', '2.5', 'abc']) {
+    const result = await run({ env: { REVIEW_TIMEOUT_SECONDS } });
+    assert.equal(result.code, 2);
+    assert.equal(result.seen.length, 0);
+    assert.match(result.stderr, /REVIEW_TIMEOUT_SECONDS must be an integer from 1 to 7200/);
+  }
 });
 
 test('rejects redirects without a second request or printing the credential', async () => {

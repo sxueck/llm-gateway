@@ -10,6 +10,7 @@ import {
   SNAPSHOT_RETENTION_MS,
 } from '../snapshot/snapshot.service.js';
 import { memoryLogger } from '../../services/logger.js';
+import { resolveEffectiveModelPolicy, resolveRequestedProfile } from './model-policy.js';
 import type { AgentSearchRun } from '../../db/types.js';
 import type {
   CreateSearchRunRequest,
@@ -108,26 +109,22 @@ export async function validateRunInputs(principal: { virtualKeyId: string }, bod
     });
   }
 
-  let profile = plugin.manifest.model_policy.profile;
-  const override = body.options?.model_profile;
-  if (override && override !== profile) {
-    const { allow_client_override: allowOverride, allowed_profiles: allowedProfiles } =
-      plugin.manifest.model_policy;
-    if (!allowOverride) {
-      throw new RunError({
-        code: 'model_profile_override_forbidden',
-        message: `plugin ${plugin.manifest.id} does not allow client model_profile override`,
-      });
-    }
-    // 白名单在查模型之前拒绝：越界 profile 不泄露其是否已在网关配置；省略白名单则不限制。
-    if (allowedProfiles && !allowedProfiles.includes(override)) {
-      throw new RunError({
-        code: 'model_profile_override_forbidden',
-        message: `plugin ${plugin.manifest.id} only allows model_profile override within: ${allowedProfiles.join(', ')}`,
-      });
-    }
-    profile = override;
+  // 生效策略：manifest 自带（旧契约），或 profile_source=deployment 时取自部署配置。
+  // 部署配置缺失/非法时 fail closed，以 model_profile_not_configured 提示部署方如何修复。
+  const effectivePolicy = resolveEffectiveModelPolicy(plugin.manifest);
+  if (!effectivePolicy.ok) {
+    throw new RunError({ code: effectivePolicy.code, message: effectivePolicy.message });
   }
+  // 白名单在查模型之前拒绝：越界 profile 不泄露其是否已在网关配置；省略白名单则不限制。
+  const requested = resolveRequestedProfile(
+    plugin.manifest.id,
+    effectivePolicy,
+    body.options?.model_profile,
+  );
+  if (!requested.ok) {
+    throw new RunError({ code: requested.code, message: requested.message });
+  }
+  const profile = requested.profile;
   // 无论是否 override，最终 profile 都必须是网关中已启用的模型。
   const model = await modelDb.getByName(profile);
   if (!model) {

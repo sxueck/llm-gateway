@@ -1,28 +1,21 @@
 # CI Review：在流水线中审计代码
 
-`com.llm-gateway.review@1.0.0` 随后端启动发布。它按给定范围审计仓库快照，重点检查代码回归、数据完整性、防御性安全控制和关键回归测试缺口。Worker 只读源码，不运行项目代码；报告为每个问题提供严重级别、文件行号、影响和修复建议。
+`com.llm-gateway.review@1.1.0` 随后端启动发布，不再绑定任何固定模型名。它按给定范围审计仓库快照，重点检查代码回归、数据完整性、防御性安全控制和关键回归测试缺口。Worker 只读源码，不运行项目代码；报告为每个问题提供严重级别、文件行号、影响和修复建议。
 
 ## 配置网关和模型
 
 1. 更新网关后端和 `craft-worker` 镜像，并[启用 Worker](docker-deployment.md#启用-agent-search-craft-worker)。生产环境使用 Docker 执行器。
-2. 在网关创建并启用名为 `search-fast` 的模型作为默认 profile。需要第二个选项时，另建并启用 `search-deep`。这些是**网关模型名**，不是上游模型 ID 或别名；请选支持工具调用的模型。也可以只部署 `search-deep`，但调用者必须显式指定它。
+2. 在网关启用要用于审计的模型（需要支持工具调用）。把**网关模型名**填入下方配置，名称不限；不要填上游模型 ID 或别名。
 3. 为流水线创建专用虚拟密钥，通过 CI secret 注入。运行费用记在此密钥下。只上传允许发送到网关及所选模型服务的代码，不要上传含密钥或其他敏感内容的快照。
 
-Worker 插件的版本清单使用 `model_policy` 配置模型。内置 Review 的配置为：
+在后端 `.env`（Compose 部署为 `compose/.env`）设置以下变量，然后重启后端（Compose 用 `docker compose up -d`）：
 
-```json
-{
-  "model_policy": {
-    "profile": "search-fast",
-    "allow_client_override": true,
-    "allowed_profiles": ["search-fast", "search-deep"]
-  }
-}
+```dotenv
+AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-deep"]}'
 ```
 
-- `profile` 是缺省值；`allowed_profiles` 存在时必须包含它，条目不能重复。`allow_client_override: false` 时只能用缺省值。
-- 不在名单内的覆盖请求返回 `403 model_profile_override_forbidden`；选了名单内尚未启用的 profile 返回 `400 model_profile_not_configured`。不会自动改用另一 profile。
-- 管理员可在 Worker 插件页或用 `POST /api/admin/worker-plugins` 发布包含自定义模型名单的同一插件新版本。发布版本不可变；在 CI 中用 `REVIEW_PLUGIN_VERSION` 固定选用的具体版本，且保留下文的报告契约。可在 Worker 插件详情查看名单。未声明名单的旧插件沿用原先的覆盖规则。
+- 第一个模型 `ci-audit` 是默认值。可只填一个，也可填多个；CI 用 `REVIEW_MODEL_PROFILE`（直接调用 API 用 `options.model_profile`）选名单内的模型。Worker 插件详情会显示配置的默认值和名单。
+- 名单外的选择返回 `403 model_profile_override_forbidden`；未配置名单、配置格式错误、选中的模型未启用均返回 `400 model_profile_not_configured`，不会回退到其他模型。
 
 ## 在 CI 中运行
 
@@ -37,7 +30,7 @@ Worker 插件的版本清单使用 `model_policy` 配置模型。内置 Review �
     GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
     REVIEW_SNAPSHOT_ID: ${{ steps.snapshot.outputs.snapshot_id }}
     REVIEW_QUERY: 'Review src/retry.ts and src/retry.test.ts for retry limits, cancellation, and regressions.'
-    REVIEW_MODEL_PROFILE: search-deep
+    REVIEW_MODEL_PROFILE: ci-audit-deep
   run: node scripts/ci-review.mjs > ci-review.json
 ```
 
@@ -48,11 +41,11 @@ Worker 插件的版本清单使用 `model_policy` 配置模型。内置 Review �
 | `GATEWAY_URL`、`GATEWAY_VIRTUAL_KEY` | 受信任网关地址及虚拟密钥；必填 |
 | `REVIEW_SNAPSHOT_ID`、`REVIEW_QUERY` | 已 finalize 的快照 ID 及审计范围；必填 |
 | `REVIEW_MODEL_PROFILE` | 可选；不传时使用插件默认 profile |
-| `REVIEW_PLUGIN_VERSION` | 可选；默认 `1.0.0`，不使用 `latest` |
+| `REVIEW_PLUGIN_VERSION` | 可选；默认 `1.1.0` |
 | `REVIEW_FAIL_ON` | 阻断阈值，`low` / `medium` / `high` / `critical`，默认 `high` |
-| `REVIEW_TIMEOUT_SECONDS` | 创建请求与轮询的总超时，1–1800 秒，默认 300 秒 |
+| `REVIEW_TIMEOUT_SECONDS` | 创建请求与轮询的总超时，1–7200 秒，默认 2400 秒 |
 
-客户端调用现有 `POST /api/agent/searches` 创建 run，再轮询 `GET /api/agent/searches/:id`。完整或部分报告以 JSON 输出到 stdout；诊断写到 stderr。若需要保留报告，给 CI 添加在失败时也上传 `ci-review.json` 的步骤，并限制产物访问权限。超时包含排队时间；网关较忙时可调高超时。客户端超时不会取消已创建的 run。
+客户端调用现有 `POST /api/agent/searches` 创建 run，再轮询 `GET /api/agent/searches/:id`。完整或部分报告以 JSON 输出到 stdout；诊断写到 stderr。若需要保留报告，给 CI 添加在失败时也上传 `ci-review.json` 的步骤，并限制产物访问权限。插件 `1.1.0` 单次审计的 Worker 预算为 20 轮、1800 秒，每次模型调用最多 16000 个输出 token（reasoning 模型的推理也计入）。客户端超时包含排队时间，默认值已覆盖该预算并预留 10 分钟排队；网关较忙时继续调高。客户端超时不会取消已创建的 run，run 结果在创建 24 小时内可取回。
 
 | 退出码 | 含义 |
 | --- | --- |

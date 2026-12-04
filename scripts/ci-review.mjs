@@ -20,13 +20,14 @@ function readConfig(env) {
   if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     throw new Error('GATEWAY_URL must use HTTPS outside loopback');
   }
-  const version = env.REVIEW_PLUGIN_VERSION ?? '1.0.0';
+  const version = env.REVIEW_PLUGIN_VERSION ?? '1.1.0';
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('REVIEW_PLUGIN_VERSION must be a concrete x.y.z version');
   const failOn = severityOrder.indexOf(env.REVIEW_FAIL_ON ?? 'high');
   if (failOn < 0) throw new Error('REVIEW_FAIL_ON must be low, medium, high, or critical');
-  const timeout = Number(env.REVIEW_TIMEOUT_SECONDS ?? 300);
-  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 1800) {
-    throw new Error('REVIEW_TIMEOUT_SECONDS must be an integer from 1 to 1800');
+  // 默认值覆盖插件 1.1.0 的 1800 秒审计预算并预留 10 分钟排队。
+  const timeout = Number(env.REVIEW_TIMEOUT_SECONDS ?? 2400);
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 7200) {
+    throw new Error('REVIEW_TIMEOUT_SECONDS must be an integer from 1 to 7200');
   }
   return {
     origin: url.origin, key: required('GATEWAY_VIRTUAL_KEY'), version, failOn, timeout,

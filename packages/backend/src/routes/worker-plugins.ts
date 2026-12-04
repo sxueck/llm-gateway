@@ -11,6 +11,7 @@ import {
   setPluginStatus,
   PluginStoreError,
 } from "../agent/plugins/store.js";
+import { resolveEffectiveModelPolicy } from "../agent/run/model-policy.js";
 
 const STORE_ERROR_STATUS: Record<string, number> = {
   duplicate_plugin_version: 409,
@@ -41,28 +42,31 @@ export async function workerPluginRoutes(fastify: FastifyInstance) {
       userId ? userPluginEnrollmentDb.listByUser(userId) : Promise.resolve([]),
     ]);
     return {
-      plugins: plugins.map((p) => ({
-        id: p.id,
-        version: p.version,
-        digest: p.digest,
-        name: p.name,
-        description: p.description,
-        status: p.status,
-        changelog: p.changelog,
-        model_profile: p.manifest.model_policy.profile,
-        allow_client_override: p.manifest.model_policy.allow_client_override,
-        // 仅在 manifest 声明了白名单时出现，旧插件目录响应形状保持不变
-        ...(p.manifest.model_policy.allowed_profiles && {
-          allowed_profiles: p.manifest.model_policy.allowed_profiles,
-        }),
-        tools: p.manifest.tool_policy.allow,
-        max_turns: p.manifest.execution_policy.max_turns,
-        timeout_seconds: p.manifest.execution_policy.timeout_seconds,
-        published_at: p.published_at,
-        deprecated_at: p.deprecated_at,
-        revoked_at: p.revoked_at,
-        created_at: p.created_at,
-      })),
+      plugins: plugins.map((p) => {
+        const policy = resolveEffectiveModelPolicy(p.manifest);
+        return {
+          id: p.id,
+          version: p.version,
+          digest: p.digest,
+          name: p.name,
+          description: p.description,
+          status: p.status,
+          changelog: p.changelog,
+          model_profile: policy.ok ? policy.profile : null,
+          allow_client_override: p.manifest.model_policy.allow_client_override,
+          ...(p.manifest.model_policy.profile_source && {
+            profile_source: p.manifest.model_policy.profile_source,
+          }),
+          ...(policy.ok && policy.allowedProfiles && { allowed_profiles: policy.allowedProfiles }),
+          tools: p.manifest.tool_policy.allow,
+          max_turns: p.manifest.execution_policy.max_turns,
+          timeout_seconds: p.manifest.execution_policy.timeout_seconds,
+          published_at: p.published_at,
+          deprecated_at: p.deprecated_at,
+          revoked_at: p.revoked_at,
+          created_at: p.created_at,
+        };
+      }),
       enrollments: enrollments.map((e) => ({
         plugin_id: e.plugin_id,
         version: e.version,

@@ -77,8 +77,8 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
     const catalog = await fetch(`${gatewayBaseUrl}/api/admin/worker-plugins`, { headers: { authorization: `Bearer ${token}` } });
     expect(catalog.status).toBe(200);
     expect(await catalog.json()).toMatchObject({ plugins: expect.arrayContaining([expect.objectContaining({
-      id: "com.llm-gateway.review", version: "1.0.0", model_profile: "search-fast",
-      allowed_profiles: ["search-fast", "search-deep"],
+      id: "com.llm-gateway.review", version: "1.1.0", model_profile: models.openai,
+      allowed_profiles: expect.arrayContaining([model]),
     })]) });
     const provider = await jsonApi("/admin/providers", "POST", token, {
       id: "prov-e2e-review", name: "E2E CI Review", apiKey: MOCK_UPSTREAM_KEY,
@@ -103,10 +103,10 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
     expect((await jsonApi(`/agent/snapshots/${snapshotId}/finalize`, "POST", key, {})).status).toBe(200);
 
     const rejected = await jsonApi("/agent/searches", "POST", key, {
-      plugin: { id: "com.llm-gateway.review", version: "1.0.0" },
+      plugin: { id: "com.llm-gateway.review", version: "1.1.0" },
       source: { type: "snapshot", snapshot_id: snapshotId },
       query: "Audit retry.ts for retry budget regressions.",
-      options: { model_profile: models.openai },
+      options: { model_profile: models.gemini },
     });
     expect(rejected.status).toBe(403);
     expect(await rejected.json()).toMatchObject({ error: { code: "model_profile_override_forbidden" } });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compileOutputSchema } from "./output-schema.js";
-import { REVIEW_OUTPUT_SCHEMA } from "./review.js";
+import { pluginExecutionPolicySchema, workerPluginManifestSchema } from "@llm-gateway/shared";
+import { REVIEW_MANIFEST, REVIEW_OUTPUT_SCHEMA } from "./review.js";
 
 const validate = compileOutputSchema(JSON.stringify(REVIEW_OUTPUT_SCHEMA));
 const finding = {
@@ -20,6 +21,25 @@ const report = {
   files: [],
   uncertainties: [],
 };
+
+describe("Review plugin budgets", () => {
+  it("validates the Review 1.1.0 manifest and its audit budget", () => {
+    expect(REVIEW_MANIFEST.version).toBe("1.1.0");
+    expect(REVIEW_MANIFEST.execution_policy).toMatchObject({
+      max_turns: 20,
+      timeout_seconds: 1800,
+      max_result_tokens: 16_000,
+    });
+    expect(workerPluginManifestSchema.safeParse(REVIEW_MANIFEST).success).toBe(true);
+  });
+
+  it("accepts execution timeouts up to one hour", () => {
+    const policy = REVIEW_MANIFEST.execution_policy;
+    expect(pluginExecutionPolicySchema.safeParse({ ...policy, timeout_seconds: 3600 }).success).toBe(true);
+    expect(pluginExecutionPolicySchema.safeParse({ ...policy, timeout_seconds: 3601 }).success).toBe(false);
+    expect(pluginExecutionPolicySchema.safeParse({ ...policy, max_turns: 21 }).success).toBe(false);
+  });
+});
 
 describe("Review plugin output contract", () => {
   it("requires a finding or supporting evidence for complete coverage", () => {
