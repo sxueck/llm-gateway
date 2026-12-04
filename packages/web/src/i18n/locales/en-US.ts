@@ -1990,6 +1990,7 @@ export default {
     details: 'Details',
     noDescription: 'No description',
     modelProfile: 'Model profile',
+    allowedProfiles: 'Allowed override profiles',
     budget: 'Budget',
     budgetValue: '{turns} turns · {seconds}s',
     publishedAt: 'Published at',

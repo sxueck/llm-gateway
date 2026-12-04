@@ -1988,6 +1988,7 @@ export default {
     details: '详情',
     noDescription: '暂无插件说明',
     modelProfile: '模型 Profile',
+    allowedProfiles: '允许覆盖的 Profile',
     budget: '执行预算',
     budgetValue: '{turns} 轮 · {seconds} 秒',
     publishedAt: '发布时间',

@@ -400,6 +400,19 @@ onBeforeUnmount(() => {
           <DescriptionItem :label="t('workerPlugins.modelProfile')">
             {{ selectedPlugin.model_profile }}
           </DescriptionItem>
+          <DescriptionItem
+            v-if="selectedPlugin.allow_client_override && selectedPlugin.allowed_profiles?.length"
+            :label="t('workerPlugins.allowedProfiles')"
+          >
+            <div class="inline-controls">
+              <Tag
+                v-for="profile in selectedPlugin.allowed_profiles"
+                :key="profile"
+                :value="profile"
+                severity="secondary"
+              />
+            </div>
+          </DescriptionItem>
           <DescriptionItem :label="t('workerPlugins.budget')">
             {{ t('workerPlugins.budgetValue', { turns: selectedPlugin.max_turns, seconds: selectedPlugin.timeout_seconds }) }}
           </DescriptionItem>

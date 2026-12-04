@@ -60,6 +60,7 @@ const RANKED_SEARCH_FIELDS = new Map<string, readonly string[]>([
   ['com.llm-gateway.code-search', []],
   ['com.llm-gateway.impact-trace', ['callers']],
   ['com.llm-gateway.test-locator', ['reference_patterns']],
+  ['com.llm-gateway.review', ['findings']],
 ]);
 
 export async function runSearchAgent(config: WorkerRunConfig): Promise<void> {

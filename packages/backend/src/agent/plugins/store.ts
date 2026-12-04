@@ -30,6 +30,12 @@ import {
   TEST_LOCATOR_PROMPT_MD,
 } from "./test-locator.js";
 import {
+  REVIEW_INPUT_SCHEMA,
+  REVIEW_MANIFEST,
+  REVIEW_OUTPUT_SCHEMA,
+  REVIEW_PROMPT_MD,
+} from "./review.js";
+import {
   agentSearchRunDb,
   systemConfigDb,
   userPluginEnrollmentDb,
@@ -149,6 +155,7 @@ export const BUILTIN_PLUGIN_BUNDLES: PluginBundle[] = [
     TEST_LOCATOR_INPUT_SCHEMA,
     TEST_LOCATOR_OUTPUT_SCHEMA,
   ),
+  bundle(REVIEW_MANIFEST, REVIEW_PROMPT_MD, REVIEW_INPUT_SCHEMA, REVIEW_OUTPUT_SCHEMA),
 ];
 
 // 记录已 seed 过的内置版本，使删除后的版本重启不被重新创建

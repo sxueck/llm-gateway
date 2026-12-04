@@ -16,6 +16,8 @@ Agent Search 是网关提供的**只读跨文件代码检索**能力：其将一
 - **密钥隔离**：全程只需一个虚拟密钥（`Authorization: Bearer <key>`），worker 接触不到 provider key，也接触不到你的虚拟密钥。
 - **计量归户**：检索消耗的模型 token / 费用记账到发起 run 的虚拟密钥名下，可在管理端查看。
 
+需要在流水线中做代码审计时，使用内置 [CI Review 插件和客户端](ci-review.md)。
+
 ## 前置条件
 
 1. **虚拟密钥**：在 Web UI 或 `/api/admin/virtual-keys` 创建一个启用状态的虚拟密钥。
@@ -149,7 +151,7 @@ curl -X POST http://localhost:3000/api/agent/searches \
 - `source.type`：目前仅支持 `"snapshot"`。
 - `query`：检索问题（1–8000 字符）。好的 query 是具体的行为/调用链问题，而不是关键词堆砌。
 - `options.params`：可选，键值对字典（最多 4 个键），键名和枚举值均按插件 `role.params` 声明校验。`code-search` 支持可选参数 `breadth`：`"quick"`（单轮定向定位）、`"medium"`（默认，适度探索与核实）、`"thorough"`（覆盖备选命名与多位置）。
-- `options.model_profile`：可选。`code-search` 固定 `search-fast` 且 `allow_client_override: false`——不传或传同名 `"search-fast"` 均可，传入其他值会返回 `model_profile_override_forbidden`（403）；对开启了 `allow_client_override: true` 的插件（如 `plan-mode`）可用于覆盖默认模型 profile。
+- `options.model_profile`：可选。`code-search` 固定 `search-fast` 且 `allow_client_override: false`——不传或传同名 `"search-fast"` 均可，传入其他值会返回 `model_profile_override_forbidden`（403）；对开启了 `allow_client_override: true` 的插件（如 `plan-mode`）可用于覆盖默认模型 profile；如果该版本还声明了 `model_policy.allowed_profiles`，只能在名单内选择，且所选 profile 必须是已启用的网关模型。
 
 响应 `202`（异步受理）：
 
@@ -172,7 +174,7 @@ curl -X POST http://localhost:3000/api/agent/searches \
 | 400 | `unknown_plugin` | 插件 id/version 未发布 |
 | 403 | `plugin_revoked` | 插件已被吊销 |
 | 400 | `invalid_run_param` | `options.params` 包含插件未声明的键、非法枚举值或缺少必填参数 |
-| 403 | `model_profile_override_forbidden` | 插件禁止客户端覆盖 `model_profile` |
+| 403 | `model_profile_override_forbidden` | 插件禁止覆盖 `model_profile`，或所选 profile 不在该插件版本的名单内 |
 | 400 | `model_profile_not_configured` | 网关没有名为 `search-fast` 的启用模型 |
 | 409 | `snapshot_not_ready` | 快照未 finalize |
 | 410 | `snapshot_expired` | 快照已过期 |

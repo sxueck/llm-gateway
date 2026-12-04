@@ -10,6 +10,8 @@ export interface WorkerPluginVersion {
   changelog: string | null;
   model_profile: string;
   allow_client_override: boolean;
+  /** 仅当 manifest 声明了 override 白名单时存在。 */
+  allowed_profiles?: string[];
   tools: string[];
   max_turns: number;
   timeout_seconds: number;

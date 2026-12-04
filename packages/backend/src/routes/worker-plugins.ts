@@ -51,6 +51,10 @@ export async function workerPluginRoutes(fastify: FastifyInstance) {
         changelog: p.changelog,
         model_profile: p.manifest.model_policy.profile,
         allow_client_override: p.manifest.model_policy.allow_client_override,
+        // 仅在 manifest 声明了白名单时出现，旧插件目录响应形状保持不变
+        ...(p.manifest.model_policy.allowed_profiles && {
+          allowed_profiles: p.manifest.model_policy.allowed_profiles,
+        }),
         tools: p.manifest.tool_policy.allow,
         max_turns: p.manifest.execution_policy.max_turns,
         timeout_seconds: p.manifest.execution_policy.timeout_seconds,

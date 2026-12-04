@@ -29,10 +29,27 @@ export const pluginExecutionPolicySchema = z.object({
   max_result_tokens: z.number().int().min(256).max(32_000),
 });
 
-export const pluginModelPolicySchema = z.object({
-  profile: z.string().min(1),
-  allow_client_override: z.boolean().default(false),
-});
+export const pluginModelPolicySchema = z
+  .object({
+    profile: z.string().min(1),
+    allow_client_override: z.boolean().default(false),
+    /**
+     * 可选的 override 白名单：allow_client_override 为 true 时客户端只能在列表内选取
+     * model_profile（run 入口在查模型前拒绝越界值）；出现时必须包含 profile 默认值。
+     * 省略时保持旧契约且不参与 digest（optional 而非 default，解析输出不会补出该键）。
+     */
+    allowed_profiles: z
+      .array(z.string().min(1).max(128))
+      .min(1)
+      .refine((profiles) => new Set(profiles).size === profiles.length, {
+        message: "must not contain duplicate profile names",
+      })
+      .optional(),
+  })
+  .refine((policy) => policy.allowed_profiles?.includes(policy.profile) ?? true, {
+    message: "must contain the default profile",
+    path: ["allowed_profiles"],
+  });
 
 /**
  * 插件声明的可调 run 参数（qoder 的 search breadth / plan perspective 模式）：

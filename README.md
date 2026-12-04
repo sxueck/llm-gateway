@@ -41,7 +41,7 @@ docker compose up -d
 
 打开 <http://localhost:13030> 注册第一个账号，该账号自动获得管理员权限。
 
-其他指南：[源码运行与构建](docs/source-installation.md) · [Agent Search 首次使用配置](docs/docker-deployment.md#启用-agent-search-craft-worker)
+其他指南：[源码运行与构建](docs/source-installation.md) · [Agent Search 首次使用配置](docs/docker-deployment.md#启用-agent-search-craft-worker) · [CI 代码审计](docs/ci-review.md)
 
 ## 第一次调用
 
