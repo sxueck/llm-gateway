@@ -163,7 +163,8 @@ test('negotiates gzip, packs unique objects across batches, retries once and log
   const large = Buffer.alloc(8 * 1024 * 1024 + 1, 'X');
   await writeFile(path.join(dir, 'large.ts'), large);
   await writeFile(path.join(dir, 'duplicate.ts'), files['a.ts']);
-  await exec('git', ['add', '--', 'large.ts', 'duplicate.ts'], { cwd: dir });
+  await writeFile(path.join(dir, 'font.WOFF'), Buffer.alloc(5 * 1024 * 1024));
+  await exec('git', ['add', '--', 'large.ts', 'duplicate.ts', 'font.WOFF'], { cwd: dir });
   let retriedBody;
   let manifest;
   const result = await run(dir, {}, (req, res, body) => {
@@ -186,6 +187,8 @@ test('negotiates gzip, packs unique objects across batches, retries once and log
   assert.equal(result.stdout, `${id}\n`);
   assert.match(result.stderr, /retrying batch .* HTTP 503/);
   assert.match(result.stderr, /3\/3 files, 2\/2 batches confirmed, \d+ payload bytes confirmed/);
+  assert.ok(manifest.excluded.some(({ path, reason }) => path === 'font.WOFF' && reason === 'binary asset'));
+  assert.ok(manifest.files.every(({ path }) => path !== 'font.WOFF'));
   const puts = result.seen.filter(({ method }) => method === 'PUT');
   assert.equal(puts.length, 3);
   assert.ok(puts.every(({ url, type }) => url === `/api/agent/snapshots/${id}/object-bundles` && type === 'application/gzip'));

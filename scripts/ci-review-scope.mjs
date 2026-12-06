@@ -6,8 +6,8 @@ import { snapshotExclusion } from './ci-snapshot-paths.mjs';
 
 const exec = promisify(execFile);
 
-// 二进制和锁文件对审计没有意义，不进范围；文档排在源码之后，超出上限时先被截掉。
-const isIgnored = (file) => /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|otf|pdf|zip|gz|tgz)$/i.test(file) ||
+// SVG 和锁文件保留在快照中供查阅，但不列入自动范围的变更文件清单。
+const isIgnored = (file) => /\.svg$/i.test(file) ||
   /(^|\/)(bun\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)$/.test(file);
 const isDoc = (file) => /\.md$/i.test(file) || /^docs\//.test(file);
 const MAX_PATHS = 60;

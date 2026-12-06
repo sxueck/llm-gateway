@@ -119,7 +119,7 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
         REVIEW_FAIL_ON: "critical", REVIEW_TIMEOUT_SECONDS: "25",
       },
     });
-    expect(stderr).toBe("");
+    expect(stderr).toMatch(/^CI Review asr_[\w-]+: passed \(1 findings\)$/m);
     expect(JSON.parse(stdout)).toMatchObject({ ...report, usage: { model_profile: model } });
     expect(calls.map((call) => call.model)).toEqual([upstreamModel, upstreamModel]);
     expect(calls[1].messages).toEqual(expect.arrayContaining([

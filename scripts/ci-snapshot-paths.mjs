@@ -6,6 +6,7 @@ const FORBIDDEN_PATHS = [
   /^[^/]*\.(pem|key|p12|crt)$/, /^id_rsa$/, /^id_rsa\.[^/]*$/, /^credentials[^/]*$/, /^auth\.json$/,
 ];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const BINARY_ASSET = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|otf|pdf|zip|gz|tgz)$/i;
 
 /** 返回文件不能进入快照的原因；可进入时返回 null。 */
 export function snapshotExclusion(file, size) {
@@ -16,5 +17,6 @@ export function snapshotExclusion(file, size) {
   if (segments.slice(0, -1).some((directory) => directory.startsWith('.'))) return 'hidden directory';
   if (size === 0) return 'empty file';
   if (size > MAX_FILE_BYTES) return 'exceeds the 10 MB snapshot file limit';
+  if (BINARY_ASSET.test(file)) return 'binary asset';
   return null;
 }

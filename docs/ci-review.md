@@ -15,13 +15,13 @@ AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-dee
 ```
 
 - 第一个模型 `ci-audit` 是默认值。可只填一个，也可填多个；CI 用 `REVIEW_MODEL_PROFILE`（直接调用 API 用 `options.model_profile`）选名单内的模型。Worker 插件详情会显示配置的默认值和名单。
-- 名单外的选择返回 `403 model_profile_override_forbidden`；未配置名单、配置格式错误、选中的模型未启用均返回 `400 model_profile_not_configured`，不会回退到其他模型。
+- 名单外的选择返回 `403 model_profile_override_forbidden`；未配置名单、配置格式错误、选中的模型未启用均返回 `400 model_profile_not_configured`，不会回退到其他模型。遇到该错误时，检查网关后端的变量和值，重启后端，再重跑 CI；`Audit snapshot` 应输出 `run created`。
 
 ## 在 CI 中运行
 
 三个客户端脚本都放在 CI 信任的代码路径，使用 Node.js 24 运行：`scripts/ci-review-scope.mjs` 按提交范围生成审计查询，`scripts/ci-snapshot.mjs` 把 `git ls-files` 的文件上传并 finalize 为快照，`scripts/ci-review.mjs` 发起审计并输出报告。客户端只把源码当作快照数据上传，不执行源码，也不从服务端返回的链接跳转。
 
-快照跳过任意层级以 `.` 开头的目录（如 `.github/` 和 `packages/web/.cache/`），只把其中的文件路径记入 `manifest.excluded`，不上传文件内容，也不把这些路径列入自动生成的审计范围。`.dockerignore` 等不在隐藏目录内的点文件仍按原有规则上传。若一次提交只改了隐藏目录，自动范围为空，CI 会跳过审计。
+快照跳过任意层级以 `.` 开头的目录（如 `.github/` 和 `packages/web/.cache/`），以及 PNG、WOFF、PDF、ZIP 等常见二进制资源。这些路径只记入 `manifest.excluded`，既不上传内容，也不列入自动生成的审计范围。隐藏目录之外的普通点文件（如 `.dockerignore`）、SVG 和锁文件仍可上传。若一次提交只改了被排除的路径，自动范围为空，CI 会跳过审计。
 
 | 上传方式 | CI 如何选择 | 行为 |
 | --- | --- | --- |

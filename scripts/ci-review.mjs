@@ -82,8 +82,14 @@ async function review(config) {
       throw new Error(`Gateway ${method} request failed (connection or redirect)`, { cause: error });
     }
     if (response.status !== expected) {
-      await response.body?.cancel();
-      throw new Error(`Gateway ${method} returned HTTP ${response.status} (expected ${expected})`);
+      let detail = '';
+      if (response.status >= 400 && response.status < 500 && response.headers.get('content-type')?.startsWith('application/json')) {
+        const code = (await response.json().catch(() => undefined))?.error?.code;
+        if (typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) && !code.includes(key)) detail = `: ${code}`;
+      } else {
+        await response.body?.cancel();
+      }
+      throw new Error(`Gateway ${method} returned HTTP ${response.status} (expected ${expected})${detail}`);
     }
     try {
       return await response.json();

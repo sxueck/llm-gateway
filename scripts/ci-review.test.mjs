@@ -153,6 +153,19 @@ test('accepts a timeout up to 7200 seconds and rejects larger or non-integer val
   }
 });
 
+test('prints the gateway error code on a rejected audit without echoing the response message', async () => {
+  const result = await run({ reply: (_req, res) => {
+    res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+      error: { code: 'model_profile_not_configured', message: `sensitive response: ${key}` },
+    }));
+  } });
+  assert.equal(result.code, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /HTTP 400 \(expected 202\): model_profile_not_configured/);
+  assert.doesNotMatch(result.stderr, /sensitive response/);
+  assert.ok(!result.stderr.includes(key));
+});
+
 test('rejects redirects without a second request or printing the credential', async () => {
   const result = await run({ reply: (_req, res) => res.writeHead(307, { location: '/not-the-run-api' }).end() });
   assert.equal(result.code, 2);
