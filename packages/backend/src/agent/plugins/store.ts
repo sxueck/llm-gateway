@@ -231,6 +231,11 @@ export async function listPluginVersions(): Promise<PluginVersionInfo[]> {
   return rows.map(rowToInfo);
 }
 
+export async function getPluginVersion(id: string, version: string): Promise<PluginVersionInfo | undefined> {
+  const row = await workerPluginDb.getByIdVersion(id, version);
+  return row && rowToInfo(row);
+}
+
 /**
  * 解析可被 run 使用的插件版本：draft 视为不存在；revoked 默认拒绝（新 run），
  * 已入队/运行中的 run 可传 allowRevoked 以允许完成。

@@ -11,7 +11,10 @@ export interface WorkerPluginVersion {
   model_profile: string | null;
   allow_client_override: boolean;
   profile_source?: "deployment";
-  /** 生效的 override 白名单，未配置时省略。 */
+  /**
+   * 生效的 override 白名单，未配置时省略。
+   * profile_source 为 deployment 时即已保存的策略：首项为默认，其余为可选。
+   */
   allowed_profiles?: string[];
   tools: string[];
   max_turns: number;
@@ -83,6 +86,18 @@ export const workerPluginApi = {
   ): Promise<PluginEnrollment> {
     return request.put(
       `/admin/worker-plugins/enrollments/${pluginId}`,
+      payload,
+    );
+  },
+
+  /** 仅 profile_source 为 deployment 且版本为 published / deprecated 时可调用，返回 204。 */
+  updateModelPolicy(
+    pluginId: string,
+    version: string,
+    payload: { model_profiles: string[] },
+  ): Promise<void> {
+    return request.put(
+      `/admin/worker-plugins/${pluginId}/${version}/model-policy`,
       payload,
     );
   },

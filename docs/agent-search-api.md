@@ -185,7 +185,7 @@ curl -X POST http://localhost:3000/api/agent/searches \
 - `source.type`：目前仅支持 `"snapshot"`。
 - `query`：检索问题（1–8000 字符）。好的 query 是具体的行为/调用链问题，而不是关键词堆砌。
 - `options.params`：可选，键值对字典（最多 4 个键），键名和枚举值均按插件 `role.params` 声明校验。`code-search` 支持可选参数 `breadth`：`"quick"`（单轮定向定位）、`"medium"`（默认，适度探索与核实）、`"thorough"`（覆盖备选命名与多位置）。
-- `options.model_profile`：可选。`code-search` 固定 `search-fast` 且 `allow_client_override: false`——不传或传同名 `"search-fast"` 均可，传入其他值会返回 `model_profile_override_forbidden`（403）；对开启了 `allow_client_override: true` 的插件（如 `plan-mode`）可用于覆盖默认模型 profile；声明 `model_policy.allowed_profiles` 或 `model_policy.profile_source: "deployment"` 的版本只能从名单选择。部署名单由 `AGENT_WORKER_MODEL_PROFILES` 指定，首项为默认值。所选 profile 必须是已启用的网关模型。
+- `options.model_profile`：可选。`code-search` 固定 `search-fast` 且 `allow_client_override: false`——不传或传同名 `"search-fast"` 均可，传入其他值会返回 `model_profile_override_forbidden`（403）；对开启了 `allow_client_override: true` 的插件（如 `plan-mode`）可用于覆盖默认模型 profile；声明 `model_policy.allowed_profiles` 或 `model_policy.profile_source: "deployment"` 的版本只能从名单选择。`deployment` 名单由管理员保存在网关配置中（Web UI「Worker 插件中心」，或 [`PUT /api/admin/worker-plugins/:id/:version/model-policy`](#worker-插件模型策略)），首项为默认值，保存即生效、无需重启；环境变量 `AGENT_WORKER_MODEL_PROFILES` 已不再读取。所选 profile 必须是已启用的网关模型。
 
 响应 `202`（异步受理）：
 
@@ -209,7 +209,7 @@ curl -X POST http://localhost:3000/api/agent/searches \
 | 403 | `plugin_revoked` | 插件已被吊销 |
 | 400 | `invalid_run_param` | `options.params` 包含插件未声明的键、非法枚举值或缺少必填参数 |
 | 403 | `model_profile_override_forbidden` | 插件禁止覆盖 `model_profile`，或所选 profile 不在该插件版本的名单内 |
-| 400 | `model_profile_not_configured` | 缺少有效的部署模型名单，或选中的网关模型不存在或未启用 |
+| 400 | `model_profile_not_configured` | 插件尚未保存模型名单，或选中的网关模型不存在或未启用 |
 | 409 | `snapshot_not_ready` | 快照未 finalize |
 | 410 | `snapshot_expired` | 快照已过期 |
 | 429 | `queue_full` | 排队 run 超过 200 上限 |
@@ -293,6 +293,24 @@ data: {"run_id":"asr_xxx","seq":12,"type":"tool.completed","payload":{...},"crea
 curl -X POST http://localhost:3000/api/agent/searches/asr_xxx/cancel \
   -H "Authorization: Bearer $VKEY"
 ```
+
+## Worker 插件模型策略
+
+`profile_source: "deployment"` 的插件版本（如 Review 1.1.0）没有固定模型，名单由管理员保存到网关配置。`GET /api/admin/worker-plugins` 的字段不变：`model_profile` 为默认（名单首项），`allowed_profiles` 为完整名单。
+
+`PUT /api/admin/worker-plugins/:id/:version/model-policy`（管理员 JWT）：
+
+```bash
+curl -X PUT http://localhost:3000/api/admin/worker-plugins/com.llm-gateway.review/1.1.0/model-policy \
+  -H "Authorization: Bearer $ADMIN_JWT" -H "Content-Type: application/json" \
+  -d '{"model_profiles":["ci-audit","ci-audit-deep"]}'
+```
+
+- 请求体 `model_profiles`：非空、无重复、最多 100 项的字符串数组。首项为默认模型，其余为允许客户端覆盖的 profile；每一项都必须是**已启用**的网关模型名。
+- 只能从 `published` 或 `deprecated` 的 `deployment` 版本保存。成功返回 `204`。同一插件 ID 下的 `deployment` 版本共用该名单；无需重启，只影响之后创建的 run。
+- 错误：`400 invalid_request`（请求体不符合 schema）、`400 model_profile_not_configured`（任一模型不存在或未启用，整份名单不保存）、`403 forbidden`（非管理员，名单不变）、`404`（插件或版本不存在）、`409 model_policy_not_editable`（插件 manifest 不是 `deployment` 来源，或版本已吊销等不可编辑状态）。
+
+名单存于数据库 `system_config`，随网关配置备份导出；旧的环境变量 `AGENT_WORKER_MODEL_PROFILES` 已不再读取，升级步骤见 [CI Review](ci-review.md#从旧版本升级)。
 
 ## 配额与行为说明
 

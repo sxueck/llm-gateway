@@ -5,17 +5,17 @@
 ## 配置网关和模型
 
 1. 更新网关后端和 `craft-worker` 镜像，并[启用 Worker](docker-deployment.md#启用-agent-search-craft-worker)。生产环境使用 Docker 执行器。
-2. 在网关启用要用于审计的模型（需要支持工具调用）。把**网关模型名**填入下方配置，名称不限；不要填上游模型 ID 或别名。
+2. 在网关启用要用于审计的模型（需要支持工具调用）。把**网关模型名**填入插件模型名单，名称不限；不要填上游模型 ID 或别名。
 3. 为流水线创建专用虚拟密钥，通过 CI secret 注入。运行费用记在此密钥下。只上传允许发送到网关及所选模型服务的代码，不要上传含密钥或其他敏感内容的快照。
 
-在后端 `.env`（Compose 部署为 `compose/.env`）设置以下变量，然后重启后端（Compose 用 `docker compose up -d`）：
+管理员登录 Web UI，进入 **Worker 插件中心 → CI Review → 详情 → 模型策略**，选择**默认模型**（例如 `ci-audit`）并保存。需要让 CI 选用其他模型时，在**其他允许的模型**中选中它（例如 `ci-audit-deep`），再用 `REVIEW_MODEL_PROFILE`（直接调用 API 用 `options.model_profile`）指定该网关模型。
+- 名单保存在网关配置（数据库 `system_config`）中，随网关的配置备份一起导出和恢复，不再有对应的环境变量。修改**保存即生效，不需要重启后端**；已创建的 run 沿用创建时的模型，新 run 立即使用新名单。
+- 保存的规则：名单非空、不重复，且每一项都必须是**已启用**的网关模型，否则整份名单不保存并提示 `model_profile_not_configured`；只有管理员可以修改。
+- 名单外的选择返回 `403 model_profile_override_forbidden`；未配置名单或选中的模型未启用均返回 `400 model_profile_not_configured`，不会回退到其他模型。遇到该错误时，检查插件中心里的名单和模型启用状态，再重跑 CI；`Audit snapshot` 应输出 `run created`。
 
-```dotenv
-AGENT_WORKER_MODEL_PROFILES='{"com.llm-gateway.review":["ci-audit","ci-audit-deep"]}'
-```
+### 从旧版本升级
 
-- 第一个模型 `ci-audit` 是默认值。可只填一个，也可填多个；CI 用 `REVIEW_MODEL_PROFILE`（直接调用 API 用 `options.model_profile`）选名单内的模型。Worker 插件详情会显示配置的默认值和名单。
-- 名单外的选择返回 `403 model_profile_override_forbidden`；未配置名单、配置格式错误、选中的模型未启用均返回 `400 model_profile_not_configured`，不会回退到其他模型。遇到该错误时，检查网关后端的变量和值，重启后端，再重跑 CI；`Audit snapshot` 应输出 `run created`。
+旧版本通过后端环境变量 `AGENT_WORKER_MODEL_PROFILES` 配置名单，新版本**不再读取**该变量，留在 `.env` 或 Compose 环境中不生效。升级前请记下原名单（首项为默认），升级后在 Worker 插件中心重新填入并保存。CI 侧的 Secrets（`GATEWAY_URL`、`GATEWAY_CI_VIRTUAL_KEY` 等）和 `REVIEW_MODEL_PROFILE` 无需改动；重新保存名单之前，审计 run 会以 `model_profile_not_configured` 失败。
 
 ## 在 CI 中运行
 

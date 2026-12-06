@@ -10,7 +10,7 @@ import {
   SNAPSHOT_RETENTION_MS,
 } from '../snapshot/snapshot.service.js';
 import { memoryLogger } from '../../services/logger.js';
-import { resolveEffectiveModelPolicy, resolveRequestedProfile } from './model-policy.js';
+import { readPluginModelPolicyConfig, resolveEffectiveModelPolicy, resolveRequestedProfile } from './model-policy.js';
 import type { AgentSearchRun } from '../../db/types.js';
 import type {
   CreateSearchRunRequest,
@@ -111,7 +111,10 @@ export async function validateRunInputs(principal: { virtualKeyId: string }, bod
 
   // 生效策略：manifest 自带（旧契约），或 profile_source=deployment 时取自部署配置。
   // 部署配置缺失/非法时 fail closed，以 model_profile_not_configured 提示部署方如何修复。
-  const effectivePolicy = resolveEffectiveModelPolicy(plugin.manifest);
+  const configuredProfiles = plugin.manifest.model_policy.profile_source === 'deployment'
+    ? await readPluginModelPolicyConfig(plugin.manifest.id)
+    : undefined;
+  const effectivePolicy = resolveEffectiveModelPolicy(plugin.manifest, configuredProfiles);
   if (!effectivePolicy.ok) {
     throw new RunError({ code: effectivePolicy.code, message: effectivePolicy.message });
   }

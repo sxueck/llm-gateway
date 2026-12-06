@@ -2,16 +2,22 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   publishWorkerPluginRequestSchema,
   updatePluginEnrollmentRequestSchema,
+  updateWorkerPluginModelPolicyRequestSchema,
 } from "@llm-gateway/shared";
-import { workerPluginDb, userPluginEnrollmentDb } from "../db/index.js";
+import { modelDb, workerPluginDb, userPluginEnrollmentDb } from "../db/index.js";
 import {
   deletePluginVersion,
+  getPluginVersion,
   listPluginVersions,
   publishPlugin,
   setPluginStatus,
   PluginStoreError,
 } from "../agent/plugins/store.js";
-import { resolveEffectiveModelPolicy } from "../agent/run/model-policy.js";
+import {
+  readPluginModelPolicyConfig,
+  resolveEffectiveModelPolicy,
+  savePluginModelPolicyConfig,
+} from "../agent/run/model-policy.js";
 
 const STORE_ERROR_STATUS: Record<string, number> = {
   duplicate_plugin_version: 409,
@@ -41,9 +47,15 @@ export async function workerPluginRoutes(fastify: FastifyInstance) {
       listPluginVersions(),
       userId ? userPluginEnrollmentDb.listByUser(userId) : Promise.resolve([]),
     ]);
+    const configIds = new Set(plugins
+      .filter((p) => p.manifest.model_policy.profile_source === "deployment")
+      .map((p) => p.id));
+    const configs = new Map(await Promise.all([...configIds].map(async (id) =>
+      [id, await readPluginModelPolicyConfig(id)] as const,
+    )));
     return {
       plugins: plugins.map((p) => {
-        const policy = resolveEffectiveModelPolicy(p.manifest);
+        const policy = resolveEffectiveModelPolicy(p.manifest, configs.get(p.id));
         return {
           id: p.id,
           version: p.version,
@@ -110,6 +122,35 @@ export async function workerPluginRoutes(fastify: FastifyInstance) {
       throw e;
     }
   });
+
+  fastify.put<{ Params: { id: string; version: string } }>(
+    "/:id/:version/model-policy",
+    async (request, reply) => {
+      const parsed = updateWorkerPluginModelPolicyRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return sendError(reply, 400, "invalid_request", parsed.error.issues
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; "));
+      }
+      const { id, version } = request.params;
+      const plugin = await getPluginVersion(id, version);
+      if (!plugin) {
+        return sendError(reply, 404, "not_found", `plugin ${id}@${version} not found`);
+      }
+      if ((plugin.status !== "published" && plugin.status !== "deprecated") ||
+          plugin.manifest.model_policy.profile_source !== "deployment") {
+        return sendError(reply, 409, "model_policy_not_editable", `model policy for ${id}@${version} is not editable`);
+      }
+      const { model_profiles } = parsed.data;
+      const enabled = new Set((await modelDb.getAll()).filter((model) => model.enabled).map((model) => model.name));
+      const unavailable = model_profiles.filter((name) => !enabled.has(name));
+      if (unavailable.length > 0) {
+        return sendError(reply, 400, "model_profile_not_configured", `models must be enabled: ${unavailable.join(", ")}`);
+      }
+      await savePluginModelPolicyConfig(plugin.id, model_profiles);
+      return reply.code(204).send();
+    },
+  );
 
   fastify.post<{ Params: { id: string; version: string; action: string } }>(
     "/:id/:version/:action(deprecate|revoke|republish)",

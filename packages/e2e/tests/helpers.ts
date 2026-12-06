@@ -56,3 +56,49 @@ export function sseDataPayloads(text: string): string[] {
 }
 
 export { pollApiRequestRow, setJevFailMode };
+
+/** ─── Worker 插件模型策略（管理员边界）──────────────────────────────────────────
+ * global-setup 播种的管理员；非管理员凭据由用例临时注册（见 quota-balances 用例）。
+ */
+export const E2E_ADMIN_CREDENTIALS = { username: "e2e-admin", password: "e2e-password-123456" };
+
+export function apiClient(gatewayBaseUrl: string, token?: string) {
+  return (path: string, method = "GET", body?: unknown) =>
+    fetch(`${gatewayBaseUrl}/api${path}`, {
+      method,
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+}
+
+export async function loginAdmin(): Promise<string> {
+  const res = await apiClient(ctx().gatewayBaseUrl)("/auth/login", "POST", E2E_ADMIN_CREDENTIALS);
+  if (res.status !== 200) throw new Error(`admin login failed: HTTP ${res.status} ${await res.text()}`);
+  return ((await res.json()) as { token: string }).token;
+}
+
+export interface WorkerPluginCatalogEntry {
+  id: string;
+  version: string;
+  status: string;
+  model_profile: string | null;
+  profile_source?: "deployment";
+  allowed_profiles?: string[];
+  allow_client_override: boolean;
+}
+
+/** 目录里与 GET /admin/worker-plugins 相同的字段；未知坐标返回 undefined。 */
+export async function workerPluginEntry(token: string, id: string, version: string): Promise<WorkerPluginCatalogEntry | undefined> {
+  const res = await apiClient(ctx().gatewayBaseUrl, token)("/admin/worker-plugins");
+  if (res.status !== 200) throw new Error(`worker plugin catalog failed: HTTP ${res.status} ${await res.text()}`);
+  const { plugins } = (await res.json()) as { plugins: WorkerPluginCatalogEntry[] };
+  return plugins.find((p) => p.id === id && p.version === version);
+}
+
+/** PUT /admin/worker-plugins/:id/:version/model-policy（成功 204）；默认 first，其余为允许覆盖的 profile。 */
+export function saveModelPolicy(token: string, id: string, version: string, modelProfiles: unknown): Promise<Response> {
+  return apiClient(ctx().gatewayBaseUrl, token)(`/admin/worker-plugins/${id}/${version}/model-policy`, "PUT", { model_profiles: modelProfiles });
+}

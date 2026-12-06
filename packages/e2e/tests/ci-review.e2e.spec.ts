@@ -6,10 +6,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vitest";
 import { MOCK_UPSTREAM_KEY } from "../src/helpers/env.js";
-import { ctx } from "./helpers.js";
+import { apiClient, ctx, saveModelPolicy, workerPluginEntry } from "./helpers.js";
 
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL("../../../scripts/ci-review.mjs", import.meta.url));
+// Review 1.1.0 的名单由本用例保存：默认 gpt-e2e，允许覆盖到 search-deep（见 review-model-profiles 用例）。
+const review = { id: "com.llm-gateway.review", version: "1.1.0" };
 const model = "search-deep";
 const upstreamModel = "mock-review";
 const path = "retry.ts";
@@ -58,12 +60,8 @@ function startReviewUpstream() {
 test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected model and returns a cited report through the gateway", async () => {
   const { gatewayBaseUrl, virtualKeys, models } = ctx();
   const key = virtualKeys[models.openai];
-  const jsonApi = (endpoint: string, method: string, token: string | undefined, body: object) =>
-    fetch(`${gatewayBaseUrl}/api${endpoint}`, {
-      method,
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(body),
-    });
+  const jsonApi = (endpoint: string, method: string, token: string | undefined, body: object = {}) =>
+    apiClient(gatewayBaseUrl, token)(endpoint, method, body);
   const { server, calls } = startReviewUpstream();
   let snapshotId: string | undefined;
   try {
@@ -74,12 +72,6 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
     const login = await jsonApi("/auth/login", "POST", undefined, { username: "e2e-admin", password: "e2e-password-123456" });
     expect(login.status).toBe(200);
     const { token } = await login.json() as { token: string };
-    const catalog = await fetch(`${gatewayBaseUrl}/api/admin/worker-plugins`, { headers: { authorization: `Bearer ${token}` } });
-    expect(catalog.status).toBe(200);
-    expect(await catalog.json()).toMatchObject({ plugins: expect.arrayContaining([expect.objectContaining({
-      id: "com.llm-gateway.review", version: "1.1.0", model_profile: models.openai,
-      allowed_profiles: expect.arrayContaining([model]),
-    })]) });
     const provider = await jsonApi("/admin/providers", "POST", token, {
       id: "prov-e2e-review", name: "E2E CI Review", apiKey: MOCK_UPSTREAM_KEY,
       baseUrl: upstreamUrl, protocolMappings: { openai: upstreamUrl }, enabled: true,
@@ -89,6 +81,13 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
       name: model, providerId: "prov-e2e-review", modelIdentifier: upstreamModel, enabled: true,
     });
     expect(createModel.ok, await createModel.text()).toBe(true);
+
+    // 名单里的每个模型都必须是已启用的网关模型，因此先建 search-deep 再保存；无需重启网关。
+    const saved = await saveModelPolicy(token, review.id, review.version, [models.openai, models.anthropic, model]);
+    expect(saved.status, await saved.text()).toBe(204);
+    expect(await workerPluginEntry(token, review.id, review.version)).toMatchObject({
+      model_profile: models.openai, allowed_profiles: [models.openai, models.anthropic, model],
+    });
 
     const snapshot = await jsonApi("/agent/snapshots", "POST", key, {
       source: "pi_local_worktree", repository: { display_name: "ci-review-e2e", head_commit: "a".repeat(40) },
@@ -103,7 +102,7 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
     expect((await jsonApi(`/agent/snapshots/${snapshotId}/finalize`, "POST", key, {})).status).toBe(200);
 
     const rejected = await jsonApi("/agent/searches", "POST", key, {
-      plugin: { id: "com.llm-gateway.review", version: "1.1.0" },
+      plugin: review,
       source: { type: "snapshot", snapshot_id: snapshotId },
       query: "Audit retry.ts for retry budget regressions.",
       options: { model_profile: models.gemini },
@@ -129,10 +128,7 @@ test.skipIf(process.env.AGENT_WORKER_LOCAL !== "1")("CI Review uses the selected
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (snapshotId) {
-      const deleted = await fetch(`${gatewayBaseUrl}/api/agent/snapshots/${snapshotId}`, {
-        method: "DELETE", headers: { authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(3000),
-      });
+      const deleted = await apiClient(gatewayBaseUrl, key)(`/agent/snapshots/${snapshotId}`, "DELETE");
       expect(deleted.status).toBe(204);
     }
   }

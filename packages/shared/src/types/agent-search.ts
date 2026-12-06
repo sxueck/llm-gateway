@@ -32,7 +32,7 @@ export const pluginExecutionPolicySchema = z.object({
 
 /**
  * `deployment`：manifest 不声明 profile/allowed_profiles，profile 列表由部署方通过
- * 网关配置 AGENT_WORKER_MODEL_PROFILES 提供（首项为默认，列表即 override 白名单）。
+ * 网关的持久化插件配置提供（首项为默认，列表即 override 白名单）。
  * 省略时保持旧契约：必须声明 profile，digest 不变。
  */
 export const modelProfileListSchema = z
@@ -87,6 +87,12 @@ export const pluginModelPolicySchema = z
   });
 
 export type PluginModelPolicy = z.infer<typeof pluginModelPolicySchema>;
+
+export const updateWorkerPluginModelPolicyRequestSchema = z.strictObject({
+  model_profiles: modelProfileListSchema.refine((profiles) => profiles.length <= 100, {
+    message: "must contain at most 100 model names",
+  }),
+});
 
 /**
  * 插件声明的可调 run 参数（qoder 的 search breadth / plan perspective 模式）：

@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { pluginModelPolicySchema } from '@llm-gateway/shared';
 import { REVIEW_MANIFEST } from '../plugins/review.js';
 import { resolveEffectiveModelPolicy, resolveRequestedProfile } from './model-policy.js';
 
+vi.mock('../../db/index.js', () => ({ systemConfigDb: {} }));
+
 const id = REVIEW_MANIFEST.id;
-const config = JSON.stringify({ [id]: ['ci-audit', 'ci-audit-deep'] });
+const config = JSON.stringify(['ci-audit', 'ci-audit-deep']);
 
 it('validates deployment manifests without substituting static fields', () => {
   const policy = REVIEW_MANIFEST.model_policy;
@@ -32,15 +34,13 @@ describe('deployment model profiles', () => {
   });
 
   it.each([
-    '', '{unset', '{}', '[]',
-    JSON.stringify({ '*': ['ci-audit'] }),
-    JSON.stringify({ [id]: [] }),
-    JSON.stringify({ [id]: ['ci-audit', 'ci-audit'] }),
-    JSON.stringify({ [id]: ['x'.repeat(129)] }),
+    undefined, '', '{unset', '{}', '[]',
+    JSON.stringify(['ci-audit', 'ci-audit']),
+    JSON.stringify(['x'.repeat(129)]),
     JSON.stringify({ 'accidental-secret-value': ['ci-audit'] }),
   ])('rejects missing or invalid deployment configuration: %s', (raw) => {
     const policy = resolveEffectiveModelPolicy(REVIEW_MANIFEST, raw);
-    expect(policy).toMatchObject({ ok: false, code: 'model_profile_not_configured', message: expect.stringContaining('AGENT_WORKER_MODEL_PROFILES') });
+    expect(policy).toMatchObject({ ok: false, code: 'model_profile_not_configured', message: expect.stringContaining('Worker Plugin Center') });
     if (!policy.ok) expect(policy.message).not.toContain('accidental-secret-value');
   });
 });

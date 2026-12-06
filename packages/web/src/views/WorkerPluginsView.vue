@@ -7,11 +7,14 @@ import DataTable from "primevue/datatable";
 import Dialog from "primevue/dialog";
 import Drawer from "primevue/drawer";
 import Message from "primevue/message";
+import MultiSelect from "primevue/multiselect";
+import Select from "primevue/select";
 import Tag from "primevue/tag";
 import Textarea from "primevue/textarea";
 import ToggleSwitch from "primevue/toggleswitch";
 import { useConfirm } from "primevue/useconfirm";
 import { Info, LoaderCircle, Plus, RefreshCw } from "lucide-vue-next";
+import { modelApi } from "@/api/model";
 import {
   workerPluginApi,
   type PluginEnrollment,
@@ -41,6 +44,67 @@ const publishBundleText = ref("");
 const publishing = ref(false);
 const confirmationOpen = ref(false);
 const pendingToggles = ref(new Map<string, { version: string; enabled: boolean }>());
+
+const enabledModelNames = ref<string[]>([]);
+const modelsLoading = ref(false);
+const modelsLoadFailed = ref(false);
+const policyDefault = ref<string | null>(null);
+const policyOptional = ref<string[]>([]);
+const savingPolicy = ref(false);
+
+const policyEditable = computed(() => {
+  const plugin = selectedPlugin.value;
+  return plugin?.profile_source === "deployment" &&
+    (plugin.status === "published" || plugin.status === "deprecated");
+});
+const readonlyOptional = computed(() => (selectedPlugin.value?.allowed_profiles ?? [])
+  .filter((name) => name !== selectedPlugin.value?.model_profile));
+const defaultOptions = computed(() => [...new Set([
+  ...enabledModelNames.value, ...(policyDefault.value ? [policyDefault.value] : []),
+])]);
+const optionalOptions = computed(() => [...new Set([...enabledModelNames.value, ...policyOptional.value])]
+  .filter((name) => name !== policyDefault.value));
+const unavailableProfiles = computed(() => [policyDefault.value, ...policyOptional.value]
+  .filter((name): name is string => name !== null && !enabledModelNames.value.includes(name)));
+const policyDisabled = computed(() => modelsLoading.value || modelsLoadFailed.value || savingPolicy.value);
+
+async function loadModels() {
+  if (modelsLoading.value) return;
+  modelsLoading.value = true;
+  modelsLoadFailed.value = false;
+  try {
+    const { models } = await modelApi.getAll();
+    enabledModelNames.value = [...new Set(models.filter((model) => model.enabled).map((model) => model.name))]
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    modelsLoadFailed.value = true;
+  } finally {
+    modelsLoading.value = false;
+  }
+}
+
+function setPolicyDefault(name: string) {
+  policyDefault.value = name;
+  policyOptional.value = policyOptional.value.filter((model) => model !== name);
+}
+
+async function saveModelPolicy() {
+  const plugin = selectedPlugin.value;
+  const defaultProfile = policyDefault.value;
+  if (!plugin || !policyEditable.value || !defaultProfile || policyDisabled.value || unavailableProfiles.value.length) return;
+  savingPolicy.value = true;
+  try {
+    await workerPluginApi.updateModelPolicy(plugin.id, plugin.version, {
+      model_profiles: [defaultProfile, ...policyOptional.value],
+    });
+    notify.success(t("workerPlugins.policy.saved"));
+    await load();
+  } catch (error: any) {
+    notify.error(error?.message || t("workerPlugins.policy.saveFailed"));
+  } finally {
+    savingPolicy.value = false;
+  }
+}
 
 const enrollmentByPlugin = computed(() => {
   const map = new Map<string, PluginEnrollment>();
@@ -109,7 +173,10 @@ function isDefaultVersion(row: WorkerPluginVersion) {
 
 function openDetails(row: WorkerPluginVersion) {
   selectedPlugin.value = row;
+  policyDefault.value = row.model_profile;
+  policyOptional.value = readonlyOptional.value;
   showDetails.value = true;
+  if (policyEditable.value) void loadModels();
 }
 
 async function toggleEnabled(row: WorkerPluginVersion, enabled: boolean) {
@@ -397,22 +464,6 @@ onBeforeUnmount(() => {
         <p class="plugin-description">{{ selectedPlugin.description || t('workerPlugins.noDescription') }}</p>
 
         <DescriptionList single>
-          <DescriptionItem :label="t('workerPlugins.modelProfile')">
-            {{ selectedPlugin.model_profile ?? t('workerPlugins.modelProfileNotConfigured') }}
-          </DescriptionItem>
-          <DescriptionItem
-            v-if="selectedPlugin.allow_client_override && selectedPlugin.allowed_profiles?.length"
-            :label="t('workerPlugins.allowedProfiles')"
-          >
-            <div class="inline-controls">
-              <Tag
-                v-for="profile in selectedPlugin.allowed_profiles"
-                :key="profile"
-                :value="profile"
-                severity="secondary"
-              />
-            </div>
-          </DescriptionItem>
           <DescriptionItem :label="t('workerPlugins.budget')">
             {{ t('workerPlugins.budgetValue', { turns: selectedPlugin.max_turns, seconds: selectedPlugin.timeout_seconds }) }}
           </DescriptionItem>
@@ -423,6 +474,76 @@ onBeforeUnmount(() => {
             <code class="digest-value">{{ selectedPlugin.digest }}</code>
           </DescriptionItem>
         </DescriptionList>
+
+        <section class="detail-section policy-section">
+          <div class="inline-controls">
+            <span class="section-label">{{ t('workerPlugins.policy.title') }}</span>
+            <Tag
+              :severity="selectedPlugin.profile_source === 'deployment' ? 'info' : 'secondary'"
+              :value="t(selectedPlugin.profile_source === 'deployment' ? 'workerPlugins.policy.sourceDeployment' : 'workerPlugins.policy.sourceManifest')"
+            />
+          </div>
+          <p>{{ t(selectedPlugin.profile_source === 'deployment' ? 'workerPlugins.policy.sourceDeploymentHint' : 'workerPlugins.policy.sourceManifestHint') }}</p>
+
+          <template v-if="policyEditable">
+            <Message v-if="modelsLoadFailed" severity="error" :closable="false">
+              {{ t('workerPlugins.policy.modelsLoadFailed') }}
+              <Button size="small" severity="secondary" variant="text" @click="loadModels">{{ t('workerPlugins.policy.retry') }}</Button>
+            </Message>
+            <Message v-else-if="!modelsLoading && !enabledModelNames.length" severity="warn" :closable="false">
+              {{ t('workerPlugins.policy.noEnabledModels') }}
+            </Message>
+            <Message v-else-if="!modelsLoading && unavailableProfiles.length" severity="warn" :closable="false">
+              {{ t('workerPlugins.policy.unavailable', { models: unavailableProfiles.join(', ') }) }}
+            </Message>
+            <div class="policy-field">
+              <label for="policy-default">{{ t('workerPlugins.policy.defaultProfile') }}</label>
+              <Select
+                input-id="policy-default"
+                :model-value="policyDefault"
+                :options="defaultOptions"
+                :placeholder="t('workerPlugins.modelProfileNotConfigured')"
+                :disabled="policyDisabled"
+                :loading="modelsLoading"
+                filter
+                @update:model-value="setPolicyDefault"
+              />
+            </div>
+            <div class="policy-field">
+              <label for="policy-optional">{{ t('workerPlugins.policy.optionalProfiles') }}</label>
+              <MultiSelect
+                v-model="policyOptional"
+                input-id="policy-optional"
+                :options="optionalOptions"
+                :disabled="policyDisabled"
+                :selection-limit="99"
+                filter
+                display="chip"
+              />
+            </div>
+            <p v-if="!selectedPlugin.allow_client_override">{{ t('workerPlugins.policy.overrideOffHint') }}</p>
+            <Button
+              :loading="savingPolicy"
+              :disabled="policyDisabled || !policyDefault || unavailableProfiles.length > 0"
+              @click="saveModelPolicy"
+            >
+              {{ t('common.save') }}
+            </Button>
+          </template>
+          <template v-else>
+            <DescriptionList single>
+              <DescriptionItem :label="t('workerPlugins.policy.defaultProfile')">
+                {{ selectedPlugin.model_profile ?? t('workerPlugins.modelProfileNotConfigured') }}
+              </DescriptionItem>
+              <DescriptionItem v-if="readonlyOptional.length" :label="t('workerPlugins.policy.optionalProfiles')">
+                <div class="inline-controls">
+                  <Tag v-for="profile in readonlyOptional" :key="profile" :value="profile" severity="secondary" />
+                </div>
+              </DescriptionItem>
+            </DescriptionList>
+            <p v-if="!selectedPlugin.allow_client_override">{{ t('workerPlugins.policy.overrideOffHint') }}</p>
+          </template>
+        </section>
 
         <section class="detail-section">
           <span class="section-label">{{ t('workerPlugins.allowedTools') }}</span>
@@ -609,6 +730,22 @@ onBeforeUnmount(() => {
 .detail-section {
   display: grid;
   gap: 8px;
+}
+
+.policy-section {
+  padding: 12px;
+  border: 1px solid var(--color-edge);
+  border-radius: 8px;
+}
+
+.policy-field {
+  display: grid;
+  gap: 6px;
+}
+
+.policy-field > label {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .enrollment-section {

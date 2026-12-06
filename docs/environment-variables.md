@@ -43,6 +43,7 @@ LLM Gateway 的运行时配置只有两个真实来源：**环境变量**（部�
 | 健康监控设置 | `health_monitoring_enabled`、`persistent_monitoring_enabled`、`monitoring_virtual_key_id`                                                                                                                                        |
 | 开发者设置   | `developer_debug_enabled`、`developer_debug_expires_at`                                                                                                                                                                          |
 | 专家路由     | `expert_routing_preview_width`                                                                                                                                                                                                   |
+| Worker 插件中心 | `worker_plugin_model_profiles:*`（各 deployment 插件的模型名单，首项为默认；随配置备份导出） |
 
 ### 如何判断一个配置项的修改入口
 
@@ -95,9 +96,9 @@ LLM Gateway 的运行时配置只有两个真实来源：**环境变量**（部�
 
 ## Agent Worker
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `AGENT_WORKER_MODEL_PROFILES` | 未设置 | JSON 对象：键为插件 ID，值为非空且无重复的网关模型名数组。首项为默认模型，数组为可选名单。只适用于 manifest 声明 `model_policy.profile_source: "deployment"` 的插件版本，例如 [Review 1.1.0](ci-review.md)。修改后重启后端。 |
+Agent Worker 的模型调用自动记账到创建 run 的虚拟密钥，没有专用的环境变量。部署参数（`AGENT_WORKER_IMAGE`、`AGENT_WORKER_GATEWAY_URL`、`AGENT_WORKSPACE_DIR` 等）见 [Docker 部署](docker-deployment.md)。
+
+Worker 插件的模型名单**不是环境变量**：它保存在 `system_config`，由管理员在 Web UI「Worker 插件中心」保存，保存即生效、无需重启，并随配置备份导出（见 [CI Review](ci-review.md)）。旧版本的环境变量 `AGENT_WORKER_MODEL_PROFILES` 已不再读取：升级前记下原名单，升级后在插件中心重新填入。
 
 ## Jev 专家路由
 

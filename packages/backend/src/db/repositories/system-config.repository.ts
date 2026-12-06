@@ -19,19 +19,11 @@ export const systemConfigRepository = {
     const now = Date.now();
     const conn = connection ?? await getDatabase().getConnection();
     try {
-      const existing = await this.get(key, conn);
-
-      if (existing) {
-        await conn.query(
-          'UPDATE system_config SET value = ?, description = ?, updated_at = ? WHERE `key` = ?',
-          [value, description || null, now, key]
-        );
-      } else {
-        await conn.query(
-          'INSERT INTO system_config (`key`, value, description, updated_at) VALUES (?, ?, ?, ?)',
-          [key, value, description || null, now]
-        );
-      }
+      await conn.query(
+        'INSERT INTO system_config (`key`, value, description, updated_at) VALUES (?, ?, ?, ?) ' +
+        'ON DUPLICATE KEY UPDATE value = VALUES(value), description = VALUES(description), updated_at = VALUES(updated_at)',
+        [key, value, description || null, now]
+      );
     } finally {
       if (!connection) conn.release();
     }

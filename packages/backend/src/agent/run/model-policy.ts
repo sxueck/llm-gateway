@@ -1,11 +1,19 @@
-import { z } from 'zod';
-import { modelProfileListSchema, workerPluginManifestSchema, type PluginModelPolicy } from '@llm-gateway/shared';
+import { createHash } from 'node:crypto';
+import { modelProfileListSchema, type PluginModelPolicy } from '@llm-gateway/shared';
+import { systemConfigDb } from '../../db/index.js';
 
-export const WORKER_MODEL_PROFILES_ENV = 'AGENT_WORKER_MODEL_PROFILES';
-const deploymentProfilesSchema = z.record(
-  workerPluginManifestSchema.shape.id,
-  modelProfileListSchema,
-);
+// Plugin IDs already use up to the full system_config key length.
+function configKey(pluginId: string): string {
+  return `worker_plugin_model_profiles:${createHash('sha256').update(pluginId).digest('hex')}`;
+}
+
+export async function readPluginModelPolicyConfig(pluginId: string): Promise<string | undefined> {
+  return (await systemConfigDb.get(configKey(pluginId)))?.value;
+}
+
+export async function savePluginModelPolicyConfig(pluginId: string, profiles: readonly string[]): Promise<void> {
+  await systemConfigDb.set(configKey(pluginId), JSON.stringify(profiles), `Worker model profiles for ${pluginId}`);
+}
 
 type EffectiveModelPolicy = {
   ok: true;
@@ -17,7 +25,7 @@ type EffectiveModelPolicy = {
 
 export function resolveEffectiveModelPolicy(
   { id, model_policy: policy }: { id: string; model_policy: PluginModelPolicy },
-  raw = process.env[WORKER_MODEL_PROFILES_ENV],
+  raw?: string,
 ): EffectiveModelPolicy | { ok: false; code: 'model_profile_not_configured'; message: string } {
   const fail = (message: string) => ({ ok: false, code: 'model_profile_not_configured', message } as const);
   if (policy.profile_source !== 'deployment') {
@@ -30,20 +38,18 @@ export function resolveEffectiveModelPolicy(
     };
   }
 
-  const missing = () => fail(`set ${WORKER_MODEL_PROFILES_ENV} with a model list for plugin ${id}`);
-  if (!raw?.trim()) return missing();
+  const unconfigured = () => fail(`configure model profiles for plugin ${id} in the Worker Plugin Center`);
+  if (raw === undefined) return unconfigured();
   let config: unknown;
   try {
     config = JSON.parse(raw);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    return fail(`${WORKER_MODEL_PROFILES_ENV} must be valid JSON`);
+    return unconfigured();
   }
-  const parsed = deploymentProfilesSchema.safeParse(config);
-  // Never echo config values or keys in an error returned to callers.
-  if (!parsed.success) return fail(`${WORKER_MODEL_PROFILES_ENV} must map plugin IDs to non-empty lists of unique model names (1–128 characters)`);
-  if (!Object.hasOwn(parsed.data, id)) return missing();
-  const profiles = parsed.data[id];
+  const parsed = modelProfileListSchema.safeParse(config);
+  if (!parsed.success) return unconfigured();
+  const profiles = parsed.data;
   return { ok: true, profile: profiles[0], allowedProfiles: profiles, allowClientOverride: policy.allow_client_override };
 }
 
