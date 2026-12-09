@@ -70,9 +70,9 @@ test("two accounts see bound personal and shared requests/stats; unbinding revok
   expect(await ok(`${list}?virtualKeyId=${aKey}`, b.token)).toMatchObject({ data: [], total: 0 });
   for (const id of ["pw-a", "no-such-record"]) expect((await api(`${list}/${id}`, b.token)).status).toBe(404);
   expect((await api(`${list}/pw-old`, b.token)).status).toBe(200);
-  expect((await api("/dashboard/stats", b.token)).status).toBe(403);
+  expect((await api("/admin/config/stats/dashboard", b.token)).status).toBe(403);
   expect((await api("/admin/config/logs", b.token)).status).toBe(403);
-  expect((await api("/dashboard/stats", admin)).status).toBe(200);
+  expect((await api("/admin/config/stats/dashboard", admin)).status).toBe(200);
   expect((await api("/me/stats")).status).toBe(401);
 
   // Logging policy and revocation affect already-retained rows without renewing the JWT.

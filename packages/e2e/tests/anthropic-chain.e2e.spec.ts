@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { ctx, journalOf, nativeKeyHeader, pollApiRequestRow, upstreamAuthValue, resetJournalBeforeEach } from "./helpers.js";
 
@@ -5,9 +6,10 @@ resetJournalBeforeEach();
 
 test("anthropic non-stream: /v1/messages forwards natively with x-api-key auth", async () => {
   const c = ctx();
+  const sessionId = `anthropic-nonstream-${randomUUID()}`;
   const res = await fetch(`${c.gatewayBaseUrl}/v1/messages`, {
     method: "POST",
-    headers: nativeKeyHeader("x-api-key", "anthropic"),
+    headers: { ...nativeKeyHeader("x-api-key", "anthropic"), "x-session-id": sessionId },
     body: JSON.stringify({
       model: c.models.anthropic,
       max_tokens: 64,
@@ -31,7 +33,8 @@ test("anthropic non-stream: /v1/messages forwards natively with x-api-key auth",
   expect((entries[0].body as { model?: string }).model).toBe(c.identifiers.anthropic);
   expect(upstreamAuthValue(entries[0])).toBe("e2e-upstream-key");
 
-  const row = await pollApiRequestRow(c.mysql, (r) => r.model === c.models.anthropic || r.model === c.identifiers.anthropic);
+  const row = await pollApiRequestRow(c.mysql, (r) => r.session_id === sessionId);
+  expect([c.models.anthropic, c.identifiers.anthropic]).toContain(row.model);
   expect(row.status).toBe("success");
   expect(Number(row.prompt_tokens)).toBe(11);
   expect(Number(row.completion_tokens)).toBe(7);
