@@ -37,6 +37,14 @@ const envSchema = z.object({
   MYSQL_PASSWORD: z.string(),
   MYSQL_DATABASE: z.string().default("llm_gateway"),
   MYSQL_CONNECTION_LIMIT: z.string().default("30"),
+  REDIS_URL: z.preprocess(
+    (value) => typeof value === "string" ? value.trim() || undefined : value,
+    z.string().refine((value) => {
+      const url = URL.parse(value);
+      return /^rediss?:\/\//.test(value) && !!url?.hostname && !url.search && !url.hash &&
+        /^(?:\/\d*)?$/.test(url.pathname);
+    }, "Expected redis:// or rediss:// with an optional database number").optional(),
+  ),
   GEO_IP_ENABLED: z.string().optional(),
   // 逗号分隔的 CIDR 或裸 IP，解析规则见 services/login-lockout.ts。
   LOGIN_LOCKOUT_TRUSTED_PROXIES: z.string().default(""),
@@ -77,6 +85,7 @@ export const appConfig = {
     exemptNetworks: parseIpCidrList(env.LOGIN_LOCKOUT_EXEMPT_NETWORKS),
   },
   primeVueLicense: env.PRIMEVUE_LICENSE?.trim() || undefined,
+  redisUrl: env.REDIS_URL,
   mysql: {
     host: env.MYSQL_HOST,
     port: parseInt(env.MYSQL_PORT, 10),

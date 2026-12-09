@@ -1,18 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { virtualKeyConcurrencySampleDb } from "../db/index.js";
 import {
   CONCURRENCY_SAMPLE_INTERVAL_MS,
   concurrencySampleTime,
-} from "../db/repositories/virtual-key-concurrency-sample.repository.js";
+  type ConcurrencySampleStore,
+} from "./virtual-key-concurrency-store.js";
 import { memoryLogger } from "./logger.js";
 import { virtualKeyConcurrency } from "./virtual-key-concurrency.js";
 
-const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
-const RETENTION_MS = 7 * 24 * PRUNE_INTERVAL_MS;
-
-export function startVirtualKeyConcurrencySampling(): () => Promise<void> {
+export function startVirtualKeyConcurrencySampling(
+  store: Pick<ConcurrencySampleStore, "save">,
+): () => Promise<void> {
   const instanceId = randomUUID();
-  let nextPruneAt = 0;
   let timer: ReturnType<typeof setTimeout>;
   let inFlight: Promise<void> | undefined;
 
@@ -25,11 +23,7 @@ export function startVirtualKeyConcurrencySampling(): () => Promise<void> {
         active += stats.active;
         queued += stats.queued;
       }
-      await virtualKeyConcurrencySampleDb.save(concurrencySampleTime(now), instanceId, active, queued);
-      if (now >= nextPruneAt) {
-        nextPruneAt = now + PRUNE_INTERVAL_MS;
-        await virtualKeyConcurrencySampleDb.prune(now - RETENTION_MS);
-      }
+      await store.save(concurrencySampleTime(now), instanceId, active, queued);
     } catch (error) {
       memoryLogger.warn(`虚拟密钥并发采样失败: ${error}`, "Concurrency");
     }

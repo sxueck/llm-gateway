@@ -19,7 +19,6 @@ import { startLoginLockoutCleanup } from "./services/login-lockout.js";
 import { getJevConfiguration } from "./services/expert-router/jev-client.js";
 import { startContextNormalizationCleanup } from "./services/context-normalization/index.js";
 import { authRoutes } from "./routes/auth.js";
-import { dashboardRoutes } from "./routes/dashboard.js";
 import { userRoleRoutes } from "./routes/user-roles.js";
 import { userAccessRoutes, userAccessAdminRoutes } from "./routes/user-access.js";
 import { isAdminPath, requireAdmin } from "./services/admin-authorization.js";
@@ -55,6 +54,7 @@ import {
   virtualKeyQuota,
 } from "./services/virtual-key-quota.js";
 import { startVirtualKeyConcurrencySampling } from "./services/virtual-key-concurrency-sampler.js";
+import { createRedisConcurrencyStore } from "./services/redis-concurrency-store.js";
 import { modelPresetsService } from "./services/model-presets.js";
 import { getBackupScheduler } from "./services/backup-scheduler.js";
 import {
@@ -316,14 +316,17 @@ await fastify.register(anthropicRoutes);
 await fastify.register(openaiRoutes);
 await fastify.register(geminiRoutes);
 await fastify.register(authRoutes, { prefix: "/api/auth" });
-await fastify.register(dashboardRoutes, { prefix: "/api/dashboard" });
 await fastify.register(userRoleRoutes, { prefix: "/api/admin/users" });
 await fastify.register(userAccessRoutes, { prefix: "/api/me" });
 await fastify.register(userAccessAdminRoutes, { prefix: "/api/admin/user-access" });
 await fastify.register(publicConfigRoutes, { prefix: "/api/public" });
 await fastify.register(providerRoutes, { prefix: "/api/admin/providers" });
 await fastify.register(modelRoutes, { prefix: "/api/admin/models" });
-await fastify.register(virtualKeyRoutes, { prefix: "/api/admin/virtual-keys" });
+const redisConcurrency = appConfig.redisUrl ? createRedisConcurrencyStore(appConfig.redisUrl) : undefined;
+await fastify.register(virtualKeyRoutes, {
+  prefix: "/api/admin/virtual-keys",
+  concurrencyStore: redisConcurrency?.store,
+});
 await fastify.register(configRoutes, { prefix: "/api/admin/config" });
 await fastify.register(opsMetricsRoutes, { prefix: "/api/admin/config" });
 await fastify.register(alertRoutes, { prefix: "/api/admin/alerts" });
@@ -516,8 +519,11 @@ async function checkAndUpdateModelPresets() {
 
 let stopConcurrencySampling: (() => Promise<void>) | undefined;
 try {
+  redisConcurrency?.start();
   await fastify.listen({ port: appConfig.port, host: "0.0.0.0" });
-  stopConcurrencySampling = startVirtualKeyConcurrencySampling();
+  if (redisConcurrency) {
+    stopConcurrencySampling = startVirtualKeyConcurrencySampling(redisConcurrency.store);
+  }
   console.log(`Server listening on http://localhost:${appConfig.port}`);
   memoryLogger.info(`Server started on port ${appConfig.port}`, "System");
 
@@ -558,6 +564,7 @@ try {
     );
   }
 } catch (err: any) {
+  redisConcurrency?.stop();
   fastify.log.error(err);
   memoryLogger.error(`Failed to start server: ${err}`, "System");
   process.exit(1);
@@ -599,6 +606,7 @@ const gracefulShutdown = async (signal: string) => {
     }
 
     await concurrencySamplingStopped;
+    redisConcurrency?.stop();
     await shutdownDatabase();
     memoryLogger.info("数据库已安全关闭", "System");
 

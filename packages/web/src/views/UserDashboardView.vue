@@ -177,8 +177,7 @@ import type { ModelDistributionMetric } from '@/components/dashboard/model-distr
 import UserQuotaBalancesPanel from '@/components/dashboard/UserQuotaBalancesPanel.vue'
 
 /**
- * 普通用户概览：数据只来自 /api/me/*。全站统计（/api/dashboard/stats）与
- * 管理端请求明细对普通用户是 403，这里不再请求，也不做本地抽样估算。
+ * 普通用户概览只用 /api/me/* 的账号范围统计。
  */
 const KEYS_ROUTE = '/me/virtual-keys'
 const REQUESTS_ROUTE = '/me/api-requests'

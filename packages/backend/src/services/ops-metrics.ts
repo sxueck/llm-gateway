@@ -583,21 +583,12 @@ export interface RequestSourceStats {
   recentSources: RequestSourceEntry[];
 }
 
-/**
- * Single source of truth for the "request sources" card: GET /stats (no
- * window -> historical 14-day/all-time scope, byte-identical to the previous
- * inline implementation) and the windowed ops-metrics endpoint both consume
- * this. With a window, lastRequest/recentSources/lastBlocked are scoped to
- * [startTime, endTime). With filters, every IP read is restricted to the same
- * virtual key / model / provider subset the rest of the ops page shows — the
- * card must never silently widen back to all traffic.
- */
+// Use the same request window and filters as the rest of the operations page.
 export async function getRequestSourceStats(
-  window?: OpsWindow,
+  window: OpsWindow,
   filters?: OpsFilters,
 ): Promise<RequestSourceStats> {
-  const startTime = window?.startTime;
-  const endTime = window?.endTime;
+  const { startTime, endTime } = window;
 
   const lastRequest = await apiRequestDb.getLastRequest(
     startTime,
@@ -614,11 +605,7 @@ export async function getRequestSourceStats(
       }
     : null;
   let lastBlockedInfo = threatLastBlocked;
-  if (
-    window &&
-    lastBlockedInfo &&
-    (lastBlockedInfo.timestamp || 0) < window.startTime
-  ) {
+  if (lastBlockedInfo && lastBlockedInfo.timestamp < startTime) {
     lastBlockedInfo = null;
   }
 

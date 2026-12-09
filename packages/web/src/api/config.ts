@@ -4,12 +4,6 @@ export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
 
 export type Period = "24h" | "7d" | "30d" | "all";
 
-type CircuitBreakerStats = {
-  totalTriggers: number;
-  maxTriggeredProvider: string;
-  maxTriggerCount: number;
-};
-
 const ADMIN_CONFIG_BASE_PATH = "/admin/config";
 const PUBLIC_BASE_PATH = "/public";
 
@@ -139,33 +133,6 @@ export interface RequestSourceGeoInfo {
   longitude?: number;
 }
 
-export interface RequestSourceEntry {
-  ip: string;
-  geo: RequestSourceGeoInfo | null;
-  timestamp: number;
-  count: number;
-  type: "normal" | "blocked";
-  userAgent?: string | null;
-  blockedReason?: string | null;
-}
-
-export interface RequestSourceStats {
-  lastRequest: {
-    ip: string;
-    geo: RequestSourceGeoInfo | null;
-    timestamp: number;
-    userAgent?: string | null;
-  } | null;
-  lastBlocked: {
-    ip: string;
-    geo: RequestSourceGeoInfo | null;
-    timestamp: number;
-    reason?: string | null;
-    source?: "manual" | "threat";
-  } | null;
-  recentSources?: RequestSourceEntry[];
-}
-
 export interface ThreatIpStats {
   blockedCount: number;
   totalThreatIps: number;
@@ -291,15 +258,11 @@ type GetLogsResponse = {
   total: number;
 };
 
-type GetStatsResponse = {
+export type DashboardStatsDetails = {
   period: string;
-  stats: ApiStats;
   trend: VirtualKeyTrend[];
   modelStats: ModelStat[];
-  modelResponseTimeStats: ModelResponseTimeStat[];
-  circuitBreakerStats?: CircuitBreakerStats;
   costStats: CostStats | null;
-  requestSourceStats?: RequestSourceStats;
   threatIpStats?: ThreatIpStats;
   piiProtectionCount: number;
 };
@@ -507,15 +470,20 @@ export const configApi = {
     return request.get(ADMIN_LOGS_PATH, { params });
   },
 
-  getStats(
-    period?: Period,
-    metric?: "requests" | "tokens",
-  ): Promise<GetStatsResponse> {
-    return request.get(ADMIN_STATS_PATH, { params: { period, metric } });
+  getModelLatency(): Promise<{ samples: ModelResponseTimeStat[] }> {
+    return request.get(`${ADMIN_STATS_PATH}/model-latency`);
   },
 
-  getStatsSummary(period?: Period): Promise<GetStatsSummaryResponse> {
-    return request.get(`${ADMIN_STATS_PATH}/summary`, { params: { period } });
+  getStatsSummary(period?: Period, signal?: AbortSignal): Promise<GetStatsSummaryResponse> {
+    return request.get(`${ADMIN_STATS_PATH}/summary`, { params: { period }, signal });
+  },
+
+  getDashboardStats(
+    period: Exclude<Period, "all">,
+    metric: "requests" | "tokens",
+    signal?: AbortSignal,
+  ): Promise<DashboardStatsDetails> {
+    return request.get(`${ADMIN_STATS_PATH}/dashboard`, { params: { period, metric }, signal });
   },
 
   getRequestHeatmap(days = 365): Promise<RequestHeatmapResponse> {
