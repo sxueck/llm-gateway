@@ -114,7 +114,6 @@ function formatEventTime(value: number): string {
   gap: 4px;
   margin-left: 16px;
   padding: 4px 6px;
-  border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
