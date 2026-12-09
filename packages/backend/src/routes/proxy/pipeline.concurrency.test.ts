@@ -161,6 +161,25 @@ test('a successful acquire is released when reply.raw emits close', async () => 
   expect(virtualKeyConcurrency.stats()).toEqual({});
 });
 
+test('requests without a cap are counted until their individual responses close', async () => {
+  vi.mocked(hotConfigCache.getVirtualKeyByKeyValue).mockResolvedValue(
+    virtualKeyOf({ max_concurrency: null }) as any,
+  );
+  const handlers = makeHandlers();
+  const first = makeRequestReply();
+  const second = makeRequestReply();
+  for (const { request, reply } of [first, second]) {
+    expect((await runProxyPipeline(request, reply, { protocol: 'openai', handlers })).ok).toBe(true);
+  }
+  expect(handlers.onConcurrencyLimited).not.toHaveBeenCalled();
+  expect(virtualKeyConcurrency.stats()[KEY_ID]).toEqual({ active: 2, queued: 0 });
+
+  first.raw.emit('close');
+  expect(virtualKeyConcurrency.stats()[KEY_ID]).toEqual({ active: 1, queued: 0 });
+  second.raw.emit('close');
+  expect(virtualKeyConcurrency.stats()).toEqual({});
+});
+
 test('onConcurrencyLimited fires with reason limit when the cap is full and the queue is off', async () => {
   vi.mocked(hotConfigCache.getVirtualKeyByKeyValue).mockResolvedValue(
     virtualKeyOf({ max_concurrency: 1, queue_enabled: 0 }) as any,

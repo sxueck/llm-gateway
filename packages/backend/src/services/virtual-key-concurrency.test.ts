@@ -21,11 +21,37 @@ afterEach(() => {
 });
 
 describe('virtualKeyConcurrency', () => {
-  test('null or non-positive limits pass through without tracking', async () => {
+  test('null or non-positive limits admit and count requests without queuing', async () => {
+    const requests = [];
     for (const limit of [null, 0, -1]) {
-      const result = await acquire(limit);
+      const result = await acquire(limit, { queueEnabled: true });
       expect(result.ok).toBe(true);
+      requests.push(result);
     }
+    expect(virtualKeyConcurrency.stats()[KEY]).toEqual({ active: 3, queued: 0 });
+    for (const request of requests) {
+      if (request.ok) request.release();
+    }
+    expect(virtualKeyConcurrency.stats()).toEqual({});
+  });
+
+  test('uncapped requests do not change handoff of a capped slot for the same key', async () => {
+    const holder = await acquire(1);
+    if (!holder.ok) throw new Error('Expected the first capped request to be admitted');
+    const waiting = acquire(1, { queueEnabled: true, queueTimeoutMs: 100 });
+    const releaseUnlimited = virtualKeyConcurrency.trackUnlimited(KEY);
+    const releaseOtherUnlimited = virtualKeyConcurrency.trackUnlimited(KEY);
+    releaseOtherUnlimited();
+    releaseOtherUnlimited();
+    expect(virtualKeyConcurrency.stats()[KEY]).toEqual({ active: 2, queued: 1 });
+
+    holder.release();
+    const admitted = await waiting;
+    expect(admitted.ok).toBe(true);
+    expect(virtualKeyConcurrency.stats()[KEY]).toEqual({ active: 2, queued: 0 });
+    if (admitted.ok) admitted.release();
+    expect(virtualKeyConcurrency.stats()[KEY]).toEqual({ active: 1, queued: 0 });
+    releaseUnlimited();
     expect(virtualKeyConcurrency.stats()).toEqual({});
   });
 

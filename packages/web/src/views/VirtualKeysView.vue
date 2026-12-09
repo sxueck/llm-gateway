@@ -1,6 +1,6 @@
 <template>
   <div class="virtual-keys-view">
-    <PageHeader eyebrow="ACCESS" :title="t('virtualKeys.title')" :subtitle="t('virtualKeys.subtitle')">
+    <PageHeader eyebrow="ACCESS" :title="t('virtualKeys.title')">
       <template #actions>
         <Button size="small" @click="openCreate">
           <Plus :size="14" aria-hidden="true" />
@@ -133,34 +133,27 @@
             </ToggleSwitch>
           </template>
         </Column>
-        <Column>
-          <template #header>
-            <div class="request-limits">
-              <span>{{ t('virtualKeys.requestLimits') }}</span>
-              <small class="form-hint">{{ t('virtualKeys.concurrencyStatScope') }}</small>
-            </div>
-          </template>
+        <Column :header="t('virtualKeys.requestLimits')">
           <template #body="{ data }">
             <div class="request-limits">
-              <span>{{ t('virtualKeys.rateLimitSummary', {
-                limit: data.rateLimit > 0 ? t('virtualKeys.rateLimitPerMin', { n: data.rateLimit }) : t('virtualKeys.unlimited')
-              }) }}</span>
-              <span v-if="!data.maxConcurrency">{{ t('virtualKeys.concurrencyLimitSummary', { limit: t('virtualKeys.unlimited') }) }}</span>
-              <span v-else-if="!concurrencyStats">
-                {{ t('virtualKeys.concurrencyLimitSummary', { limit: data.maxConcurrency }) }}
-                <small class="form-hint">{{ t('virtualKeys.concurrencyUnavailable') }}</small>
+              <span class="limit-item">
+                <span class="limit-label">{{ t('virtualKeys.rateLimitShort') }}</span>
+                <span class="limit-value">{{ rateLimitText(data) }}</span>
               </span>
-              <div v-else class="concurrency-tags">
-                <Tag
-                  severity="secondary"
-                  :value="t('virtualKeys.concurrencyOccupancy', { active: concurrencyStats[data.id]?.active ?? 0, limit: data.maxConcurrency })"
-                />
-                <Tag
-                  v-if="(concurrencyStats[data.id]?.queued ?? 0) > 0"
-                  severity="warn"
-                  :value="t('virtualKeys.concurrencyQueued', { n: concurrencyStats[data.id].queued })"
-                />
-              </div>
+              <span
+                class="limit-item"
+                :title="concurrencyStats ? t('virtualKeys.concurrencyStatScope') : `${t('virtualKeys.concurrencyUnavailable')} · ${t('virtualKeys.concurrencyStatScope')}`"
+              >
+                <span class="limit-label">{{ t('virtualKeys.concurrencyShort') }}</span>
+                <span class="limit-value">
+                  <span :class="{ 'limit-label': !concurrencyStats }">{{ concurrencyStats ? concurrencyStats[data.id]?.active ?? 0 : '—' }}</span>/{{ data.maxConcurrency ?? unlimitedLimit }}
+                </span>
+              </span>
+              <Tag
+                v-if="queuedOf(data) > 0"
+                severity="warn"
+                :value="t('virtualKeys.concurrencyQueued', { n: queuedOf(data) })"
+              />
             </div>
           </template>
         </Column>
@@ -211,7 +204,6 @@
       class="key-dialog edit-dialog"
     >
       <form id="virtual-key-form" class="key-form" novalidate @submit.prevent="handleSubmit">
-        <Message v-if="editingId" severity="info" :closable="false" class="owner-note">{{ t('virtualKeys.ownerLockedNote') }}</Message>
         <fieldset class="form-section" :disabled="submitting">
           <legend>{{ t('virtualKeys.formBasic') }}</legend>
           <div class="form-field">
@@ -310,9 +302,7 @@
                 show-clear
                 size="small"
                 fluid
-                :pt="{ label: { 'aria-describedby': 'vk-owner-hint' } }"
               />
-              <small id="vk-owner-hint" class="form-hint">{{ t('virtualKeys.personalOwnerHint') }}</small>
               <div v-if="ownersError" class="owner-error" role="alert">
                 <span class="form-error">{{ t('virtualKeys.personalOwnerLoadFailed') }}</span>
                 <Button size="small" severity="warn" variant="text" :disabled="ownersLoading" @click="loadOwners">
@@ -327,17 +317,11 @@
           <legend>{{ t('virtualKeys.requestLimits') }}</legend>
           <div class="form-field">
             <label for="vk-rate-limit">{{ t('virtualKeys.fieldRateLimit') }}</label>
-            <div class="field-stack">
-              <InputNumber input-id="vk-rate-limit" v-model="formValue.rateLimit" :placeholder="t('virtualKeys.rateLimitPlaceholder')" :min="1" :max-fraction-digits="20" :use-grouping="false" :input-props="{ 'aria-describedby': 'vk-rate-limit-hint' }" size="small" fluid />
-              <small id="vk-rate-limit-hint" class="form-hint">{{ t('virtualKeys.rateLimitHint') }}</small>
-            </div>
+            <InputNumber input-id="vk-rate-limit" v-model="formValue.rateLimit" :placeholder="t('virtualKeys.rateLimitPlaceholder')" :min="1" :max-fraction-digits="20" :use-grouping="false" size="small" fluid />
           </div>
           <div class="form-field">
             <label for="vk-max-concurrency">{{ t('virtualKeys.fieldConcurrency') }}</label>
-            <div class="field-stack">
-              <InputNumber input-id="vk-max-concurrency" v-model="formValue.maxConcurrency" :placeholder="t('virtualKeys.maxConcurrencyPlaceholder')" :min="1" :max="1000" :use-grouping="false" :input-props="{ 'aria-describedby': 'vk-concurrency-hint' }" size="small" fluid />
-              <small id="vk-concurrency-hint" class="form-hint">{{ t('virtualKeys.concurrencyHint') }}</small>
-            </div>
+            <InputNumber input-id="vk-max-concurrency" v-model="formValue.maxConcurrency" :placeholder="t('virtualKeys.maxConcurrencyPlaceholder')" :min="1" :max="1000" :use-grouping="false" size="small" fluid />
           </div>
           <div class="form-field">
             <label for="vk-queue-enabled">{{ t('virtualKeys.queueEnabled') }}</label>
@@ -367,7 +351,7 @@
           </div>
           <div class="form-field">
             <label for="vk-budget">{{ t('virtualKeys.contextBudget') }}</label>
-            <div class="field-stack">
+            <div class="choice-row">
               <Select
                 input-id="vk-budget"
                 v-model="formValue.contextBudgetTokens"
@@ -384,34 +368,32 @@
           </div>
           <div class="form-field">
             <label for="vk-image">{{ t('virtualKeys.imageCompression') }}</label>
-            <div class="field-stack">
+            <div class="choice-row">
               <ToggleSwitch input-id="vk-image" v-model="formValue.imageCompressionEnabled" :pt="{ input: { 'aria-describedby': 'vk-image-hint' } }" />
               <small id="vk-image-hint" class="form-hint">{{ t('virtualKeys.imageCompressionHint') }}</small>
             </div>
           </div>
           <div class="form-field">
             <label for="vk-zero-temp">{{ t('virtualKeys.interceptZeroTemp') }}</label>
-            <div class="field-stack">
-              <div class="choice-row">
-                <ToggleSwitch input-id="vk-zero-temp" v-model="formValue.interceptZeroTemperature" :pt="{ input: { 'aria-describedby': 'vk-zero-temp-hint' } }" />
-                <InputNumber
-                  v-model="formValue.zeroTemperatureReplacement"
-                  :disabled="!formValue.interceptZeroTemperature"
-                  :aria-label="t('virtualKeys.policyZeroTempValue')"
-                  :min="0"
-                  :max="2"
-                  :step="0.1"
-                  :max-fraction-digits="20"
-                  size="small"
-                  class="temperature-input"
-                />
-              </div>
+            <div class="choice-row">
+              <ToggleSwitch input-id="vk-zero-temp" v-model="formValue.interceptZeroTemperature" :pt="{ input: { 'aria-describedby': 'vk-zero-temp-hint' } }" />
+              <InputNumber
+                v-model="formValue.zeroTemperatureReplacement"
+                :disabled="!formValue.interceptZeroTemperature"
+                :aria-label="t('virtualKeys.policyZeroTempValue')"
+                :min="0"
+                :max="2"
+                :step="0.1"
+                :max-fraction-digits="20"
+                size="small"
+                class="temperature-input"
+              />
               <small id="vk-zero-temp-hint" class="form-hint">{{ t('virtualKeys.interceptZeroTempHint') }}</small>
             </div>
           </div>
           <div class="form-field">
             <label for="vk-pii">{{ t('virtualKeys.piiProtection') }}</label>
-            <div class="field-stack">
+            <div class="choice-row">
               <ToggleSwitch input-id="vk-pii" v-model="formValue.piiProtectionEnabled" :pt="{ input: { 'aria-describedby': 'vk-pii-hint' } }" />
               <small id="vk-pii-hint" class="form-hint">{{ t('virtualKeys.piiProtectionHint') }}</small>
             </div>
@@ -1346,6 +1328,18 @@ async function refreshConcurrencyStats() {
   }
 }
 
+const unlimitedLimit = '∞'
+
+function rateLimitText(row: VirtualKey) {
+  return (row.rateLimit ?? 0) > 0
+    ? t('virtualKeys.rateLimitPerMinShort', { n: row.rateLimit })
+    : unlimitedLimit
+}
+
+function queuedOf(row: VirtualKey) {
+  return concurrencyStats.value?.[row.id]?.queued ?? 0
+}
+
 let quotaRefreshTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
@@ -1417,14 +1411,26 @@ onUnmounted(() => {
 }
 
 .request-limits {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.concurrency-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+
+.limit-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.limit-label {
+  color: var(--color-muted);
+}
+
+.limit-value {
+  font-family: var(--font-mono);
 }
 
 .metrics-notes,

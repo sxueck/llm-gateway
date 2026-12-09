@@ -84,7 +84,7 @@ export const virtualKeyApi = {
     return request.put(`${VIRTUAL_KEYS_QUOTAS_PATH}/bulk`, data);
   },
 
-  /** Live in-process concurrency occupancy; keys absent here hold no slot. */
+  /** Live per-instance counts. Absent keys have no active or queued requests. */
   getConcurrencyStats(): Promise<VirtualKeyConcurrencyStatsResponse> {
     return request.get(`${ADMIN_VIRTUAL_KEYS_PATH}/concurrency`);
   },

@@ -8,6 +8,7 @@ export type AcquireResult =
   | { ok: false; reason: ConcurrencyRejectReason };
 
 export interface AcquireOptions {
+  /** A missing or nonpositive limit still tracks activity until release. */
   limit: number | null | undefined;
   queueEnabled: boolean;
   queueTimeoutMs?: number | null;
@@ -25,6 +26,8 @@ interface QueueWaiter {
 
 interface KeyState {
   active: number;
+  /** Uncapped requests contribute to metrics without affecting slot handoff. */
+  unlimitedActive: number;
   /** Latest limit observed on acquire; release consults it for handoff decisions. */
   limit: number;
   queue: QueueWaiter[];
@@ -45,29 +48,35 @@ interface KeyState {
 class VirtualKeyConcurrency {
   private states = new Map<string, KeyState>();
 
-  private stateFor(keyId: string, limit: number): KeyState {
+  private stateFor(keyId: string): KeyState {
     let state = this.states.get(keyId);
     if (!state) {
-      state = { active: 0, limit, queue: [] };
+      state = { active: 0, unlimitedActive: 0, limit: 0, queue: [] };
       this.states.set(keyId, state);
     }
-    state.limit = limit;
     return state;
   }
 
   private cleanup(state: KeyState, keyId: string): void {
-    if (state.active === 0 && state.queue.length === 0) {
+    if (state.active === 0 && state.unlimitedActive === 0 && state.queue.length === 0) {
       this.states.delete(keyId);
     }
+  }
+
+  trackUnlimited(keyId: string): () => void {
+    const state = this.stateFor(keyId);
+    state.unlimitedActive += 1;
+    return this.makeRelease(keyId, state, true);
   }
 
   acquire(keyId: string, opts: AcquireOptions): Promise<AcquireResult> {
     const limit = opts.limit && opts.limit > 0 ? Math.floor(opts.limit) : 0;
     if (limit <= 0) {
-      return Promise.resolve({ ok: true, release: () => {}, waitedMs: 0 });
+      return Promise.resolve({ ok: true, release: this.trackUnlimited(keyId), waitedMs: 0 });
     }
 
-    const state = this.stateFor(keyId, limit);
+    const state = this.stateFor(keyId);
+    state.limit = limit;
 
     if (state.active < state.limit && state.queue.length === 0) {
       state.active += 1;
@@ -141,14 +150,16 @@ class VirtualKeyConcurrency {
     if (index !== -1) state.queue.splice(index, 1);
   }
 
-  private makeRelease(keyId: string, state: KeyState): () => void {
+  private makeRelease(keyId: string, state: KeyState, unlimited = false): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
 
       const head = state.queue[0];
-      if (head && state.active <= state.limit) {
+      if (unlimited) {
+        state.unlimitedActive -= 1;
+      } else if (head && state.active <= state.limit) {
         // Direct handoff: `active` is unchanged, the slot moves to the waiter.
         state.queue.shift();
         const release = this.makeRelease(keyId, state);
@@ -164,8 +175,9 @@ class VirtualKeyConcurrency {
   stats(): Record<string, { active: number; queued: number }> {
     const result: Record<string, { active: number; queued: number }> = {};
     for (const [keyId, state] of this.states) {
-      if (state.active > 0 || state.queue.length > 0) {
-        result[keyId] = { active: state.active, queued: state.queue.length };
+      const active = state.active + state.unlimitedActive;
+      if (active > 0 || state.queue.length > 0) {
+        result[keyId] = { active, queued: state.queue.length };
       }
     }
     return result;

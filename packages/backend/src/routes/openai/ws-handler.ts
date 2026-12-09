@@ -211,8 +211,6 @@ export async function handleResponsesWebSocket(
         // above, so a response.cancel or disconnect also cancels the queue wait.
         // inFlight stays true throughout, keeping a second response.create at
         // RESPONSE_IN_PROGRESS while this one waits for its slot.
-        // Unlimited keys skip the acquire entirely: even a resolved-promise await
-        // here would reorder the synchronous reachability of model resolution.
         if (virtualKey.max_concurrency && virtualKey.max_concurrency > 0) {
           const acquired = await virtualKeyConcurrency.acquire(virtualKey.id, {
             limit: virtualKey.max_concurrency,
@@ -250,6 +248,9 @@ export async function handleResponsesWebSocket(
             return;
           }
           releaseConcurrencySlot = acquired.release;
+        } else {
+          // Track uncapped turns without deferring the start of model resolution.
+          releaseConcurrencySlot = virtualKeyConcurrency.trackUnlimited(virtualKey.id);
         }
 
         const normalizedRequest = normalizeResponseCreate(requestBody);

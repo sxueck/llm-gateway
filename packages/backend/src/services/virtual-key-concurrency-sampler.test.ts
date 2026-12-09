@@ -29,12 +29,13 @@ it("samples aggregate occupancy on 30-second boundaries and records idle as zero
     await vi.advanceTimersByTimeAsync(24_999);
     expect(mocks.save).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(mocks.save).toHaveBeenNthCalledWith(1, at + 30_000, expect.any(String), 2, 1);
+    expect(mocks.save).toHaveBeenNthCalledWith(1, at + 30_000, expect.any(String), 3, 1);
 
     if (holder.ok) holder.release();
     const admitted = await waiting;
     if (admitted.ok) admitted.release();
     if (other.ok) other.release();
+    if (unlimited.ok) unlimited.release();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(mocks.save).toHaveBeenNthCalledWith(2, at + 60_000, mocks.save.mock.calls[0][1], 0, 0);
   } finally {

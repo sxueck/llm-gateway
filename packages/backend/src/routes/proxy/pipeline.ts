@@ -415,6 +415,8 @@ export async function runProxyPipeline(
         'Concurrency',
       );
     }
+  } else if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+    reply.raw.once('close', virtualKeyConcurrency.trackUnlimited(virtualKey.id));
   }
 
   return {
