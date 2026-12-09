@@ -26,7 +26,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import DescriptionItem from "@/components/ui/DescriptionItem.vue";
 import DescriptionList from "@/components/ui/DescriptionList.vue";
 import Panel from "@/components/ui/Panel.vue";
-import { Divider } from "@/components/ui/divider";
+import Divider from "primevue/divider";
 import { useNotify } from "@/composables/useNotify";
 
 const notify = useNotify();
@@ -592,7 +592,7 @@ onBeforeUnmount(() => {
           {{ t('workerPlugins.setDefaultVersion') }}
         </Button>
 
-        <Divider />
+        <Divider style="margin: 24px 0" />
 
         <section class="detail-section">
           <span class="section-label danger-label">{{ t('workerPlugins.versionStatus') }}</span>

@@ -41,31 +41,6 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  /*
-   * shadcn-vue trace 组件（registry/ui/trace，官方依赖 tw-animate-css）所需的
-   * 折叠动画 token。项目未引入 tw-animate-css，此处按其同名实现内联定义，
-   * 高度变量来自 reka-ui 的 CollapsibleContent。
-   */
-  --animate-collapsible-down: collapsible-down 0.2s ease-out;
-  --animate-collapsible-up: collapsible-up 0.2s ease-out;
-
-  @keyframes collapsible-down {
-    from {
-      height: 0;
-    }
-    to {
-      height: var(--reka-collapsible-content-height);
-    }
-  }
-
-  @keyframes collapsible-up {
-    from {
-      height: var(--reka-collapsible-content-height);
-    }
-    to {
-      height: 0;
-    }
-  }
 }
 
 /*

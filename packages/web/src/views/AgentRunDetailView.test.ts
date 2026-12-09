@@ -1,5 +1,6 @@
 import { createRenderer, createSSRApp, defineComponent, h, nextTick, ssrContextKey } from "vue";
 import { renderToString } from "@vue/server-renderer";
+import PrimeVue from "primevue/config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getAgentRunDetail, streamSSE, push, authStore } = vi.hoisted(() => ({
@@ -76,13 +77,14 @@ const detail = (status: string, evts: AgentRunEvent[]): AgentRunDetailResponse =
   events_truncated: false,
 });
 
-async function renderTrace(evts: AgentRunEvent[]): Promise<string> {
-  const app = createSSRApp({ render: () => h(AgentRunEventTrace, { events: evts }) });
+async function renderTrace(evts: AgentRunEvent[], defaultOpen = false): Promise<string> {
+  const app = createSSRApp({ render: () => h(AgentRunEventTrace, { events: evts, defaultOpen }) });
+  app.use(PrimeVue);
   return renderToString(app);
 }
 
-describe("AgentRunEventTrace (shadcn-vue trace)", () => {
-  it("renders every event with the right badge variant/semantic class and summary", async () => {
+describe("AgentRunEventTrace", () => {
+  it("renders every event with its PrimeVue Tag severity and summary", async () => {
     const html = await renderTrace(events([
       { seq: 1, type: "run.queued", payload: { plugin: "demo@1.0.0" } },
       { seq: 2, type: "run.started" },
@@ -92,16 +94,14 @@ describe("AgentRunEventTrace (shadcn-vue trace)", () => {
     ]));
 
     // all 5 events present, in order, with seq markers
-    expect(html.match(/data-slot="trace"/g)).toHaveLength(5);
-    expect(html.match(/data-slot="trace-line"/g)).toHaveLength(5);
+    expect(html.match(/data-event-seq="\d+"/g)).toHaveLength(5);
+    expect(html.match(/data-pc-name="accordionheader"/g)).toHaveLength(5);
     expect(html).toContain("#1");
     expect(html).toContain("#5");
     expect(html.indexOf("#3")).toBeLessThan(html.indexOf("#4"));
-    // shadcn badges rendered with semantic tailwind classes
-    expect(html).toContain("bg-[var(--color-info)]");
-    expect(html).toContain("bg-[var(--color-warning)]");
-    expect(html).toContain("bg-[var(--color-success)]");
-    expect(html).toContain("bg-destructive");
+    expect(html.match(/\bp-tag-(secondary|info|warn|success|danger)\b/g)).toEqual([
+      "p-tag-secondary", "p-tag-info", "p-tag-warn", "p-tag-success", "p-tag-danger",
+    ]);
     // summaries preserved
     expect(html).toContain("demo@1.0.0");
     expect(html).toContain("turn 1 · ↑10 ↓20");
@@ -110,23 +110,27 @@ describe("AgentRunEventTrace (shadcn-vue trace)", () => {
     expect(html.match(/agentRunDetail\.payload/g)).toHaveLength(5);
   });
 
-  it("keeps payload JSON collapsed until the collapsible is open", async () => {
-    const evts = events([{ seq: 1, type: "run.queued", payload: { secret: "payload-body" } }]);
+  it("renders payload JSON only for expanded panels and connects each panel to its trigger", async () => {
+    const evts = events([
+      { seq: 1, type: "run.queued", payload: { message: "first-payload" } },
+      { seq: 2, type: "run.started", payload: { message: "second-payload" } },
+    ]);
 
-    // SSR render: payload hidden by default
-    const closed = await renderToString(createSSRApp({
-      render: () => h(AgentRunEventTrace, { events: evts }),
-    }));
+    const closed = await renderTrace(evts);
     expect(closed).toContain("agentRunDetail.payload");
-    expect(closed).not.toContain("payload-body");
+    expect(closed.match(/aria-expanded="false"/g)).toHaveLength(2);
+    expect(closed).not.toContain("first-payload");
+    expect(closed).not.toContain("second-payload");
     expect(closed).not.toContain("event-payload-json");
 
-    // opening the collapsible reveals the JSON payload
-    const open = await renderToString(createSSRApp({
-      render: () => h(AgentRunEventTrace, { events: evts, defaultOpen: true }),
-    }));
-    expect(open).toContain("event-payload-json");
-    expect(open).toContain("payload-body");
+    const open = await renderTrace(evts, true);
+    expect(open.match(/aria-expanded="true"/g)).toHaveLength(2);
+    expect(open.match(/data-slot="event-payload-json"/g)).toHaveLength(2);
+    expect(open).toContain("first-payload");
+    expect(open).toContain("second-payload");
+    const controls = [...open.matchAll(/aria-controls="([^"]+)"/g)].map(([, id]) => id);
+    expect(new Set(controls).size).toBe(2);
+    for (const id of controls) expect(open).toContain(`id="${id}"`);
   });
 });
 
