@@ -72,6 +72,7 @@ jobs:
           GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
           REVIEW_SNAPSHOT_ID: ${{ steps.snapshot.outputs.snapshot_id }}
           REVIEW_QUERY: ${{ steps.scope.outputs.query }}
+          REVIEW_PARTIAL: ${{ vars.CI_REVIEW_PARTIAL || 'warn' }}
         run: node scripts/ci-review.mjs > ci-review.json
 
       - name: Upload audit report

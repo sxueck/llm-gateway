@@ -12,6 +12,7 @@ const isIgnored = (file) => /\.svg$/i.test(file) ||
 const isDoc = (file) => /\.md$/i.test(file) || /^docs\//.test(file);
 const MAX_PATHS = 60;
 const MAX_COMMITS = 15;
+const MAX_QUERY_CHARS = 8000;
 const WHOLE_REPOSITORY = 'No commit range could be determined for this run; audit the main source packages for ' +
   'correctness regressions, data integrity, defensive security controls, and missing regression tests, ' +
   'prioritizing request handling, authorization, and database write paths.';
@@ -73,19 +74,64 @@ const section = (title, files, limit) => [
   ...files.slice(0, limit).map((file) => `- ${file}`),
 ];
 
+async function changedRanges(cwd, base, head, file) {
+  try {
+    const { stdout } = await exec('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv',
+      '--no-renames', '--no-color', '--unified=0', base, head, '--', file], { cwd, maxBuffer: 16 * 1024 * 1024 });
+    // 只传 hunk 坐标，不把历史源码或 diff 的函数名和正文加到查询。
+    return [...stdout.matchAll(/^@@ (-\d+(?:,\d+)? \+\d+(?:,\d+)?) @@/gm)].map((hunk) => hunk[1]).join('; ');
+  } catch (error) {
+    if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return null;
+    throw error;
+  }
+}
+
 /** 返回空字符串表示范围内没有可审计的改动。 */
-function buildQuery({ base, head, changed, deleted, commits }) {
+async function buildQuery(cwd, { base, head, changed, deleted, commits }) {
   const auditable = changed.filter((file) => !isIgnored(file));
   if (auditable.length === 0 && deleted.length === 0) return '';
   const prioritized = [...auditable.filter((file) => !isDoc(file)), ...auditable.filter(isDoc)];
-  const lines = [
+  const intro = [
     `Audit the changes in ${short(base)}..${short(head)} for correctness regressions, data integrity, ` +
     'defensive security controls, and missing regression tests. Read callers and existing tests as needed.',
   ];
-  if (commits.length > 0) lines.push(...section('Commits', commits.map((subject) => subject.slice(0, 120)), MAX_COMMITS));
-  if (prioritized.length > 0) lines.push(...section('Changed files', prioritized, MAX_PATHS));
-  if (deleted.length > 0) lines.push(...section('Deleted files; verify nothing still references them', deleted, MAX_PATHS));
-  return lines.join('\n');
+  if (commits.length > 0) intro.push(...section('Commits', commits.map((subject) => subject.slice(0, 120)), MAX_COMMITS));
+
+  const snapshotNote = 'The snapshot has no Git history. Use the changed ranges below to locate edits in the current source; report any material gaps in coverage.';
+  const pathsOmitted = 'Some paths omitted by the scope limit; the listed files do not cover the full commit range.';
+  const rangeTitle = '\nChanged line ranges (base -start,count; snapshot +start,count):';
+  const rangesOmitted = '\nSome line ranges omitted by the scope limit; review those files in the snapshot.';
+  let changedLimit = Math.min(prioritized.length, MAX_PATHS);
+  let deletedLimit = Math.min(deleted.length, MAX_PATHS);
+  let query;
+  const budget = MAX_QUERY_CHARS - rangeTitle.length - rangesOmitted.length;
+  while (true) {
+    const lines = [...intro];
+    if (prioritized.length > 0) lines.push(...section('Changed files', prioritized, changedLimit));
+    if (deleted.length > 0) lines.push(...section('Deleted files; verify nothing still references them', deleted, deletedLimit));
+    if (changedLimit < prioritized.length || deletedLimit < deleted.length) lines.push(pathsOmitted);
+    lines.push(snapshotNote);
+    query = lines.join('\n');
+    if (query.length <= budget) break;
+    if (changedLimit >= deletedLimit) changedLimit--;
+    else deletedLimit--;
+  }
+
+  const ranges = [];
+  let chars = query.length;
+  let omitted = false;
+  for (const file of prioritized.slice(0, changedLimit)) {
+    const hunk = await changedRanges(cwd, base, head, file);
+    if (hunk === '') continue;
+    const line = `\n- ${file}: ${hunk}`;
+    if (hunk === null || chars + line.length > budget) {
+      omitted = true;
+    } else {
+      ranges.push(line);
+      chars += line.length;
+    }
+  }
+  return query + (ranges.length > 0 ? rangeTitle + ranges.join('') : '') + (omitted ? rangesOmitted : '');
 }
 
 async function main(cwd, env) {
@@ -97,7 +143,7 @@ async function main(cwd, env) {
   }
   const { base, via } = resolved;
   const { changed, deleted } = await changes(cwd, base);
-  const query = buildQuery({ base, head, changed, deleted, commits: await commits(cwd, base) });
+  const query = await buildQuery(cwd, { base, head, changed, deleted, commits: await commits(cwd, base) });
   console.error(query
     ? `CI Review scope: ${short(base)}..${short(head)} (${via})`
     : `CI Review scope: nothing changed since ${short(base)} (${via}); nothing to audit`);
