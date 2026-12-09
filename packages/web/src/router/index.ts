@@ -40,6 +40,7 @@ const router = createRouter({
           path: 'dashboard',
           name: 'Dashboard',
           component: () => import('@/views/DashboardRoute.vue'),
+          meta: { wideLayout: true },
         },
         {
           // 普通用户自助区：数据来自 /api/me/*，与管理端接口隔离
@@ -54,6 +55,7 @@ const router = createRouter({
               path: 'api-requests',
               name: 'MyApiRequests',
               component: () => import('@/views/MyApiRequestsView.vue'),
+              meta: { wideLayout: true },
             },
           ],
         },
@@ -87,7 +89,7 @@ const router = createRouter({
           path: 'monitoring/worker-monitoring',
           name: 'WorkerMonitoring',
           component: () => import('@/views/WorkerMonitoringView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, wideLayout: true },
         },
         {
           path: 'monitoring/worker-monitoring/runs/:id',
@@ -99,13 +101,13 @@ const router = createRouter({
           path: 'monitoring/operations-monitoring',
           name: 'OperationsMonitoring',
           component: () => import('@/views/OperationsMonitoringView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, wideLayout: true },
         },
         {
           path: 'monitoring/traffic-analysis',
           name: 'TrafficAnalysis',
           component: () => import('@/views/TrafficAnalysisView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, wideLayout: true },
         },
         {
           path: 'monitoring',
@@ -133,7 +135,7 @@ const router = createRouter({
           path: 'experimental/cost-analysis',
           name: 'CostAnalysis',
           component: () => import('@/views/CostAnalysisView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, wideLayout: true },
         },
         {
           path: 'experimental',
@@ -149,13 +151,13 @@ const router = createRouter({
           path: 'tools/logs',
           name: 'Logs',
           component: () => import('@/views/LogsView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, wideLayout: true },
         },
         {
           path: 'tools/api-requests',
           name: 'ApiRequests',
           component: () => import('@/views/ApiRequestsView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, wideLayout: true },
         },
         {
           path: 'tools',

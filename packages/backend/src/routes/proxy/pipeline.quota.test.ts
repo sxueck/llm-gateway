@@ -7,8 +7,11 @@ vi.hoisted(() => {
   process.env.JWT_SECRET ??= 'vitest-placeholder-secret-32-chars!!';
 });
 
+import { EventEmitter } from 'node:events';
+
 import { hotConfigCache } from '../../services/hot-config-cache.js';
 import { virtualKeyRateLimiter } from '../../services/virtual-key-rate-limiter.js';
+import { virtualKeyConcurrency } from '../../services/virtual-key-concurrency.js';
 import {
   currentQuotaModel,
   runWithQuotaContext,
@@ -79,10 +82,14 @@ function makeRequestReply(model = 'gpt-x') {
     url: '/v1/chat/completions',
     socket: { remoteAddress: '127.0.0.1' },
   };
+  const raw = new EventEmitter() as any;
+  raw.destroyed = false;
+  raw.writableEnded = false;
   const reply: any = {
     code: vi.fn().mockReturnThis(),
     send: vi.fn().mockReturnThis(),
     header: vi.fn().mockReturnThis(),
+    raw,
   };
   return { request, reply };
 }
@@ -110,6 +117,7 @@ function makeHandlers() {
     ),
     onModelError: vi.fn(),
     onProviderConfigError: vi.fn(),
+    onConcurrencyLimited: vi.fn(),
   };
 }
 
@@ -128,6 +136,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.clearAllMocks();
   virtualKeyRateLimiter.reset();
+  virtualKeyConcurrency.reset();
   virtualKeyQuota.resetForTesting();
   // 两把密钥都给 gpt-x 配 1M：同一模型、各自的预算（per-key 契约的核心）。
   mocks.getAll.mockResolvedValue([

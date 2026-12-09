@@ -1,5 +1,6 @@
 import type { Connection, PoolConnection } from "mysql2/promise";
 import { ensureUserVirtualKeysTable } from "./user-access-migration.js";
+import { ensureVirtualKeyConcurrencySamplesTable } from "./virtual-key-concurrency-migration.js";
 
 export async function createTables(connection?: Connection) {
   const conn = connection ?? await (await import("./connection.js")).getDatabase().getConnection();
@@ -75,6 +76,10 @@ export async function createTables(connection?: Connection) {
 	        routing_config TEXT,
 	        enabled TINYINT DEFAULT 1,
 	        rate_limit INT,
+	        max_concurrency INT DEFAULT NULL,
+	        queue_enabled TINYINT DEFAULT 0,
+	        queue_timeout_ms INT DEFAULT NULL,
+	        max_queue_size INT DEFAULT NULL,
 	        cache_enabled TINYINT DEFAULT 0,
 	        disable_logging TINYINT DEFAULT 0,
 	        context_budget_tokens BIGINT DEFAULT NULL,
@@ -96,6 +101,7 @@ export async function createTables(connection?: Connection) {
 	    `);
 
     await ensureUserVirtualKeysTable(conn);
+    await ensureVirtualKeyConcurrencySamplesTable(conn);
 
     // 系统配置表
     await conn.query(

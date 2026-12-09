@@ -6,6 +6,7 @@ import { resolveModelAndProvider } from '../proxy/model-resolver.js';
 import { buildProviderConfig } from '../proxy/provider-config-builder.js';
 import { hotConfigCache } from '../../services/hot-config-cache.js';
 import { virtualKeyRateLimiter } from '../../services/virtual-key-rate-limiter.js';
+import { virtualKeyConcurrency } from '../../services/virtual-key-concurrency.js';
 import { logApiRequestAsync } from '../../services/api-request-logger.js';
 import { runResponsesTransport } from '../../services/responses-transport/orchestrator.js';
 import type { ResponsesStreamResult } from '../../services/responses-transport/types.js';
@@ -180,6 +181,7 @@ test.each(['response_cancelled', 'max_duration'])('%s ends a turn waiting for mo
   try {
     create(socket);
     expect(resolveModelAndProvider).toHaveBeenCalledTimes(1);
+    expect(virtualKeyConcurrency.stats()['vk-lifecycle']).toEqual({ active: 1, queued: 0 });
     if (code === 'response_cancelled') emit(socket, { type: 'response.cancel' });
     else await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
 
@@ -187,11 +189,13 @@ test.each(['response_cancelled', 'max_duration'])('%s ends a turn waiting for mo
     expect(frames(socket)[0]).toMatchObject({ type: 'error', error: { code } });
     expect(logApiRequestAsync).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
     expect(runResponsesTransport).not.toHaveBeenCalled();
+    expect(virtualKeyConcurrency.stats()).toEqual({});
 
     create(socket);
     await vi.waitFor(() => expect(logApiRequestAsync).toHaveBeenCalledTimes(2));
     expect(frames(socket)[1]).toMatchObject({ type: 'response.completed', response: { id: 'next-turn' } });
     expect(logApiRequestAsync).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'success' }));
+    expect(virtualKeyConcurrency.stats()).toEqual({});
     resolvePending(modelResult);
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(buildProviderConfig).toHaveBeenCalledTimes(1);

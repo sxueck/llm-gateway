@@ -37,6 +37,10 @@ export interface VirtualKey {
   routing_config: string | null;
   enabled: number;
   rate_limit: number | null;
+  max_concurrency: number | null;
+  queue_enabled: number;
+  queue_timeout_ms: number | null;
+  max_queue_size: number | null;
   cache_enabled: number;
   disable_logging: number;
   context_budget_tokens: number | null;

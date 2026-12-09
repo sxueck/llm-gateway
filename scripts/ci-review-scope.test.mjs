@@ -69,6 +69,9 @@ test('scopes a branch push to the push-before merge-base and lists only files pr
     '- a.ts',
     'Deleted files; verify nothing still references them (1):',
     '- b.ts',
+    'The snapshot has no Git history. Use the changed ranges below to locate edits in the current source; report any material gaps in coverage.',
+    'Changed line ranges (base -start,count; snapshot +start,count):',
+    '- a.ts: -1 +1',
     '',
   ].join('\n'));
   assert.ok(result.stderr.startsWith(`CI Review scope: ${short(base)}..${short(main)} (${base})`), result.stderr);
@@ -91,7 +94,7 @@ test('prefers REVIEW_BASE and rejects a base that shares no history with HEAD', 
   const { cwd, commit, git, base, feature } = await fixture();
   const explicit = await run(cwd, { REVIEW_BASE: base, REVIEW_BEFORE: 'refs/remotes/origin/main' });
   assert.equal(explicit.code, 0, explicit.stderr);
-  assert.match(explicit.stdout, /Changed files \(2\):\n- a\.ts\n- c\.ts\nDeleted files; verify nothing still references them \(1\):\n- b\.ts\n$/);
+  assert.match(explicit.stdout, /Changed files \(2\):\n- a\.ts\n- c\.ts\nDeleted files; verify nothing still references them \(1\):\n- b\.ts\n/);
   assert.doesNotMatch(explicit.stdout, /\.env\.example|img\.png/);
   await git('checkout', '-q', '--orphan', 'unrelated');
   await commit('unrelated root', { 'z.ts': 'z\n' });
@@ -125,6 +128,30 @@ test('excludes changes and deletions in hidden directories from the query but ke
   assert.doesNotMatch(result.stdout, /\.github|\.cache|Deleted files/);
 });
 
+test('passes changed line ranges without passing patch bodies or excluded paths', async (t) => {
+  const { cwd, commit } = await fixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const base = await commit('seed files', { 'a[1].ts': 'kept\nold body\n', '.env.example': 'OLD_SECRET=fixture\n' });
+  await commit('edit files', { 'a[1].ts': 'kept\nnew body\nextra\n', '.env.example': 'NEW_SECRET=fixture\n' });
+  const result = await run(cwd, { REVIEW_BASE: base });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /a\[1\]\.ts: -2 \+2,2/);
+  assert.match(result.stdout, /no Git history/i);
+  assert.doesNotMatch(result.stdout, /old body|new body|OLD_SECRET|NEW_SECRET|\.env\.example/);
+});
+
+test('keeps automatic scope within the query limit even with long paths', async (t) => {
+  const { cwd, commit, feature } = await fixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const bulk = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`${'d'.repeat(180)}/file${i}.ts`, 'x\n']));
+  await commit('long paths', bulk);
+  const result = await run(cwd, { REVIEW_BASE: feature });
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(result.stdout.trim().length <= 8000);
+  assert.match(result.stdout, /Changed files \(60, \d+ listed\)/);
+  assert.match(result.stdout, /paths omitted/i);
+});
+
 test('caps the path list at 60 with docs last and leaves out lockfiles', async () => {
   const { cwd, commit } = await fixture();
   const bulk = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`f${String(i).padStart(2, '0')}.ts`, 'x\n']));
@@ -134,7 +161,8 @@ test('caps the path list at 60 with docs last and leaves out lockfiles', async (
   // git log 顺序：新提交在前。
   assert.match(result.stdout, /Commits \(2\):\n- [0-9a-f]+ bulk change\n- [0-9a-f]+ add c\n/);
   assert.match(result.stdout, /Changed files \(67, 60 listed\):\n/);
-  const listed = result.stdout.split('\n').filter((line) => line.startsWith('- ')).slice(2).map((line) => line.slice(2));
+  const listed = result.stdout.split('Changed files (67, 60 listed):\n')[1].split('\nSome paths omitted')[0]
+    .split('\n').map((line) => line.slice(2));
   assert.equal(listed.length, 60);
   assert.deepEqual(listed.slice(0, 2), ['c.ts', 'f00.ts']);
   assert.ok(listed.every((file) => /^(c|f\d\d)\.ts$/));

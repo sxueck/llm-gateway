@@ -10,6 +10,7 @@ import { resolveModelAndProvider } from "../proxy/model-resolver.js";
 import { buildProviderConfig } from "../proxy/provider-config-builder.js";
 import { memoryLogger } from "../../services/logger.js";
 import { virtualKeyRateLimiter } from "../../services/virtual-key-rate-limiter.js";
+import { virtualKeyConcurrency } from "../../services/virtual-key-concurrency.js";
 import { virtualKeyQuota } from "../../services/virtual-key-quota.js";
 import { debugModeService } from "../../services/debug-mode.js";
 import { logApiRequestAsync } from "../../services/api-request-logger.js";
@@ -203,8 +204,55 @@ export async function handleResponsesWebSocket(
       let result: ResponsesStreamResult | undefined;
       let success = false;
       let turnConfig: WsTurnConfig | undefined;
+      let releaseConcurrencySlot: (() => void) | undefined;
 
       try {
+        // The abort controller and its socket-close listener are already live
+        // above, so a response.cancel or disconnect also cancels the queue wait.
+        // inFlight stays true throughout, keeping a second response.create at
+        // RESPONSE_IN_PROGRESS while this one waits for its slot.
+        if (virtualKey.max_concurrency && virtualKey.max_concurrency > 0) {
+          const acquired = await virtualKeyConcurrency.acquire(virtualKey.id, {
+            limit: virtualKey.max_concurrency,
+            queueEnabled: !!virtualKey.queue_enabled,
+            queueTimeoutMs: virtualKey.queue_timeout_ms,
+            maxQueueSize: virtualKey.max_queue_size,
+            signal: abortController.signal,
+          });
+          if (!acquired.ok) {
+            if (acquired.reason === "aborted") {
+              if (!clientDisconnected) {
+                sendGatewayError(
+                  socket,
+                  "Response cancelled",
+                  ERROR_CODES.RESPONSE_CANCELLED,
+                );
+              }
+            } else {
+              const timedOut = acquired.reason === "timeout";
+              memoryLogger.warn(
+                `虚拟密钥并发限制触发(WebSocket) | keyId: ${virtualKey.id} | limit: ${virtualKey.max_concurrency} | reason: ${acquired.reason}`,
+                "Concurrency",
+              );
+              sendGatewayError(
+                socket,
+                timedOut
+                  ? `Timed out waiting in queue for this virtual key (limit: ${virtualKey.max_concurrency} concurrent requests).`
+                  : `Concurrency limit exceeded for this virtual key (limit: ${virtualKey.max_concurrency} concurrent requests).`,
+                timedOut
+                  ? "concurrency_queue_timeout"
+                  : "concurrency_limit_exceeded",
+                ERROR_TYPES.RATE_LIMIT_ERROR,
+              );
+            }
+            return;
+          }
+          releaseConcurrencySlot = acquired.release;
+        } else {
+          // Track uncapped turns without deferring the start of model resolution.
+          releaseConcurrencySlot = virtualKeyConcurrency.trackUnlimited(virtualKey.id);
+        }
+
         const normalizedRequest = normalizeResponseCreate(requestBody);
         const signal = abortController.signal;
         turnConfig = await waitForTurnConfig(
@@ -323,6 +371,7 @@ export async function handleResponsesWebSocket(
       } finally {
         clearTimeout(maxDurationTimer);
         socket.off("close", closeAbortHandler);
+        releaseConcurrencySlot?.();
         inFlight = false;
         activeAbortController = undefined;
         resetIdleTimer();

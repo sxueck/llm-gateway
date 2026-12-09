@@ -1,102 +1,54 @@
 <template>
-  <div class="event-list">
-    <Trace
+  <Accordion v-model:value="openEvents" multiple lazy>
+    <AccordionPanel
       v-for="event in events"
       :key="event.seq"
+      :value="event.seq"
       class="event-row"
       :data-event-seq="event.seq"
     >
-      <TraceLine>
-        <span
-          data-slot="event-dot"
-          class="event-dot mt-1.5 size-2 shrink-0 rounded-full"
-          :class="eventDotClass(event.type)"
-        />
-        <Badge
-          data-slot="event-type-badge"
-          :variant="eventBadgeVariant(event.type)"
-          :class="eventBadgeClass(event.type)"
-        >
-          {{ event.type }}
-        </Badge>
+      <div class="event-line">
+        <span class="event-dot" :class="eventSeverity(event.type)" aria-hidden="true" />
+        <Tag :value="event.type" :severity="eventSeverity(event.type)" rounded />
         <span class="event-summary">{{ eventSummary(event) }}</span>
-        <TraceDescription class="event-time">
-          {{ formatEventTime(event.created_at) }}
-        </TraceDescription>
-      </TraceLine>
-      <TraceCollapsible :default-open="defaultOpen" class="event-payload">
-        <TraceCollapsibleTrigger>
-          <code class="event-seq">#{{ event.seq }}</code>
-          {{ t("agentRunDetail.payload") }}
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>
-          <pre data-slot="event-payload-json" class="payload-json">{{
-            JSON.stringify(event.payload, null, 2)
-          }}</pre>
-        </TraceCollapsibleContent>
-      </TraceCollapsible>
-    </Trace>
-  </div>
+        <span class="event-time">{{ formatEventTime(event.created_at) }}</span>
+      </div>
+      <AccordionHeader class="event-trigger">
+        <code class="event-seq">#{{ event.seq }}</code>
+        {{ t("agentRunDetail.payload") }}
+      </AccordionHeader>
+      <AccordionContent
+        class="event-payload"
+        :pt="{ content: { style: { padding: 0, background: 'transparent' } } }"
+      >
+        <pre data-slot="event-payload-json" class="payload-json">{{
+          JSON.stringify(event.payload, null, 2)
+        }}</pre>
+      </AccordionContent>
+    </AccordionPanel>
+  </Accordion>
 </template>
 
 <script setup lang="ts">
+import { ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Badge } from "@/components/ui/badge";
-import {
-  Trace,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceLine,
-} from "@/components/ui/trace";
+import Accordion from "primevue/accordion";
+import AccordionContent from "primevue/accordioncontent";
+import AccordionHeader from "primevue/accordionheader";
+import AccordionPanel from "primevue/accordionpanel";
+import Tag from "primevue/tag";
 import type { AgentRunEvent } from "@/api/config";
 
-withDefaults(defineProps<{ events: AgentRunEvent[]; defaultOpen?: boolean }>(), {
-  defaultOpen: false,
-});
-
+const props = defineProps<{ events: AgentRunEvent[]; defaultOpen?: boolean }>();
 const { t } = useI18n();
+const openEvents = ref(props.defaultOpen ? props.events.map((event) => event.seq) : []);
 
-function eventTagType(
-  type: string,
-): "default" | "info" | "success" | "warning" | "error" {
-  if (type.startsWith("tool.")) return "warning";
-  if (type === "model.completed") return "success";
-  if (type === "run.failed") return "error";
-  if (type === "run.cancelled") return "warning";
-  if (type === "run.completed") return "success";
-  if (type === "run.queued") return "default";
+function eventSeverity(type: string): "secondary" | "info" | "success" | "warn" | "danger" {
+  if (type.startsWith("tool.") || type === "run.cancelled") return "warn";
+  if (type === "model.completed" || type === "run.completed") return "success";
+  if (type === "run.failed") return "danger";
+  if (type === "run.queued") return "secondary";
   return "info";
-}
-
-// shadcn-vue Badge 仅有 default/secondary/destructive/outline 四种 variant，
-// 语义色（info/success/warning）通过 Tailwind 任意值类映射到现有主题变量，保持原配色。
-function eventBadgeVariant(
-  type: string,
-): "default" | "secondary" | "destructive" | "outline" {
-  const tag = eventTagType(type);
-  if (tag === "error") return "destructive";
-  if (tag === "default") return "outline";
-  return "secondary";
-}
-
-function eventBadgeClass(type: string): string {
-  const tag = eventTagType(type);
-  switch (tag) {
-    case "info":
-      return "bg-[var(--color-info)] text-white border-transparent";
-    case "success":
-      return "bg-[var(--color-success)] text-white border-transparent";
-    case "warning":
-      return "bg-[var(--color-warning)] text-white border-transparent";
-    default:
-      return "";
-  }
-}
-
-function eventDotClass(type: string): string {
-  return `dot-${eventTagType(type)}`;
 }
 
 function eventSummary(event: AgentRunEvent): string {
@@ -143,53 +95,54 @@ function formatEventTime(value: number): string {
 </script>
 
 <style scoped>
-.event-list {
-  display: flex;
-  flex-direction: column;
-}
 .event-row {
   padding: 10px 0;
-  border-bottom: 1px dashed var(--color-neutral-200);
+  border: 0;
 }
-.event-row:last-child {
-  border-bottom: none;
+.event-row + .event-row {
+  border-top: 1px dashed var(--color-neutral-200);
 }
-.event-row :deep([data-slot="trace-line"]) {
-  width: 100%;
+.event-line {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
 }
-.event-row :deep([data-slot="event-type-badge"]) {
-  padding: 3px 8px;
-  line-height: 1.4;
-}
-.event-row :deep([data-slot="trace-collapsible-trigger"]) {
+.event-trigger {
+  align-self: flex-start;
+  gap: 4px;
   margin-left: 16px;
   padding: 4px 6px;
-  border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
-  font: inherit;
+  color: var(--color-text-secondary);
   font-size: 12px;
+  font-weight: 400;
 }
-.event-row :deep([data-slot="trace-collapsible-trigger"]:hover) {
+.event-trigger:hover {
   background: var(--color-neutral-100);
 }
-.event-row :deep([data-slot="trace-collapsible-trigger"]:focus-visible) {
+.event-trigger:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 .event-dot {
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--color-neutral-300);
 }
-.event-dot.dot-info {
+.event-dot.info {
   background: var(--color-info);
 }
-.event-dot.dot-success {
+.event-dot.success {
   background: var(--color-success);
 }
-.event-dot.dot-warning {
+.event-dot.warn {
   background: var(--color-warning);
 }
-.event-dot.dot-error {
+.event-dot.danger {
   background: var(--color-error);
 }
 .event-summary {
@@ -206,6 +159,11 @@ function formatEventTime(value: number): string {
 .event-seq {
   font-size: 11px;
   color: var(--color-neutral-700);
+}
+.event-payload {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 4px 0 0 16px;
+  overflow: hidden;
 }
 .payload-json {
   margin: 0;

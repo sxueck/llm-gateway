@@ -298,7 +298,7 @@ import {
 } from '@/utils/time-priority';
 import { COMMON_IANA_TIMEZONE_OPTIONS } from '@/constants/timezones';
 import { useRoutingTargets } from '@/composables/useRoutingTargets';
-import { Divider } from '@/components/ui/divider';
+import Divider from 'primevue/divider';
 import TimePriorityRulesEditor from '@/components/TimePriorityRulesEditor.vue';
 
 interface StrategyType {

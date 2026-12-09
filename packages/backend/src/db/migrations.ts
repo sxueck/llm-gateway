@@ -1,5 +1,6 @@
 import type { Connection } from "mysql2/promise";
 import { userVirtualKeysMigration } from "./user-access-migration.js";
+import { ensureVirtualKeyConcurrencySamplesTable } from "./virtual-key-concurrency-migration.js";
 
 export interface Migration {
   version: number;
@@ -525,6 +526,45 @@ export const migrations: Migration[] = [
         );
       }
     },
+  },
+  {
+    // 每密钥并发限制与 FIFO 排队：max_concurrency NULL=不限；queue_enabled=1 时
+    // 超额并发排队等待（queue_timeout_ms 毫秒超时，max_queue_size 队列上限），
+    // 关闭则立即拒绝。NULL 的 queue_timeout_ms/max_queue_size 走服务层默认值。
+    version: 13,
+    name: "virtual_keys_concurrency_queue",
+    up: async (conn) => {
+      const [tables] = await conn.query(
+        `SELECT TABLE_NAME AS name FROM INFORMATION_SCHEMA.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'virtual_keys'`,
+      );
+      if ((tables as Array<{ name: string }>).length === 0) {
+        // 空库（scratch 干跑 / rebuild 先跑 migrations 后建表）：表由 schema.ts
+        // 连同新列一起创建，这里只登记版本号，绝不先跑 DDL。
+        return;
+      }
+      const [columns] = await conn.query(
+        `SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'virtual_keys'`,
+      );
+      const existing = new Set((columns as Array<{ name: string }>).map((row) => row.name));
+      const additions: Array<[string, string]> = [
+        ["max_concurrency", "INT DEFAULT NULL COMMENT '并发上限，NULL=不限' AFTER rate_limit"],
+        ["queue_enabled", "TINYINT DEFAULT 0 COMMENT '并发超额时是否 FIFO 排队' AFTER max_concurrency"],
+        ["queue_timeout_ms", "INT DEFAULT NULL COMMENT '排队超时毫秒，NULL=默认 60000' AFTER queue_enabled"],
+        ["max_queue_size", "INT DEFAULT NULL COMMENT '排队长度上限，NULL=默认 100' AFTER queue_timeout_ms"],
+      ];
+      for (const [name, definition] of additions) {
+        if (!existing.has(name)) {
+          await conn.query(`ALTER TABLE virtual_keys ADD COLUMN ${name} ${definition}`);
+        }
+      }
+    },
+  },
+  {
+    version: 14,
+    name: "virtual_key_concurrency_samples",
+    up: ensureVirtualKeyConcurrencySamplesTable,
   },
 ];
 

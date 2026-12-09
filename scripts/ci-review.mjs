@@ -24,13 +24,15 @@ function readConfig(env) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('REVIEW_PLUGIN_VERSION must be a concrete x.y.z version');
   const failOn = severityOrder.indexOf(env.REVIEW_FAIL_ON ?? 'high');
   if (failOn < 0) throw new Error('REVIEW_FAIL_ON must be low, medium, high, or critical');
+  const partial = env.REVIEW_PARTIAL ?? 'fail';
+  if (partial !== 'fail' && partial !== 'warn') throw new Error('REVIEW_PARTIAL must be fail or warn');
   // 默认值覆盖插件 1.1.0 的 1800 秒审计预算并预留 10 分钟排队。
   const timeout = Number(env.REVIEW_TIMEOUT_SECONDS ?? 2400);
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 7200) {
     throw new Error('REVIEW_TIMEOUT_SECONDS must be an integer from 1 to 7200');
   }
   return {
-    origin: url.origin, key: required('GATEWAY_VIRTUAL_KEY'), version, failOn, timeout,
+    origin: url.origin, key: required('GATEWAY_VIRTUAL_KEY'), version, failOn, partial, timeout,
     snapshotId: required('REVIEW_SNAPSHOT_ID', 128), query: required('REVIEW_QUERY'),
     profile: env.REVIEW_MODEL_PROFILE === undefined ? undefined : required('REVIEW_MODEL_PROFILE', 128),
   };
@@ -58,7 +60,7 @@ function isReview(report, id, snapshotId) {
 }
 
 async function review(config) {
-  const { origin, key, version, profile, snapshotId, query, timeout, failOn } = config;
+  const { origin, key, version, profile, snapshotId, query, timeout, failOn, partial } = config;
   const signal = AbortSignal.timeout(timeout * 1000);
   const path = '/api/agent/searches';
   const started = Date.now();
@@ -135,8 +137,17 @@ async function review(config) {
         const report = run.result;
         if (!isReview(report, id, snapshotId)) throw new Error('Invalid audit report');
         process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-        if (report.coverage === 'partial') throw new Error('Audit coverage is partial');
         const blocked = report.findings.some(({ severity }) => severityOrder.indexOf(severity) >= failOn);
+        if (report.coverage === 'partial') {
+          if (blocked) {
+            console.error(`CI Review ${id}: not passed (partial coverage, finding threshold reached)`);
+            return 1;
+          }
+          if (partial === 'fail') throw new Error('Audit coverage is partial');
+          const prefix = process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : '';
+          console.error(`${prefix}CI Review ${id}: Audit coverage is partial (${report.uncertainties.length} gaps); no finding reached the threshold. See ci-review.json.`);
+          return 0;
+        }
         console.error(`CI Review ${id}: ${blocked ? 'not passed' : 'passed'} (${report.findings.length} findings)`);
         return blocked ? 1 : 0;
       }

@@ -105,6 +105,10 @@ export interface VirtualKey {
   routingConfig?: RoutingConfig | null;
   enabled: boolean;
   rateLimit?: number | null;
+  maxConcurrency?: number | null;
+  queueEnabled?: boolean;
+  queueTimeoutMs?: number | null;
+  maxQueueSize?: number | null;
   cacheEnabled: boolean;
   disableLogging: boolean;
   /** 上下文预算档位 tokens（200K/400K/600K/800K），null=关闭 */
@@ -192,6 +196,10 @@ export interface CreateVirtualKeyRequest {
   personalOwnerId?: string;
   /** Explicit null clears a setting; omitting it leaves the stored value alone. */
   rateLimit?: number | null;
+  maxConcurrency?: number | null;
+  queueEnabled?: boolean;
+  queueTimeoutMs?: number | null;
+  maxQueueSize?: number | null;
   enabled?: boolean;
   cacheEnabled?: boolean;
   disableLogging?: boolean;
@@ -211,6 +219,10 @@ export interface UpdateVirtualKeyRequest {
   routingConfig?: RoutingConfig;
   enabled?: boolean;
   rateLimit?: number | null;
+  maxConcurrency?: number | null;
+  queueEnabled?: boolean;
+  queueTimeoutMs?: number | null;
+  maxQueueSize?: number | null;
   cacheEnabled?: boolean;
   disableLogging?: boolean;
   contextBudgetTokens?: number | null;

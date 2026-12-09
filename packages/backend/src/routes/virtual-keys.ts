@@ -6,6 +6,8 @@ import { userVirtualKeyRepository } from '../db/repositories/user-virtual-key.re
 import { hotConfigCache } from '../services/hot-config-cache.js';
 import { memoryLogger } from '../services/logger.js';
 import { virtualKeyQuota } from '../services/virtual-key-quota.js';
+import { virtualKeyConcurrency } from '../services/virtual-key-concurrency.js';
+import { ConcurrencyTrendUnavailableError, type ConcurrencySampleStore } from '../services/virtual-key-concurrency-store.js';
 import { hashKey, maskKey } from '../utils/crypto.js';
 import { validateCustomKey } from '../utils/validation.js';
 import { contextBudgetTokensSchema, virtualKeyRoutingStrategySchema } from '@llm-gateway/shared';
@@ -32,6 +34,10 @@ const createVirtualKeySchema = z.object({
   // 只对 keyType="auto" 的新密钥有意义，见 handler。创建后不可修改。
   personalOwnerId: z.string().trim().min(1).nullable().optional(),
   rateLimit: nullablePositiveNumberSchema.optional(),
+  maxConcurrency: z.number().int().min(1).max(1000).nullable().optional(),
+  queueEnabled: z.boolean().optional(),
+  queueTimeoutMs: z.number().int().min(1000).max(600000).nullable().optional(),
+  maxQueueSize: z.number().int().min(1).max(10000).nullable().optional(),
   enabled: z.boolean().optional(),
   cacheEnabled: z.boolean().optional(),
   disableLogging: z.boolean().optional(),
@@ -52,6 +58,10 @@ const updateVirtualKeySchema = z.object({
   routingConfig: z.record(z.any()).optional(),
   enabled: z.boolean().optional(),
   rateLimit: nullablePositiveNumberSchema.optional(),
+  maxConcurrency: z.number().int().min(1).max(1000).nullable().optional(),
+  queueEnabled: z.boolean().optional(),
+  queueTimeoutMs: z.number().int().min(1000).max(600000).nullable().optional(),
+  maxQueueSize: z.number().int().min(1).max(10000).nullable().optional(),
   cacheEnabled: z.boolean().optional(),
   disableLogging: z.boolean().optional(),
   contextBudgetTokens: contextBudgetTokensSchema.optional(),
@@ -68,6 +78,7 @@ const rotateVirtualKeySchema = z.object({
 });
 
 const quotaPeriodSchema = z.enum(['daily', 'weekly']);
+const concurrencyTrendQuerySchema = z.object({ period: z.enum(['1h', '24h']).default('1h') });
 
 // 按网关时区自然日或自然周统计的 token 软配额，单位为百万 tokens；
 // null 清除选定周期的限额，未列出的模型不受影响。
@@ -98,7 +109,10 @@ function isDuplicateKeyError(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'ER_DUP_ENTRY';
 }
 
-export async function virtualKeyRoutes(fastify: FastifyInstance) {
+export async function virtualKeyRoutes(
+  fastify: FastifyInstance,
+  { concurrencyStore }: { concurrencyStore?: Pick<ConcurrencySampleStore, 'getTrend'> } = {},
+) {
   fastify.addHook('onRequest', fastify.authenticate);
 
   // Zod .parse throws inside the handlers and the global error handler has no
@@ -141,6 +155,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
         routingConfig: vk.routing_config ? JSON.parse(vk.routing_config) : null,
         enabled: vk.enabled === 1,
         rateLimit: vk.rate_limit,
+        maxConcurrency: vk.max_concurrency,
+        queueEnabled: vk.queue_enabled === 1,
+        queueTimeoutMs: vk.queue_timeout_ms ?? null,
+        maxQueueSize: vk.max_queue_size ?? null,
         cacheEnabled: vk.cache_enabled === 1,
         disableLogging: vk.disable_logging === 1,
         contextBudgetTokens: vk.context_budget_tokens ?? null,
@@ -175,6 +193,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       routingConfig: vk.routing_config ? JSON.parse(vk.routing_config) : null,
       enabled: vk.enabled === 1,
       rateLimit: vk.rate_limit,
+      maxConcurrency: vk.max_concurrency,
+      queueEnabled: vk.queue_enabled === 1,
+      queueTimeoutMs: vk.queue_timeout_ms ?? null,
+      maxQueueSize: vk.max_queue_size ?? null,
       cacheEnabled: vk.cache_enabled === 1,
       disableLogging: vk.disable_logging === 1,
       contextBudgetTokens: vk.context_budget_tokens ?? null,
@@ -280,6 +302,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       routing_config: body.routingConfig ? JSON.stringify(body.routingConfig) : null,
       enabled: body.enabled !== false ? 1 : 0,
       rate_limit: body.rateLimit || null,
+      max_concurrency: body.maxConcurrency ?? null,
+      queue_enabled: body.queueEnabled ? 1 : 0,
+      queue_timeout_ms: body.queueTimeoutMs ?? null,
+      max_queue_size: body.maxQueueSize ?? null,
       cache_enabled: body.cacheEnabled ? 1 : 0,
       disable_logging: body.disableLogging ? 1 : 0,
       context_budget_tokens: body.contextBudgetTokens ?? null,
@@ -330,6 +356,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
         routingConfig: vk.routing_config ? JSON.parse(vk.routing_config) : null,
         enabled: vk.enabled === 1,
         rateLimit: vk.rate_limit,
+        maxConcurrency: vk.max_concurrency,
+        queueEnabled: vk.queue_enabled === 1,
+        queueTimeoutMs: vk.queue_timeout_ms ?? null,
+        maxQueueSize: vk.max_queue_size ?? null,
         cacheEnabled: vk.cache_enabled === 1,
         disableLogging: vk.disable_logging === 1,
         contextBudgetTokens: vk.context_budget_tokens ?? null,
@@ -418,6 +448,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
     if (body.routingConfig !== undefined) updates.routing_config = JSON.stringify(body.routingConfig);
     if (body.enabled !== undefined) updates.enabled = body.enabled ? 1 : 0;
     if (body.rateLimit !== undefined) updates.rate_limit = body.rateLimit;
+    if (body.maxConcurrency !== undefined) updates.max_concurrency = body.maxConcurrency;
+    if (body.queueEnabled !== undefined) updates.queue_enabled = body.queueEnabled ? 1 : 0;
+    if (body.queueTimeoutMs !== undefined) updates.queue_timeout_ms = body.queueTimeoutMs;
+    if (body.maxQueueSize !== undefined) updates.max_queue_size = body.maxQueueSize;
     if (body.cacheEnabled !== undefined) updates.cache_enabled = body.cacheEnabled ? 1 : 0;
     if (body.disableLogging !== undefined) updates.disable_logging = body.disableLogging ? 1 : 0;
     if (body.contextBudgetTokens !== undefined) updates.context_budget_tokens = body.contextBudgetTokens;
@@ -446,6 +480,10 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       routingConfig: updated.routing_config ? JSON.parse(updated.routing_config) : null,
       enabled: updated.enabled === 1,
       rateLimit: updated.rate_limit,
+      maxConcurrency: updated.max_concurrency,
+      queueEnabled: updated.queue_enabled === 1,
+      queueTimeoutMs: updated.queue_timeout_ms ?? null,
+      maxQueueSize: updated.max_queue_size ?? null,
       cacheEnabled: updated.cache_enabled === 1,
       disableLogging: updated.disable_logging === 1,
       contextBudgetTokens: updated.context_budget_tokens ?? null,
@@ -513,6 +551,39 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
       keyValue: updated.key_value,
       updatedAt: updated.updated_at,
     };
+  });
+
+  // 并发槽位实时水位：内存态，仅本进程可见（与服务层单进程上限一致）。
+  // 实际路径 GET /api/admin/virtual-keys/concurrency。
+  fastify.get('/concurrency', async () => {
+    return { stats: virtualKeyConcurrency.stats() };
+  });
+
+  fastify.get('/concurrency/trend', async (request, reply) => {
+    const { period } = concurrencyTrendQuerySchema.parse(request.query);
+    if (!concurrencyStore) {
+      return reply.code(503).send({
+        error: {
+          message: '未配置 Redis，并发趋势未启用',
+          type: 'service_unavailable',
+          param: null,
+          code: 'concurrency_trend_disabled',
+        },
+      });
+    }
+    try {
+      return await concurrencyStore.getTrend(period);
+    } catch (error) {
+      if (!(error instanceof ConcurrencyTrendUnavailableError)) throw error;
+      return reply.code(503).send({
+        error: {
+          message: error.message,
+          type: 'service_unavailable',
+          param: null,
+          code: 'concurrency_trend_unavailable',
+        },
+      });
+    }
   });
 
   // 静态段必须先于 /:id 注册，否则会被参数路由吞掉；实际路径带管理前缀：

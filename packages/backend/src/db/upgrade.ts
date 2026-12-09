@@ -36,6 +36,7 @@ export const CLEARED_TABLES = [
   "virtual_key_model_quotas",
   "virtual_key_model_daily_usage",
   "virtual_key_model_daily_usage_batches",
+  "virtual_key_concurrency_samples",
   "expert_routing_logs",
   "expert_routing_session_bindings",
   "session_context_bindings",
@@ -155,6 +156,10 @@ export const TABLE_COLUMNS: Record<PreservedTable, string[]> = {
     "routing_config",
     "enabled",
     "rate_limit",
+    "max_concurrency",
+    "queue_enabled",
+    "queue_timeout_ms",
+    "max_queue_size",
     "cache_enabled",
     "disable_logging",
     "context_budget_tokens",
@@ -214,7 +219,13 @@ export const RETIRED_COLUMNS: Partial<Record<PreservedTable, string[]>> = {
 // 旧备份/旧库兼容：这些列在旧格式中不存在，导入前按确定性规则回填（见 backfillUserRoles）
 const OPTIONAL_COLUMNS: Partial<Record<PreservedTable, string[]>> = {
   users: ["role"],
-  virtual_keys: ["personal_owner_id"],
+  virtual_keys: [
+    "personal_owner_id",
+    "max_concurrency",
+    "queue_enabled",
+    "queue_timeout_ms",
+    "max_queue_size",
+  ],
 };
 
 // 旧备份可能不含该表，视为空
@@ -383,9 +394,13 @@ export function computeTablesDigest(tables: BusinessTables): string {
   const sorted = Object.fromEntries(Object.entries(tables).map(([table, rows]) => [
     table,
     rows.map((row) => {
-      if (table === "virtual_keys" && row.personal_owner_id === null) {
+      if (table === "virtual_keys") {
         const copy = { ...row };
-        delete copy.personal_owner_id;
+        if (copy.personal_owner_id === null) delete copy.personal_owner_id;
+        if (copy.max_concurrency === null) delete copy.max_concurrency;
+        if (copy.queue_enabled === 0 || copy.queue_enabled === null) delete copy.queue_enabled;
+        if (copy.queue_timeout_ms === null) delete copy.queue_timeout_ms;
+        if (copy.max_queue_size === null) delete copy.max_queue_size;
         return copy;
       }
       return row;
@@ -625,7 +640,8 @@ export function normalizeBusinessTables(raw: BusinessTables): BusinessTables {
       // virtual_keys.prompt_capture_enabled）在投影时被丢弃
       const projected: BusinessRow = {};
       for (const column of TABLE_COLUMNS[table]) {
-        projected[column] = row[column] ?? null;
+        projected[column] =
+          row[column] ?? (table === "virtual_keys" && column === "queue_enabled" ? 0 : null);
       }
       return projected;
     });
@@ -1019,9 +1035,13 @@ export async function loadBackupFile(filePath: string): Promise<UpgradeBackupFil
   if (!rawDigestOk && canonicalDigest !== digest) {
     throw new UpgradeError("BACKUP_DIGEST_MISMATCH", "备份文件 digest 校验失败（文件损坏或被篡改）");
   }
-  // Missing and null ownership both denote shared keys in the canonical digest.
+  // Missing optional virtual_keys columns use their schema defaults in the canonical digest.
   for (const row of canonicalTables.virtual_keys ?? []) {
     if (!("personal_owner_id" in row)) row.personal_owner_id = null;
+    if (!("max_concurrency" in row)) row.max_concurrency = null;
+    if (!("queue_enabled" in row)) row.queue_enabled = 0;
+    if (!("queue_timeout_ms" in row)) row.queue_timeout_ms = null;
+    if (!("max_queue_size" in row)) row.max_queue_size = null;
   }
   for (const [table, count] of Object.entries(meta.counts ?? {})) {
     const actual = Array.isArray(canonicalTables[table]) ? (canonicalTables[table] as unknown[]).length : 0;

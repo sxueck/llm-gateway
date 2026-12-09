@@ -146,9 +146,9 @@
               :label="t('myKeys.loggingOffField')"
               :value="drawerKey.disableLogging ? t('myKeys.loggingOffValue') : t('myKeys.loggingOn')"
             />
-            <DescriptionItem :label="t('virtualKeys.fieldRateLimit')" :value="drawerKey.rateLimit ? t('virtualKeys.rateLimitPerMin', { n: drawerKey.rateLimit }) : '-'" />
           </DescriptionList>
         </Panel>
+        <VirtualKeyLimits :virtual-key="drawerKey" />
         <Panel :title="t('virtualKeys.sectionModels')">
           <div class="model-chips">
             <Tag v-for="id in drawerModelIds" :key="id" :value="id" severity="secondary" />
@@ -206,6 +206,7 @@ import { copyToClipboard } from '@/utils/common'
 import { collectBoundModelIds, filterVirtualKeys } from '@/utils/virtual-key-helpers'
 import type { VirtualKeyEnabledFilter } from '@/utils/virtual-key-helpers'
 import PageHeader from '@/components/PageHeader.vue'
+import VirtualKeyLimits from '@/components/VirtualKeyLimits.vue'
 import Panel from '@/components/ui/Panel.vue'
 import { Empty } from '@/components/ui/empty'
 import DescriptionItem from '@/components/ui/DescriptionItem.vue'

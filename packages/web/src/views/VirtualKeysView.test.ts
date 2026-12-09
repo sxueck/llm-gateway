@@ -5,7 +5,7 @@ import type { VirtualKeyFormValue } from '@/types/virtual-key'
 import VirtualKeysView from './VirtualKeysView.vue'
 
 const { api, userAccess, store, notify } = vi.hoisted(() => ({
-  api: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), rotate: vi.fn() },
+  api: { getAll: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), rotate: vi.fn(), getConcurrencyStats: vi.fn() },
   userAccess: { getAllUsers: vi.fn(), getVirtualKeyBindings: vi.fn() },
   store: { virtualKeys: [] as unknown[], loading: false, fetchVirtualKeys: vi.fn() },
   notify: { success: vi.fn(), error: vi.fn() },
@@ -56,6 +56,8 @@ type ViewActions = {
   handleEdit: (key: VirtualKey) => void
   handleSubmit: () => Promise<void>
   loadOwners: () => Promise<void>
+  concurrencyStats: Record<string, { active: number; queued: number }> | null
+  refreshAll: () => void
 }
 
 const users: User[] = [{ id: 'u1', username: 'alice' }, { id: 'u2', username: 'bob' }]
@@ -99,9 +101,28 @@ beforeEach(() => {
   userAccess.getAllUsers.mockResolvedValue(users)
   api.create.mockResolvedValue({ virtualKey: storedKey, keyValue: 'sk-fresh' })
   api.update.mockResolvedValue(storedKey)
+  api.getConcurrencyStats.mockResolvedValue({ stats: {} })
 })
 
 afterEach(() => vi.useRealTimers())
+
+it('distinguishes an unavailable concurrency reading from a successful empty snapshot', async () => {
+  const busy = { 'key-1': { active: 1, queued: 2 } }
+  api.getConcurrencyStats.mockResolvedValueOnce({ stats: busy }).mockRejectedValueOnce(new Error('offline'))
+  const { state, unmount } = mount()
+  try {
+    expect(state.concurrencyStats).toBeNull()
+    await vi.waitFor(() => expect(state.concurrencyStats).toEqual(busy))
+
+    state.refreshAll()
+    await vi.waitFor(() => expect(state.concurrencyStats).toBeNull())
+
+    state.refreshAll()
+    await vi.waitFor(() => expect(state.concurrencyStats).toEqual({}))
+  } finally {
+    unmount()
+  }
+})
 
 it('offers the personal owner only while creating an auto-generated key', async () => {
   const { state, unmount } = mount()

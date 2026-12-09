@@ -34,7 +34,7 @@
       <div class="result-card">
         <section class="endpoint-result">
           <div class="endpoint-header">
-            <Divider style="margin: 8px 0;">
+            <Divider align="center" style="margin: 8px 0">
               <span class="endpoint-title">{{ getChatEndpointName() }}</span>
               <Tag
                 :severity="testResult.chat.success ? 'success' : 'danger'"
@@ -83,7 +83,7 @@
 
         <section class="endpoint-result" v-if="!isAnthropicProtocol() && !isGoogleProtocol()">
           <div class="endpoint-header">
-            <Divider style="margin: 8px 0;">
+            <Divider align="center" style="margin: 8px 0">
               <span class="endpoint-title">Responses API</span>
               <Tag
                 :severity="testResult.responses.success ? 'success' : 'danger'"
@@ -141,7 +141,7 @@ import Button from 'primevue/button';
 import Select from 'primevue/select';
 import Tag from 'primevue/tag';
 import { Zap } from 'lucide-vue-next';
-import { Divider } from '@/components/ui/divider';
+import Divider from 'primevue/divider';
 import { modelApi } from '@/api/model';
 import { useNotify } from '@/composables/useNotify';
 import { PROTOCOL_OPTIONS } from '@/utils/protocol-utils';
@@ -352,6 +352,12 @@ function getTotalTokens(usage: any): number {
 
 .endpoint-result + .endpoint-result {
   margin-top: 16px;
+}
+
+.endpoint-header :deep(.p-divider-content) {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
 }
 
 .endpoint-title {

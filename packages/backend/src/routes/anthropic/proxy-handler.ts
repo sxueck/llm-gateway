@@ -320,6 +320,16 @@ export function createAnthropicProxyHandler() {
             );
             reply.code(429).send(anthropicError);
           },
+          onConcurrencyLimited: ({ reply, limit, reason }) => {
+            const anthropicError = createAnthropicError(
+              reason === "timeout"
+                ? `Timed out waiting in queue for this virtual key (limit: ${limit} concurrent requests).`
+                : `Concurrency limit exceeded for this virtual key (limit: ${limit} concurrent requests).`,
+              "rate_limit_error",
+            );
+            reply.code(429).send(anthropicError);
+          },
+
           onQuotaExceeded: ({ reply, modelName, retryAfterSeconds, period }) => {
             const weekly = period === "weekly";
             const anthropicError = createAnthropicError(

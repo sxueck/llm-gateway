@@ -7,6 +7,12 @@ export interface VirtualKeyFormValue {
   customKey: string;
   /** null = 不限（NInputNumber 清空时 emit null，与后端显式清除契约一致） */
   rateLimit: number | null;
+  /** 并发上限；null = 不限 */
+  maxConcurrency: number | null;
+  queueEnabled: boolean;
+  /** 排队等待上限（秒），表单内以秒录入，提交时换算为毫秒 */
+  queueTimeoutSeconds: number | null;
+  maxQueueSize: number | null;
   enabled: boolean;
   cacheEnabled: boolean;
   disableLogging: boolean;
@@ -29,6 +35,10 @@ export function createDefaultVirtualKeyForm(): VirtualKeyFormValue {
     customKey: '',
     personalOwnerId: null,
     rateLimit: null,
+    maxConcurrency: null,
+    queueEnabled: false,
+    queueTimeoutSeconds: 60,
+    maxQueueSize: 100,
     enabled: true,
     cacheEnabled: false,
     disableLogging: false,

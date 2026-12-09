@@ -4,6 +4,7 @@ import { extractIp } from '../../utils/ip.js';
 import { getRequestUserAgent } from '../../utils/http.js';
 import { extractVirtualKeyAuthHeader, authenticateVirtualKey } from './auth.js';
 import { virtualKeyRateLimiter } from '../../services/virtual-key-rate-limiter.js';
+import { virtualKeyConcurrency, type ConcurrencyRejectReason } from '../../services/virtual-key-concurrency.js';
 import { resolveModelAndProvider } from './model-resolver.js';
 import {
   currentQuotaModel,
@@ -104,6 +105,15 @@ export interface ProxyPipelineHandlers extends ProxyPreflightHandlers {
     virtualKeyValue: string;
     providerId: string;
     providerConfigError: any;
+  }) => Promise<void> | void;
+  /** Per-key concurrency cap tripped (virtual_keys.max_concurrency). */
+  onConcurrencyLimited: (args: {
+    reply: FastifyReply;
+    requestIp: string;
+    requestUserAgent: string;
+    /** Concurrency limit configured on virtual_keys.max_concurrency. */
+    limit: number;
+    reason: Exclude<ConcurrencyRejectReason, 'aborted'>;
   }) => Promise<void> | void;
 }
 
@@ -230,6 +240,8 @@ export async function runProxyPreflight(
  * 5) Protocol-specific hook (optional)
  * 6) Model/provider resolution + per-key model daily/weekly token budget
  * 7) Provider config build
+ * 8) Per-key concurrency slot (FIFO queue or immediate rejection, client
+ *    disconnect aborts the wait); the slot is released on response close
  */
 export async function runProxyPipeline(
   request: FastifyRequest,
@@ -347,6 +359,64 @@ export async function runProxyPipeline(
       providerConfigError: configResult,
     });
     return { ok: false };
+  }
+
+  // Concurrency slot last: cache hits in afterAuth, quota rejects and model
+  // errors above never take or wait for one. `request.raw` close fires on body
+  // completion (see the abort handling in the protocol handlers), so client
+  // disconnect must be tracked on reply.raw instead.
+  const concurrencyLimit = virtualKey.max_concurrency;
+  if (concurrencyLimit && concurrencyLimit > 0) {
+    const ac = new AbortController();
+    const onClose = () => ac.abort();
+    reply.raw.once('close', onClose);
+    const acquired = await virtualKeyConcurrency.acquire(virtualKey.id, {
+      limit: concurrencyLimit,
+      queueEnabled: !!virtualKey.queue_enabled,
+      queueTimeoutMs: virtualKey.queue_timeout_ms,
+      maxQueueSize: virtualKey.max_queue_size,
+      signal: ac.signal,
+    });
+
+    if (!acquired.ok) {
+      reply.raw.removeListener('close', onClose);
+      if (acquired.reason === 'aborted') {
+        memoryLogger.info(
+          `并发排队等待被取消(客户端断开) | keyId: ${virtualKey.id} | IP: ${requestIp}`,
+          'Concurrency',
+        );
+        return { ok: false };
+      }
+      memoryLogger.warn(
+        `虚拟密钥并发限制触发 | keyId: ${virtualKey.id} | limit: ${concurrencyLimit} | reason: ${acquired.reason} | IP: ${requestIp}`,
+        'Concurrency',
+      );
+      reply.header('Retry-After', '1');
+      await options.handlers.onConcurrencyLimited({
+        reply,
+        requestIp,
+        requestUserAgent,
+        limit: concurrencyLimit,
+        reason: acquired.reason,
+      });
+      return { ok: false };
+    }
+
+    reply.raw.removeListener('close', onClose);
+    if (reply.raw.destroyed || reply.raw.writableEnded) {
+      // The client left while the slot was handed over; free it immediately.
+      acquired.release();
+      return { ok: false };
+    }
+    reply.raw.once('close', acquired.release);
+    if (acquired.waitedMs > 0) {
+      memoryLogger.info(
+        `并发排队后获得槽位 | keyId: ${virtualKey.id} | waitedMs: ${acquired.waitedMs} | IP: ${requestIp}`,
+        'Concurrency',
+      );
+    }
+  } else if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+    reply.raw.once('close', virtualKeyConcurrency.trackUnlimited(virtualKey.id));
   }
 
   return {

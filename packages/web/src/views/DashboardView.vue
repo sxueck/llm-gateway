@@ -33,9 +33,9 @@
         <RouterLink :to="{ name: 'OperationsMonitoring' }" class="dashboard-link">{{ t('menu.operationsMonitoring') }} <ArrowUpRight :size="13" aria-hidden="true" /></RouterLink>
       </div>
     </Message>
-    <Message v-if="loadError && stats" severity="error">{{ loadError }}</Message>
+    <Message v-if="summaryError" severity="error">{{ summaryError }}</Message>
 
-    <StatsStrip :aria-label="t('dashboard.signals')" :aria-busy="requestLoading">
+    <StatsStrip :aria-label="t('dashboard.signals')" :aria-busy="summaryLoading">
       <div class="dashboard-kpi">
         <dt>{{ t('dashboard.totalRequests') }}</dt>
         <dd class="dashboard-kpi__value">
@@ -76,17 +76,17 @@
             option-label="label"
             option-value="value"
             :allow-empty="false"
-            :disabled="requestLoading"
+            :disabled="detailPending"
             :aria-label="t('dashboard.trendMetric')"
             size="small"
           />
         </template>
-        <div v-if="loading" class="dashboard-chart-state" role="status" :aria-label="t('common.loading')">
+        <div v-if="detailLoading" class="dashboard-chart-state" role="status" :aria-label="t('common.loading')">
           <Skeleton width="100%" height="100%" />
         </div>
-        <div v-else-if="loadError && !stats" class="dashboard-chart-state dashboard-empty" role="alert">
-          <span>{{ loadError }}</span>
-          <Button size="small" severity="secondary" variant="outlined" @click="loadStats()">{{ t('dashboard.reload') }}</Button>
+        <div v-else-if="detailError" class="dashboard-chart-state dashboard-empty" role="alert">
+          <span>{{ detailError }}</span>
+          <Button size="small" severity="secondary" variant="outlined" @click="loadDetails(selectedPeriod, chartMetric)">{{ t('dashboard.reload') }}</Button>
         </div>
         <VChart v-else-if="trendData.length" :option="chartOption" autoresize class="dashboard-chart" />
         <div v-else class="dashboard-chart-state dashboard-empty">{{ t('common.noData') }}</div>
@@ -119,6 +119,7 @@
       </Panel>
     </div>
 
+    <DashboardConcurrencyTrend />
     <DashboardFailedRequests :start-time="failureWindow.startTime" :end-time="failureWindow.endTime" />
 
     <Panel :title="t('dashboard.systemOverview')" class="dashboard-system">
@@ -127,7 +128,7 @@
           size="small"
           severity="secondary"
           variant="outlined"
-          :disabled="requestLoading || tokenSummaryLoading"
+          :disabled="summaryLoading || tokenSummaryLoading"
           @click="toggleTokenCard"
         >
           <ArrowLeftRight :size="13" aria-hidden="true" />
@@ -165,8 +166,8 @@
       :model-stats="modelStats"
       :cost-stats="costStats"
       :metric="chartMetric"
-      :loading="loading"
-      :error-text="loadError && !stats ? t('dashboard.statsFetchFailed') : null"
+      :loading="detailLoading"
+      :error-text="detailError ? t('dashboard.statsFetchFailed') : null"
     />
     <RequestHeatmap ref="heatmapRef" />
   </div>
@@ -188,6 +189,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import Panel from '@/components/ui/Panel.vue'
 import StatsStrip from '@/components/ui/StatsStrip.vue'
 import RequestHeatmap from '@/components/RequestHeatmap.vue'
+import DashboardConcurrencyTrend from '@/components/dashboard/DashboardConcurrencyTrend.vue'
 import DashboardFailedRequests from '@/components/dashboard/DashboardFailedRequests.vue'
 import DashboardModelDistribution from '@/components/dashboard/DashboardModelDistribution.vue'
 import { formatModelCost } from '@/components/dashboard/model-distribution'
@@ -196,22 +198,13 @@ import { evaluatePromptCacheHealth, evaluateScopedPromptCacheHealth, DEFAULT_PRO
 import { alertsApi } from '@/api/alerts'
 import { useProviderStore } from '@/stores/provider'
 import { useDebouncedWindowSize } from '@/composables/useDebouncedWindowSize'
+import { useDashboardStats, type ChartMetric, type DashboardPeriod } from '@/composables/useDashboardStats'
 import { useNotify } from '@/composables/useNotify'
 import { brandScale, chartPalette, neutralScale } from '@/styles/color-tokens'
-import {
-  configApi,
-  type ApiStats,
-  type Period,
-  type VirtualKeyTrend,
-  type ModelStat,
-  type CostStats,
-  type ThreatIpStats
-} from '@/api/config'
+import { configApi, type ApiStats } from '@/api/config'
 import { agentMetricsApi, type CodingAgentSummary, type CodingAgentTotals } from '@/api/agent-metrics'
 import { formatNumber, formatTokenNumber, formatPercentage, formatResponseTime, formatTimestamp, formatUptime } from '@/utils/format'
 
-type DashboardPeriod = Exclude<Period, 'all'>
-type ChartMetric = 'requests' | 'tokens'
 type SecondaryMetric = {
   key: string
   label: string
@@ -228,12 +221,17 @@ const DASH = '—'
 const { t } = useI18n()
 const notify = useNotify()
 const providerStore = useProviderStore()
-const stats = ref<ApiStats | null>(null)
+const {
+  summary: { data: stats, loading: summaryLoading, error: summaryError },
+  details: { data: detailStats, loading: detailPending, error: detailError },
+  load: loadDashboardStats,
+  loadDetails,
+} = useDashboardStats(() => t('dashboard.statsFetchFailed'))
 const statsAllTime = ref<ApiStats | null>(null)
 const isTokenCardFlipped = ref(false)
 const tokenSummaryLoading = ref(false)
 const tokenStats = computed(() => isTokenCardFlipped.value ? statsAllTime.value : stats.value)
-const trendData = ref<VirtualKeyTrend[]>([])
+const trendData = computed(() => detailStats.value?.trend ?? [])
 const agentTotals = ref<CodingAgentTotals | null>(null)
 const codingAgents = ref<CodingAgentSummary[]>([])
 const topAgent = ref<CodingAgentSummary | null>(null)
@@ -241,17 +239,15 @@ const promptCacheRule = ref<PromptCacheAlertRuleConfig>({ ...DEFAULT_PROMPT_CACH
 const agentRequestLoading = ref(true)
 const agentStatsError = ref<string | null>(null)
 let agentLoadId = 0
-const modelStats = ref<ModelStat[]>([])
-const costStats = ref<CostStats | null>(null)
-const threatIpStats = ref<ThreatIpStats | null>(null)
-const piiProtectionCount = ref(0)
+const modelStats = computed(() => detailStats.value?.modelStats ?? [])
+const costStats = computed(() => detailStats.value?.costStats ?? null)
 const selectedPeriod = ref<DashboardPeriod>('24h')
 const failureWindow = ref(makeFailureWindow(selectedPeriod.value))
 const chartMetric = ref<ChartMetric>('requests')
-const requestLoading = ref(true)
+const requestLoading = computed(() => summaryLoading.value || detailPending.value)
 const refreshing = ref(false)
-const loading = computed(() => requestLoading.value && !stats.value)
-const loadError = ref<string | null>(null)
+const loading = computed(() => summaryLoading.value && !stats.value)
+const detailLoading = computed(() => detailPending.value && !detailStats.value)
 const { windowWidth } = useDebouncedWindowSize()
 const heatmapRef = ref<{ load: () => Promise<void> } | null>(null)
 const routingTargets = ref<ReturnType<typeof collectRoutingTargets>>([])
@@ -318,7 +314,7 @@ function makeFailureWindow(period: DashboardPeriod) {
 }
 
 async function toggleTokenCard() {
-  if (tokenSummaryLoading.value || requestLoading.value) return
+  if (tokenSummaryLoading.value || summaryLoading.value) return
   if (!isTokenCardFlipped.value && !statsAllTime.value) {
     tokenSummaryLoading.value = true
     try {
@@ -383,7 +379,9 @@ const secondaryMetrics = computed<SecondaryMetric[]>(() => {
   const cached = Number(current?.cachedTokens || 0)
   const { hitRate } = evaluatePromptCacheHealth(current)
   const average = (value: number | undefined) => formatNumber(requests ? Math.round(Number(value || 0) / requests) : 0)
-  const model = current ? modelStats.value[0] : undefined
+  const model = modelStats.value[0]
+  const details = detailStats.value
+  const cost = costStats.value
   const agents = agentTotals.value
   const top = topAgent.value
 
@@ -406,19 +404,19 @@ const secondaryMetrics = computed<SecondaryMetric[]>(() => {
       detail: agentStatsError.value || (agents ? (top ? top.label + ' · ' + t('dashboard.agentRequests', { count: formatNumber(top.requests) }) : t('dashboard.agentNone')) : undefined)
     },
     {
-      key: 'model', label: t('dashboard.popularModel'), loading: loading.value,
+      key: 'model', label: t('dashboard.popularModel'), loading: detailLoading.value,
       value: model?.model || DASH,
       detail: model ? [model.provider_name, t('dashboard.requests') + ' · ' + formatNumber(Number(model.request_count || 0)), t('dashboard.tokenMetric') + ' · ' + formatTokenNumber(Number(model.total_tokens || 0))].filter(Boolean).join(' / ') : undefined
     },
     {
-      key: 'security', label: t('dashboard.piiProtections'), loading: loading.value,
-      value: current ? formatNumber(piiProtectionCount.value) : DASH,
-      detail: current ? t('dashboard.securityBlocks') + ' · ' + formatNumber(Number(threatIpStats.value?.blockedCount || 0)) : undefined
+      key: 'security', label: t('dashboard.piiProtections'), loading: detailLoading.value,
+      value: details ? formatNumber(details.piiProtectionCount) : DASH,
+      detail: details ? t('dashboard.securityBlocks') + ' · ' + formatNumber(Number(details.threatIpStats?.blockedCount || 0)) : undefined
     },
     {
-      key: 'cost', label: t('dashboard.costAnalysis'), loading: loading.value,
-      value: costStats.value && current ? formatModelCost(costStats.value.totalCost) + ' USD' : DASH,
-      detail: costStats.value && current ? t('dashboard.billedModels') + ' · ' + t('dashboard.itemCount', { count: costStats.value.modelCosts.length }) : undefined
+      key: 'cost', label: t('dashboard.costAnalysis'), loading: detailLoading.value,
+      value: cost ? formatModelCost(cost.totalCost) + ' USD' : DASH,
+      detail: cost ? t('dashboard.billedModels') + ' · ' + t('dashboard.itemCount', { count: cost.modelCosts.length }) : undefined
     },
     {
       key: 'db', label: t('dashboard.dbStatus'), loading: loading.value,
@@ -441,7 +439,7 @@ const chartOption = computed(() => {
   const requests = chartMetric.value === 'requests'
   return {
     color: chartPalette.map(color => color.line),
-    tooltip: { ...tooltipStyle, trigger: 'axis' },
+    tooltip: { ...tooltipStyle, trigger: 'axis', confine: true },
     legend: {
       type: 'scroll', top: 4,
       textStyle: { color: neutralScale[700], fontSize: 11 },
@@ -483,13 +481,10 @@ function changePeriod(period: DashboardPeriod) {
   if (selectedPeriod.value === period) return
   selectedPeriod.value = period
   failureWindow.value = makeFailureWindow(period)
-  stats.value = null
-  trendData.value = []
-  modelStats.value = []
   agentTotals.value = null
   codingAgents.value = []
   topAgent.value = null
-  void loadStats()
+  void loadDashboardStats(period, chartMetric.value, true)
   void loadAgentStats()
 }
 
@@ -508,40 +503,23 @@ async function refreshDashboard() {
   void loadAgentStats()
   void loadAlertRules()
   try {
-    await Promise.all([loadResources(), loadStats(), loadRoutingHealth(), heatmapRef.value?.load()])
+    await Promise.all([
+      loadResources(),
+      loadDashboardStats(selectedPeriod.value, chartMetric.value),
+      loadRoutingHealth(),
+      heatmapRef.value?.load(),
+    ])
   } finally {
     refreshing.value = false
   }
 }
 
-async function loadStats(opts: { silent?: boolean } = {}) {
-  requestLoading.value = true
-  loadError.value = null
-  try {
-    const result = await configApi.getStats(selectedPeriod.value, chartMetric.value)
-    if (!result?.stats) throw new Error(t('dashboard.statsFetchFailed'))
-
-    stats.value = result.stats
-    trendData.value = result.trend || []
-    modelStats.value = result.modelStats || []
-    costStats.value = result.costStats || null
-    threatIpStats.value = result.threatIpStats || null
-    piiProtectionCount.value = result.piiProtectionCount || 0
-  } catch (error) {
-    const message = error instanceof Error ? error.message : t('dashboard.dataLoadFailed')
-    loadError.value = message
-    if (!opts.silent) notify.error(message)
-  } finally {
-    requestLoading.value = false
-  }
-}
-
-// 趋势与占比取服务端按指标截断的 Top N，切换指标需重新拉取。
-watch(chartMetric, () => { void loadStats({ silent: true }) })
+// 模型 Top N 由服务端按指标排序；切换指标只重拉详情。
+watch(chartMetric, (metric) => { void loadDetails(selectedPeriod.value, metric, true) })
 
 onMounted(() => {
+  void loadDashboardStats(selectedPeriod.value, chartMetric.value)
   void loadResources()
-  void loadStats()
   void loadAgentStats()
   void loadAlertRules()
   void loadRoutingHealth()

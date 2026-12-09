@@ -112,6 +112,34 @@ test('does not pass partial coverage, a malformed report, or a failed run', asyn
   }
 });
 
+test('warns on valid partial coverage without waiving the finding threshold', async () => {
+  const partial = { ...completed, coverage: 'partial', uncertainties: ['Could not inspect callers.'] };
+  const env = { REVIEW_PARTIAL: 'warn', GITHUB_ACTIONS: 'true' };
+  const warned = await run({ result: { ...partial, findings: [{ ...finding, severity: 'medium' }] }, env });
+  assert.equal(warned.code, 0, warned.stderr);
+  assert.match(warned.stderr, /::warning::.*coverage is partial.*ci-review\.json/);
+  assert.equal(JSON.parse(warned.stdout).coverage, 'partial');
+
+  const blocked = await run({ result: { ...partial, findings: [finding] }, env });
+  assert.equal(blocked.code, 1, blocked.stderr);
+  assert.equal(JSON.parse(blocked.stdout).findings[0].severity, 'high');
+
+  const malformed = await run({ result: { ...partial, uncertainties: [] }, env });
+  assert.equal(malformed.code, 2, malformed.stderr);
+  assert.equal(malformed.stdout, '');
+
+  const failed = await run({ status: 'failed', env });
+  assert.equal(failed.code, 2, failed.stderr);
+  assert.equal(failed.stdout, '');
+});
+
+test('rejects an unknown partial coverage policy before sending a request', async () => {
+  const result = await run({ env: { REVIEW_PARTIAL: 'ignore' } });
+  assert.equal(result.code, 2);
+  assert.equal(result.seen.length, 0);
+  assert.match(result.stderr, /REVIEW_PARTIAL must be fail or warn/);
+});
+
 test('rejects mismatched plugin, model, or snapshot metadata on the polled run', async () => {
   for (const runFields of [
     { plugin: { ...plugin, version: '1.1.1' } },

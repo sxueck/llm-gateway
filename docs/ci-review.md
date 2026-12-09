@@ -30,7 +30,7 @@
 
 两种方式共用 `GATEWAY_URL` 和 `GATEWAY_CI_VIRTUAL_KEY`，无需新增 Secrets。CI 上传日志显示选中的方式、已确认文件数、批次或请求数、有效载荷字节数和耗时，上传期间每 5 秒输出进度；字节数只计成功的请求，不含 HTTP 开销或重试流量。审计日志显示 run ID、排队／运行／终态，每 3 秒查询状态，状态不变时每 15 秒输出耗时。快照 ID 和审计 JSON 仍各自写到 stdout，进度写到 stderr，可直接在 GitHub Actions 日志查看。直接调用的格式见 [Agent Search 快照 API](agent-search-api.md#step-1上传代码快照)。
 
-`.github/workflows/docker.yml` 中，`review` 与 `docker`、`worker` 两个镜像 job 并行运行。审计退出码非 0 时，`review` 标记为失败，两个镜像 job 仍独立构建和推送。报告以 artifact `ci-review-report` 保留 14 天。checkout 需要 `fetch-depth: 0`，核心步骤如下：
+`.github/workflows/docker.yml` 中，`review` 与 `docker`、`worker` 两个镜像 job 并行运行。默认情况下，有效的 `partial` 报告若没有问题达到阈值，只在 GitHub Actions 标记告警；达到阈值或未取得有效报告时，`review` 失败。两个镜像 job 独立构建和推送。完整和部分报告均以 artifact `ci-review-report` 保留 14 天。checkout 需要 `fetch-depth: 0`，核心步骤如下：
 
 ```yaml
 - name: Resolve audit scope
@@ -67,16 +67,18 @@
     GATEWAY_VIRTUAL_KEY: ${{ secrets.GATEWAY_CI_VIRTUAL_KEY }}
     REVIEW_SNAPSHOT_ID: ${{ steps.snapshot.outputs.snapshot_id }}
     REVIEW_QUERY: ${{ steps.scope.outputs.query }}
+    REVIEW_PARTIAL: ${{ vars.CI_REVIEW_PARTIAL || 'warn' }}
   run: node scripts/ci-review.mjs > ci-review.json
 ```
 
-范围基准依次为：`CI_REVIEW_BASE` → 推送前的提交（分支推送，取 `github.event.before` 与 `HEAD` 的 merge-base）→ 默认分支上的分叉点（新分支、tag、手动触发）。查询列出范围内的提交、变更文件和删除文件；二进制、锁文件和进不了快照的路径（平台禁传、空文件、超过 10 MB）不列。落在默认分支上的 tag 没有新改动，查询为空，上传和审计步骤跳过，`review` 直接通过。超过 60 个路径时只列前 60 个（文档排最后），审计器通常返回 `partial`：用 `CI_REVIEW_BASE` 缩小范围或用 `CI_REVIEW_QUERY` 固定范围后重跑。
+范围基准依次为：`CI_REVIEW_BASE` → 推送前的提交（分支推送，取 `github.event.before` 与 `HEAD` 的 merge-base）→ 默认分支上的分叉点（新分支、tag、手动触发）。查询列出提交、变更文件和删除文件；对变更文件附上 Git diff 的新旧行范围，供审计器定位快照中的改动。快照不含 Git 历史，查询不携带补丁正文。二进制、锁文件和进不了快照的路径（平台禁传、空文件、超过 10 MB）不列。落在默认分支上的 tag 没有新改动时，上传和审计步骤跳过。变更、删除路径分别最多列 60 个，变更列表文档排最后；总长最多 8000 字符，超限时标明省略内容。要审计遗漏的范围，用 `CI_REVIEW_BASE` 缩小提交区间或用 `CI_REVIEW_QUERY` 指定文件后重跑。
 
 | GitHub 配置 | 用途 |
 | --- | --- |
 | `secrets.GATEWAY_URL`、`secrets.GATEWAY_CI_VIRTUAL_KEY` | 受信任网关 origin 及专用虚拟密钥；必填 |
 | `vars.CI_REVIEW_MODEL_PROFILE` | 可选；不设时用网关名单首项 |
 | `vars.CI_REVIEW_FAIL_ON` | 可选；默认 `high` |
+| `vars.CI_REVIEW_PARTIAL` | 可选；默认 `warn`，设为 `fail` 时要求覆盖完整 |
 | `vars.CI_REVIEW_BASE` | 可选；覆盖自动推断的范围基准（分支、tag 或提交） |
 | `vars.CI_REVIEW_QUERY` | 可选；整段替换查询，设置后不再按提交范围生成 |
 
@@ -91,14 +93,15 @@
 | `REVIEW_MODEL_PROFILE` | 可选；不传时使用插件默认 profile |
 | `REVIEW_PLUGIN_VERSION` | 可选；默认 `1.1.0` |
 | `REVIEW_FAIL_ON` | 审计失败阈值，`low` / `medium` / `high` / `critical`，默认 `high` |
+| `REVIEW_PARTIAL` | `fail`（脚本默认）或 `warn`；仅影响有效的 `partial` 报告且无问题达到失败阈值时的退出码 |
 | `REVIEW_TIMEOUT_SECONDS` | 创建请求与轮询的总超时，1–7200 秒，默认 2400 秒 |
 
 客户端调用现有 `POST /api/agent/searches` 创建 run，再轮询 `GET /api/agent/searches/:id`。完整或部分报告以 JSON 输出到 stdout；诊断写到 stderr。若需要保留报告，给 CI 添加在失败时也上传 `ci-review.json` 的步骤，并限制产物访问权限。插件 `1.1.0` 单次审计的 Worker 预算为 20 轮、1800 秒，每次模型调用最多 16000 个输出 token（reasoning 模型的推理也计入）。客户端超时包含排队时间，默认值已覆盖该预算并预留 10 分钟排队；网关较忙时继续调高。客户端超时不会取消已创建的 run，run 结果在创建 24 小时内可取回。
 
 | 退出码 | 含义 |
 | --- | --- |
-| `0` | 审计结果声明覆盖完整，且无达到阈值的问题 |
-| `1` | 覆盖完整，至少有一个问题达到阈值 |
-| `2` | 覆盖不完整，或配置错误、超时、请求/运行失败、报告无效 |
+| `0` | 无问题达到阈值，且覆盖完整或 `REVIEW_PARTIAL=warn`（覆盖不完整时有告警） |
+| `1` | 至少有一个问题达到阈值，完整和部分报告均适用 |
+| `2` | 覆盖不完整且 `REVIEW_PARTIAL=fail`，或配置错误、超时、请求/运行失败、报告无效 |
 
 报告中 `coverage` 是 `complete` 或 `partial`；`uncertainties` 解释覆盖缺口。`findings` 项含 `severity`、`title`、`path`、`start_line`、`end_line`、`reason` 和 `recommendation`；`files` 可提供额外证据；覆盖完整但没有发现问题时，至少要提供一处已审阅的源码范围。网关校验结构，新版 Worker 核对行号是否出现在此次读取的源码中。覆盖度、问题是否成立及严重级别仍是模型判断；不能把结果当作人工审查、确定性测试或安全扫描的替代。较大的变更建议拆成多个有明确文件范围的审计任务。

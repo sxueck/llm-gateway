@@ -26,7 +26,7 @@
           class="overlay-day-select"
           :loading="overlayLoading"
         />
-        <Button size="small" severity="secondary" variant="outlined" class="traffic-refresh" :disabled="loading" @click="refresh">
+        <Button size="small" severity="secondary" variant="outlined" class="traffic-refresh" :disabled="loading || latencyLoading" @click="refresh">
           <span v-if="loading" class="traffic-spinner" aria-hidden="true" />
           <RefreshCw v-else :size="14" aria-hidden="true" />
           <span>{{ t('common.refresh') }}</span>
@@ -86,6 +86,7 @@
       <div v-if="latencyLoading" class="trend-loading" role="status" :aria-label="t('common.loading')">
         <ProgressSpinner class="trend-spinner" aria-hidden="true" />
       </div>
+      <Message v-else-if="latencyError" severity="error">{{ latencyError }}</Message>
       <div v-else-if="filteredLatencyData.length > 0" class="trend-chart-container">
         <VChart :option="latencyDistributionOption" :autoresize="true" class="trend-chart" />
       </div>
@@ -131,6 +132,7 @@ const overlayLoading = ref(false);
 const chartHeight = computed(() => (windowWidth.value < 640 ? 260 : 380));
 
 const latencyLoading = ref(false);
+const latencyError = ref<string | null>(null);
 const latencyData = ref<ModelResponseTimeStat[]>([]);
 const selectedLatencyModel = ref<string | null>(null);
 
@@ -463,23 +465,34 @@ const latencyDistributionOption = computed(() => {
   };
 });
 
-async function refresh() {
+async function loadTraffic() {
   loading.value = true;
-  latencyLoading.value = true;
   error.value = null;
   try {
-    const [trafficResult, statsResult] = await Promise.all([
-      configApi.getTrafficAnalysis(),
-      configApi.getStats('30d'),
-    ]);
-    data.value = trafficResult;
-    latencyData.value = statsResult.modelResponseTimeStats || [];
-  } catch (err: any) {
-    error.value = err?.message || t('common.error');
+    data.value = await configApi.getTrafficAnalysis();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : t('common.error');
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadLatency() {
+  latencyLoading.value = true;
+  latencyError.value = null;
+  try {
+    const { samples } = await configApi.getModelLatency();
+    latencyData.value = samples;
+  } catch (cause) {
+    latencyError.value = cause instanceof Error ? cause.message : t('common.error');
+  } finally {
     latencyLoading.value = false;
   }
+}
+
+function refresh() {
+  void loadTraffic();
+  void loadLatency();
 }
 
 onMounted(() => {
