@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   txConnection: { __testTransactionConnection: true },
   // 配额两表（virtual_key_model_quotas / virtual_key_model_daily_usage）：路由模块
   // 的导入链（services/virtual-key-quota.js）会解构它们，mock 里必须有这个键。
+  concurrencyGetTrend: vi.fn(),
   quotaGetAll: vi.fn(),
   quotaGetByVirtualKeyId: vi.fn(),
   quotaApplyBulk: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('../db/index.js', () => ({
   modelDb: { getById: mocks.modelGetById },
   providerDb: { getById: mocks.providerGetById },
   contextNormalizationDb: { deleteBindingsByScope: mocks.deleteBindingsByScope },
+  virtualKeyConcurrencySampleDb: { getTrend: mocks.concurrencyGetTrend },
   virtualKeyModelQuotaDb: {
     getAll: mocks.quotaGetAll,
     getByVirtualKeyId: mocks.quotaGetByVirtualKeyId,
@@ -78,6 +80,10 @@ function makeVirtualKey(overrides: Partial<VirtualKey> = {}): VirtualKey {
     routing_config: null,
     enabled: 1,
     rate_limit: null,
+    max_concurrency: null,
+    queue_enabled: 0,
+    queue_timeout_ms: null,
+    max_queue_size: null,
     cache_enabled: 0,
     disable_logging: 0,
     context_budget_tokens: null,
@@ -105,6 +111,31 @@ async function buildApp(user?: { userId: string; username: string }) {
 function createPayload(overrides: Record<string, unknown> = {}) {
   return { name: 'key', keyType: 'auto', ...overrides };
 }
+
+describe('virtual key concurrency trend', () => {
+  it('defaults to one hour, accepts 24 hours, and rejects unbounded periods', async () => {
+    const app = await buildApp();
+    const startTime = Date.UTC(2026, 0, 1);
+    const response = {
+      intervalMs: 30_000, startTime, endTime: startTime + 119 * 30_000,
+      points: [{ timestamp: startTime, active: 0, queued: 0, reportingInstances: 1 }],
+    };
+    mocks.concurrencyGetTrend.mockReset().mockResolvedValue(response);
+    try {
+      const defaultPeriod = await app.inject({ method: 'GET', url: '/concurrency/trend' });
+      expect(defaultPeriod.statusCode).toBe(200);
+      expect(defaultPeriod.json()).toEqual(response);
+      const day = await app.inject({ method: 'GET', url: '/concurrency/trend?period=24h' });
+      expect(day.statusCode).toBe(200);
+      const invalid = await app.inject({ method: 'GET', url: '/concurrency/trend?period=all' });
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.json().error).toMatchObject({ code: 'validation_error', param: 'period' });
+      expect(mocks.concurrencyGetTrend.mock.calls).toEqual([['1h'], ['24h']]);
+    } finally {
+      await app.close();
+    }
+  });
+});
 
 describe('virtual key routing strategy contract', () => {
   beforeEach(() => {

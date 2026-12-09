@@ -54,6 +54,7 @@ import {
   runWithQuotaContext,
   virtualKeyQuota,
 } from "./services/virtual-key-quota.js";
+import { startVirtualKeyConcurrencySampling } from "./services/virtual-key-concurrency-sampler.js";
 import { modelPresetsService } from "./services/model-presets.js";
 import { getBackupScheduler } from "./services/backup-scheduler.js";
 import {
@@ -513,8 +514,10 @@ async function checkAndUpdateModelPresets() {
   }
 }
 
+let stopConcurrencySampling: (() => Promise<void>) | undefined;
 try {
   await fastify.listen({ port: appConfig.port, host: "0.0.0.0" });
+  stopConcurrencySampling = startVirtualKeyConcurrencySampling();
   console.log(`Server listening on http://localhost:${appConfig.port}`);
   memoryLogger.info(`Server started on port ${appConfig.port}`, "System");
 
@@ -579,6 +582,7 @@ const gracefulShutdown = async (signal: string) => {
 
     stopAgentSearchCleanup();
     searchRunScheduler.stopScheduling();
+    const concurrencySamplingStopped = stopConcurrencySampling?.();
     await fastify.close();
     memoryLogger.info("Fastify 服务已关闭", "System");
 
@@ -594,6 +598,7 @@ const gracefulShutdown = async (signal: string) => {
       memoryLogger.error(`虚拟密钥额度刷新失败: ${err}`, "Quota");
     }
 
+    await concurrencySamplingStopped;
     await shutdownDatabase();
     memoryLogger.info("数据库已安全关闭", "System");
 

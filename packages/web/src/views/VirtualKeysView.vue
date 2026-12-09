@@ -133,6 +133,37 @@
             </ToggleSwitch>
           </template>
         </Column>
+        <Column>
+          <template #header>
+            <div class="request-limits">
+              <span>{{ t('virtualKeys.requestLimits') }}</span>
+              <small class="form-hint">{{ t('virtualKeys.concurrencyStatScope') }}</small>
+            </div>
+          </template>
+          <template #body="{ data }">
+            <div class="request-limits">
+              <span>{{ t('virtualKeys.rateLimitSummary', {
+                limit: data.rateLimit > 0 ? t('virtualKeys.rateLimitPerMin', { n: data.rateLimit }) : t('virtualKeys.unlimited')
+              }) }}</span>
+              <span v-if="!data.maxConcurrency">{{ t('virtualKeys.concurrencyLimitSummary', { limit: t('virtualKeys.unlimited') }) }}</span>
+              <span v-else-if="!concurrencyStats">
+                {{ t('virtualKeys.concurrencyLimitSummary', { limit: data.maxConcurrency }) }}
+                <small class="form-hint">{{ t('virtualKeys.concurrencyUnavailable') }}</small>
+              </span>
+              <div v-else class="concurrency-tags">
+                <Tag
+                  severity="secondary"
+                  :value="t('virtualKeys.concurrencyOccupancy', { active: concurrencyStats[data.id]?.active ?? 0, limit: data.maxConcurrency })"
+                />
+                <Tag
+                  v-if="(concurrencyStats[data.id]?.queued ?? 0) > 0"
+                  severity="warn"
+                  :value="t('virtualKeys.concurrencyQueued', { n: concurrencyStats[data.id].queued })"
+                />
+              </div>
+            </div>
+          </template>
+        </Column>
         <Column :header="t('virtualKeys.colRequests')" field="requestCount" sortable>
           <template #body="{ data }"><span class="key-mono">{{ metricOf(data)?.requestCount ?? missingMetric }}</span></template>
         </Column>
@@ -293,11 +324,39 @@
         </fieldset>
 
         <fieldset class="form-section" :disabled="submitting">
-          <legend>{{ t('virtualKeys.formAdvanced') }}</legend>
+          <legend>{{ t('virtualKeys.requestLimits') }}</legend>
           <div class="form-field">
-            <label for="vk-rate-limit">{{ t('virtualKeys.rateLimit') }}</label>
-            <InputNumber input-id="vk-rate-limit" v-model="formValue.rateLimit" :placeholder="t('virtualKeys.rateLimitPlaceholder')" :min="1" :max-fraction-digits="20" :use-grouping="false" size="small" fluid />
+            <label for="vk-rate-limit">{{ t('virtualKeys.fieldRateLimit') }}</label>
+            <div class="field-stack">
+              <InputNumber input-id="vk-rate-limit" v-model="formValue.rateLimit" :placeholder="t('virtualKeys.rateLimitPlaceholder')" :min="1" :max-fraction-digits="20" :use-grouping="false" :input-props="{ 'aria-describedby': 'vk-rate-limit-hint' }" size="small" fluid />
+              <small id="vk-rate-limit-hint" class="form-hint">{{ t('virtualKeys.rateLimitHint') }}</small>
+            </div>
           </div>
+          <div class="form-field">
+            <label for="vk-max-concurrency">{{ t('virtualKeys.fieldConcurrency') }}</label>
+            <div class="field-stack">
+              <InputNumber input-id="vk-max-concurrency" v-model="formValue.maxConcurrency" :placeholder="t('virtualKeys.maxConcurrencyPlaceholder')" :min="1" :max="1000" :use-grouping="false" :input-props="{ 'aria-describedby': 'vk-concurrency-hint' }" size="small" fluid />
+              <small id="vk-concurrency-hint" class="form-hint">{{ t('virtualKeys.concurrencyHint') }}</small>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="vk-queue-enabled">{{ t('virtualKeys.queueEnabled') }}</label>
+            <ToggleSwitch input-id="vk-queue-enabled" v-model="formValue.queueEnabled" :disabled="formValue.maxConcurrency == null" />
+          </div>
+          <template v-if="formValue.queueEnabled && formValue.maxConcurrency != null">
+            <div class="form-field">
+              <label for="vk-queue-timeout">{{ t('virtualKeys.queueTimeout') }}</label>
+              <InputNumber input-id="vk-queue-timeout" v-model="formValue.queueTimeoutSeconds" :min="1" :max="600" :use-grouping="false" size="small" fluid />
+            </div>
+            <div class="form-field">
+              <label for="vk-max-queue-size">{{ t('virtualKeys.maxQueueSize') }}</label>
+              <InputNumber input-id="vk-max-queue-size" v-model="formValue.maxQueueSize" :min="1" :max="10000" :use-grouping="false" size="small" fluid />
+            </div>
+          </template>
+        </fieldset>
+
+        <fieldset class="form-section" :disabled="submitting">
+          <legend>{{ t('virtualKeys.formAdvanced') }}</legend>
           <div class="form-field">
             <label for="vk-cache">{{ t('virtualKeys.enableCache') }}</label>
             <ToggleSwitch input-id="vk-cache" v-model="formValue.cacheEnabled" />
@@ -471,7 +530,6 @@
               <template v-else-if="boundUsers.length">{{ boundUsers.map(user => user.username).join(', ') }}</template>
               <template v-else>{{ t('common.noData') }}</template>
             </DescriptionItem>
-            <DescriptionItem :label="t('virtualKeys.fieldRateLimit')" :value="drawerKey.rateLimit ? t('virtualKeys.rateLimitPerMin', { n: drawerKey.rateLimit }) : '-'" />
             <DescriptionItem :label="t('virtualKeys.fieldRoutingStrategy')" :value="drawerKey.routingStrategy || '-'" />
             <DescriptionItem :label="t('virtualKeys.fieldProvider')" :value="drawerKey.providerId || '-'" />
             <DescriptionItem :label="t('virtualKeys.fieldSingleModel')" :value="drawerKey.modelId || '-'" />
@@ -480,6 +538,7 @@
             </DescriptionItem>
           </DescriptionList>
         </Panel>
+        <VirtualKeyLimits :virtual-key="drawerKey" />
         <Panel :title="t('virtualKeys.sectionModels')">
           <div class="model-chips">
             <Tag
@@ -557,7 +616,7 @@ import { Copy, ExternalLink, Gauge, LoaderCircle, Pencil, Plus, RefreshCw, Rotat
 import { useVirtualKeyStore } from '@/stores/virtual-key'
 import { useModelStore } from '@/stores/model'
 import { useModelOptions } from '@/composables/useModelOptions'
-import { virtualKeyApi } from '@/api/virtual-key'
+import { virtualKeyApi, type VirtualKeyConcurrencyStatsResponse } from '@/api/virtual-key'
 import { userAccessApi } from '@/api/user-access'
 import { configApi } from '@/api/config'
 import type { OpsPeriod } from '@/api/ops-metrics'
@@ -580,6 +639,7 @@ import {
 import { createDefaultVirtualKeyForm } from '@/types/virtual-key'
 import { CONTEXT_BUDGET_TIERS } from '@llm-gateway/shared'
 import PageHeader from '@/components/PageHeader.vue'
+import VirtualKeyLimits from '@/components/VirtualKeyLimits.vue'
 import VirtualKeyQuotaModal from '@/components/VirtualKeyQuotaModal.vue'
 import DescriptionItem from '@/components/ui/DescriptionItem.vue'
 import DescriptionList from '@/components/ui/DescriptionList.vue'
@@ -991,6 +1051,10 @@ function handleEdit(vk: VirtualKey) {
     customKey: '',
     personalOwnerId: null,
     rateLimit: vk.rateLimit ?? null,
+    maxConcurrency: vk.maxConcurrency ?? null,
+    queueEnabled: vk.queueEnabled ?? false,
+    queueTimeoutSeconds: vk.queueTimeoutMs != null ? vk.queueTimeoutMs / 1000 : 60,
+    maxQueueSize: vk.maxQueueSize ?? 100,
     enabled: vk.enabled,
     cacheEnabled: vk.cacheEnabled,
     disableLogging: vk.disableLogging,
@@ -1031,6 +1095,8 @@ async function handleSubmit() {
         modelIds: formValue.value.modelIds,
         enabled: formValue.value.enabled,
         rateLimit: formValue.value.rateLimit,
+        maxConcurrency: formValue.value.maxConcurrency,
+        ...queuePayload(),
         cacheEnabled: formValue.value.cacheEnabled,
         disableLogging: formValue.value.disableLogging,
         interceptZeroTemperature: formValue.value.interceptZeroTemperature,
@@ -1048,9 +1114,10 @@ async function handleSubmit() {
       const ownerName = personalOwnerId
         ? owners.value.find((user) => user.id === personalOwnerId)?.username
         : undefined
-      const { personalOwnerId: _formOwner, ...baseForm } = formValue.value
+      const { personalOwnerId: _formOwner, queueTimeoutSeconds: _queueSeconds, ...baseForm } = formValue.value
       const result = await virtualKeyApi.create({
         ...baseForm,
+        ...queuePayload(),
         ...(personalOwnerId ? { personalOwnerId } : {}),
         zeroTemperatureReplacement: zeroTemperaturePayload()
       })
@@ -1223,6 +1290,7 @@ function refreshAll() {
   })
   void loadModels()
   void refreshMetrics()
+  void refreshConcurrencyStats()
 }
 
 // The configured gateway address is only consumed by the cURL examples, so it is read
@@ -1248,15 +1316,49 @@ async function ensureCurlBaseUrl() {
   }
 }
 
+/** Seconds in the form, milliseconds on the wire; disabled queues clear overrides. */
+function queuePayload() {
+  const queueEnabled = formValue.value.maxConcurrency != null && formValue.value.queueEnabled
+  if (!queueEnabled) {
+    return { queueEnabled: false, queueTimeoutMs: null, maxQueueSize: null }
+  }
+  return {
+    queueEnabled: true,
+    queueTimeoutMs: formValue.value.queueTimeoutSeconds != null ? formValue.value.queueTimeoutSeconds * 1000 : null,
+    maxQueueSize: formValue.value.maxQueueSize,
+  }
+}
+
+const concurrencyStats = ref<VirtualKeyConcurrencyStatsResponse['stats'] | null>(null)
+let concurrencyTimer: ReturnType<typeof setInterval> | undefined
+let concurrencyLoading = false
+
+async function refreshConcurrencyStats() {
+  if (concurrencyLoading) return
+  concurrencyLoading = true
+  try {
+    const res = await virtualKeyApi.getConcurrencyStats()
+    concurrencyStats.value = res.stats
+  } catch {
+    concurrencyStats.value = null
+  } finally {
+    concurrencyLoading = false
+  }
+}
+
 let quotaRefreshTimer: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   refreshAll()
   quotaRefreshTimer = setInterval(refreshVisibleQuotaStatus, 60_000)
+  concurrencyTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshConcurrencyStats()
+  }, 5_000)
 })
 
 onUnmounted(() => {
   if (quotaRefreshTimer) clearInterval(quotaRefreshTimer)
+  if (concurrencyTimer) clearInterval(concurrencyTimer)
 })
 </script>
 
@@ -1312,6 +1414,17 @@ onUnmounted(() => {
 .choice-row,
 .model-chips {
   flex-wrap: wrap;
+}
+
+.request-limits {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.concurrency-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
 }
 
 .metrics-notes,

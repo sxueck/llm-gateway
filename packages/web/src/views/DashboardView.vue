@@ -119,6 +119,7 @@
       </Panel>
     </div>
 
+    <DashboardConcurrencyTrend />
     <DashboardFailedRequests :start-time="failureWindow.startTime" :end-time="failureWindow.endTime" />
 
     <Panel :title="t('dashboard.systemOverview')" class="dashboard-system">
@@ -188,6 +189,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import Panel from '@/components/ui/Panel.vue'
 import StatsStrip from '@/components/ui/StatsStrip.vue'
 import RequestHeatmap from '@/components/RequestHeatmap.vue'
+import DashboardConcurrencyTrend from '@/components/dashboard/DashboardConcurrencyTrend.vue'
 import DashboardFailedRequests from '@/components/dashboard/DashboardFailedRequests.vue'
 import DashboardModelDistribution from '@/components/dashboard/DashboardModelDistribution.vue'
 import { formatModelCost } from '@/components/dashboard/model-distribution'
@@ -441,7 +443,7 @@ const chartOption = computed(() => {
   const requests = chartMetric.value === 'requests'
   return {
     color: chartPalette.map(color => color.line),
-    tooltip: { ...tooltipStyle, trigger: 'axis' },
+    tooltip: { ...tooltipStyle, trigger: 'axis', confine: true },
     legend: {
       type: 'scroll', top: 4,
       textStyle: { color: neutralScale[700], fontSize: 11 },

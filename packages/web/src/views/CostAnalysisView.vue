@@ -455,8 +455,6 @@ onMounted(fetchMappings)
 <style scoped>
 .cost-analysis-container {
   width: 100%;
-  max-width: 1400px;
-  margin: 0 auto;
   min-width: 0;
 }
 

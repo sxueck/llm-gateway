@@ -83,4 +83,33 @@ export const virtualKeyApi = {
   updateQuotasBulk(data: VirtualKeyQuotaBulkRequest): Promise<unknown> {
     return request.put(`${VIRTUAL_KEYS_QUOTAS_PATH}/bulk`, data);
   },
+
+  /** Live in-process concurrency occupancy; keys absent here hold no slot. */
+  getConcurrencyStats(): Promise<VirtualKeyConcurrencyStatsResponse> {
+    return request.get(`${ADMIN_VIRTUAL_KEYS_PATH}/concurrency`);
+  },
+
+  getConcurrencyTrend(period: ConcurrencyTrendPeriod, signal?: AbortSignal): Promise<VirtualKeyConcurrencyTrend> {
+    return request.get(`${ADMIN_VIRTUAL_KEYS_PATH}/concurrency/trend`, { params: { period }, signal });
+  },
+};
+
+export type VirtualKeyConcurrencyStatsResponse = {
+  stats: Record<string, { active: number; queued: number }>;
+};
+
+export type ConcurrencyTrendPeriod = '1h' | '24h';
+
+export type VirtualKeyConcurrencyPoint = {
+  timestamp: number;
+  active: number;
+  queued: number;
+  reportingInstances: number;
+};
+
+export type VirtualKeyConcurrencyTrend = {
+  intervalMs: number;
+  startTime: number;
+  endTime: number;
+  points: VirtualKeyConcurrencyPoint[];
 };

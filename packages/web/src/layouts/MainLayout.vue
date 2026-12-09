@@ -81,7 +81,7 @@
         </div>
       </header>
 
-      <main class="main">
+      <main class="main" :class="{ 'main--wide': route.meta.wideLayout === true }">
         <router-view v-if="authStore.token" :key="authStore.user?.id" />
       </main>
     </div>
@@ -516,6 +516,10 @@ function openPalette() {
   max-width: 1640px;
   margin: 0 auto;
   padding: 20px clamp(16px, 2.4vw, 42px) 34px;
+}
+
+.main--wide {
+  max-width: none;
 }
 
 /* ---------- 响应式 ---------- */

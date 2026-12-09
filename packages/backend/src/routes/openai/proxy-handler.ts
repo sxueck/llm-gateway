@@ -567,6 +567,22 @@ export function createOpenAIProxyHandler() {
               },
             });
           },
+          onConcurrencyLimited: ({ reply, limit, reason }) => {
+            const timedOut = reason === "timeout";
+            reply.code(429).send({
+              error: {
+                message: timedOut
+                  ? `Timed out waiting in queue for this virtual key (limit: ${limit} concurrent requests).`
+                  : `Concurrency limit exceeded for this virtual key (limit: ${limit} concurrent requests).`,
+                type: "rate_limit_error",
+                param: null,
+                code: timedOut
+                  ? "concurrency_queue_timeout"
+                  : "concurrency_limit_exceeded",
+              },
+            });
+          },
+
           onQuotaExceeded: ({ reply, modelName, retryAfterSeconds, period }) => {
             const weekly = period === "weekly";
             reply.code(429).send({

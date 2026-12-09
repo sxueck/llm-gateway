@@ -22,6 +22,7 @@ describe("v2 database baseline", () => {
     const issued = conn.query.mock.calls.map(([sql]) => String(sql));
     // 空库的表由 createTables 连同 session_id 一起建；迁移只登记版本，绝不先跑 DDL。
     expect(issued.some((sql) => sql.includes("ALTER TABLE"))).toBe(false);
+    expect(issued.some((sql) => sql.includes("CREATE TABLE IF NOT EXISTS virtual_key_concurrency_samples"))).toBe(true);
     expect(issued.some((sql) => /DROP |TRUNCATE /.test(sql))).toBe(false);
   });
 
@@ -89,7 +90,7 @@ describe("migration 1: api_requests.session_id", () => {
   });
 
   test("does not re-apply recorded migrations once all versions are applied", async () => {
-    const conn = provisionedConn(12);
+    const conn = provisionedConn(14);
     await applyMigrations(conn as unknown as Connection);
     expect(conn.beginTransaction).not.toHaveBeenCalled();
     expect(conn.query.mock.calls.some(([sql]) => String(sql).includes("ALTER TABLE"))).toBe(false);
@@ -228,6 +229,8 @@ describe("migration 6: login_ip_lockout", () => {
       { version: 10, name: "agent_search_runs_options_json" },
       { version: 11, name: "virtual_key_quota_usage_reset" },
       { version: 12, name: "virtual_keys_personal_owner" },
+      { version: 13, name: "virtual_keys_concurrency_queue" },
+      { version: 14, name: "virtual_key_concurrency_samples" },
     ]);
   });
 });
@@ -358,6 +361,8 @@ describe("migration 7: virtual_key_model_quotas_weekly_limit", () => {
       { version: 10, name: "agent_search_runs_options_json" },
       { version: 11, name: "virtual_key_quota_usage_reset" },
       { version: 12, name: "virtual_keys_personal_owner" },
+      { version: 13, name: "virtual_keys_concurrency_queue" },
+      { version: 14, name: "virtual_key_concurrency_samples" },
     ]);
   });
 });
@@ -476,7 +481,7 @@ describe("migration 8: users_role", () => {
       issued.some((sql) =>
         sql === "UPDATE users SET role = 'admin' ORDER BY created_at ASC, id ASC LIMIT 1"),
     ).toBe(true);
-    expect(recorded).toEqual([{ version: 8, name: "users_role" }, { version: 9, name: "user_virtual_keys_binding" }, { version: 10, name: "agent_search_runs_options_json" }, { version: 11, name: "virtual_key_quota_usage_reset" }, { version: 12, name: "virtual_keys_personal_owner" }]);
+    expect(recorded).toEqual([{ version: 8, name: "users_role" }, { version: 9, name: "user_virtual_keys_binding" }, { version: 10, name: "agent_search_runs_options_json" }, { version: 11, name: "virtual_key_quota_usage_reset" }, { version: 12, name: "virtual_keys_personal_owner" }, { version: 13, name: "virtual_keys_concurrency_queue" }, { version: 14, name: "virtual_key_concurrency_samples" }]);
   });
 });
 
@@ -614,8 +619,8 @@ describe("migration 12: virtual_keys_personal_owner", () => {
     return { query, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn() };
   }
 
-  test("is the last migration and irreversible (ownership cannot be reconstructed)", () => {
-    const migration = migrations[migrations.length - 1];
+  test("is irreversible (ownership cannot be reconstructed)", () => {
+    const migration = migrations[11];
     expect(migration.version).toBe(12);
     expect(migration.name).toBe("virtual_keys_personal_owner");
     // 删列会永久丢失归属事实，再次升级后专属密钥会退化为可共享密钥，故不提供 down。
@@ -670,6 +675,94 @@ describe("migration 12: virtual_keys_personal_owner", () => {
     expect(
       query.mock.calls.some(([sql]) => String(sql).includes("ADD COLUMN personal_owner_id")),
     ).toBe(true);
-    expect(recorded).toEqual([{ version: 12, name: "virtual_keys_personal_owner" }]);
+    expect(recorded).toEqual([{ version: 12, name: "virtual_keys_personal_owner" }, { version: 13, name: "virtual_keys_concurrency_queue" }, { version: 14, name: "virtual_key_concurrency_samples" }]);
+  });
+});
+
+describe("migration 13: virtual_keys_concurrency_queue", () => {
+  function v13Conn(opts: { table?: boolean; columns?: string[] }) {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("INFORMATION_SCHEMA.TABLES")) {
+        return [[...(opts.table ? [{ name: "virtual_keys" }] : [])]];
+      }
+      if (sql.includes("INFORMATION_SCHEMA.COLUMNS")) {
+        return [[...(opts.columns ?? []).map((name) => ({ name }))]];
+      }
+      return [[]];
+    });
+    return { query, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn() };
+  }
+
+  const migration = migrations.find((entry) => entry.version === 13)!;
+
+  test("registers the concurrency queue migration", () => {
+    expect(migration.version).toBe(13);
+    expect(migration.name).toBe("virtual_keys_concurrency_queue");
+  });
+
+  test("empty schema records the version without DDL (scratch dry-run / rebuild order)", async () => {
+    const conn = v13Conn({});
+    await migration.up!(conn as unknown as Connection);
+    const issued = conn.query.mock.calls.map(([sql]) => String(sql));
+    expect(issued.some((sql) => sql.includes("ALTER TABLE"))).toBe(false);
+    expect(conn.query).toHaveBeenCalledTimes(1);
+  });
+
+  test("adds all four concurrency columns when none exist", async () => {
+    const conn = v13Conn({ table: true });
+    await migration.up!(conn as unknown as Connection);
+    const issued = conn.query.mock.calls.map(([sql]) => String(sql));
+    expect(issued.some((sql) => sql.includes("ADD COLUMN max_concurrency INT"))).toBe(true);
+    expect(issued.some((sql) => sql.includes("ADD COLUMN queue_enabled TINYINT"))).toBe(true);
+    expect(issued.some((sql) => sql.includes("ADD COLUMN queue_timeout_ms INT"))).toBe(true);
+    expect(issued.some((sql) => sql.includes("ADD COLUMN max_queue_size INT"))).toBe(true);
+    // 勿回填：NULL/默认值走列定义，迁移不得改写任何行。
+    expect(issued.some((sql) => /UPDATE |INSERT |DELETE /.test(sql))).toBe(false);
+  });
+
+  test("is idempotent per column when schema.ts already created them", async () => {
+    const all = ["max_concurrency", "queue_enabled", "queue_timeout_ms", "max_queue_size"];
+    const conn = v13Conn({ table: true, columns: all });
+    await migration.up!(conn as unknown as Connection);
+    await migration.up!(conn as unknown as Connection);
+    expect(
+      conn.query.mock.calls.some(([sql]) => String(sql).includes("ALTER TABLE")),
+    ).toBe(false);
+  });
+
+  test("only adds the missing columns on a partially migrated table", async () => {
+    const conn = v13Conn({ table: true, columns: ["max_concurrency", "queue_enabled"] });
+    await migration.up!(conn as unknown as Connection);
+    const issued = conn.query.mock.calls.map(([sql]) => String(sql));
+    expect(issued.some((sql) => sql.includes("ADD COLUMN max_concurrency"))).toBe(false);
+    expect(issued.some((sql) => sql.includes("ADD COLUMN queue_enabled"))).toBe(false);
+    expect(issued.some((sql) => sql.includes("ADD COLUMN queue_timeout_ms"))).toBe(true);
+    expect(issued.some((sql) => sql.includes("ADD COLUMN max_queue_size"))).toBe(true);
+  });
+});
+
+describe("migration 14: virtual_key_concurrency_samples", () => {
+  test("upgrades a v13 database when schema bootstrap already created the sample table", async () => {
+    let version = 13;
+    const query = vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("INFORMATION_SCHEMA.TABLES")) {
+        return [["schema_baseline", "schema_migrations", "virtual_key_concurrency_samples"].map((name) => ({ name }))];
+      }
+      if (sql.includes("SELECT generation")) return [[{ generation: 2 }]];
+      if (sql.includes("MAX(version)")) return [[{ version }]];
+      if (sql.includes("INSERT INTO schema_migrations")) version = Number(params?.[0]);
+      return [[]];
+    });
+    const conn = { query, beginTransaction: vi.fn(), commit: vi.fn(), rollback: vi.fn() };
+    await applyMigrations(conn as unknown as Connection);
+    await applyMigrations(conn as unknown as Connection);
+    const ddl = query.mock.calls.filter(([sql]) => sql.includes("CREATE TABLE IF NOT EXISTS virtual_key_concurrency_samples"));
+    expect(ddl).toHaveLength(1);
+    expect(ddl[0][0]).toContain("PRIMARY KEY (sampled_at, instance_id)");
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO schema_migrations"),
+      [14, "virtual_key_concurrency_samples", expect.any(Number)],
+    );
+    expect(conn.commit).toHaveBeenCalledTimes(1);
   });
 });
