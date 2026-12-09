@@ -23,7 +23,6 @@ import { userRepository } from "./repositories/user.repository.js";
 import { providerRepository } from "./repositories/provider.repository.js";
 import { modelRepository } from "./repositories/model.repository.js";
 import { virtualKeyRepository } from "./repositories/virtual-key.repository.js";
-import { virtualKeyConcurrencySampleRepository } from "./repositories/virtual-key-concurrency-sample.repository.js";
 import { systemConfigRepository } from "./repositories/system-config.repository.js";
 import { apiRequestRepository } from "./repositories/api-request.repository.js";
 import { hourlySummaryRepository } from "./repositories/hourly-summary.repository.js";
@@ -32,7 +31,6 @@ import { expertRoutingConfigRepository } from "./repositories/expert-routing-con
 import { expertRoutingLogRepository } from "./repositories/expert-routing-log.repository.js";
 import { expertRoutingSessionBindingRepository } from "./repositories/expert-routing-session-binding.repository.js";
 import { costMappingRepository } from "./repositories/cost-mapping.repository.js";
-import { circuitBreakerStatsRepository } from "./repositories/circuit-breaker-stats.repository.js";
 import { contextNormalizationRepository } from "./repositories/context-normalization.repository.js";
 import {
   repositorySnapshotRepository,
@@ -57,7 +55,6 @@ export const userDb = userRepository;
 export const providerDb = providerRepository;
 export const modelDb = modelRepository;
 export const virtualKeyDb = virtualKeyRepository;
-export const virtualKeyConcurrencySampleDb = virtualKeyConcurrencySampleRepository;
 export const systemConfigDb = systemConfigRepository;
 export const apiRequestDb = apiRequestRepository;
 export const apiRequestHourlyDb = hourlySummaryRepository;
@@ -67,7 +64,6 @@ export const expertRoutingLogDb = expertRoutingLogRepository;
 export const expertRoutingSessionBindingDb =
   expertRoutingSessionBindingRepository;
 export const costMappingDb = costMappingRepository;
-export const circuitBreakerStatsDb = circuitBreakerStatsRepository;
 export const contextNormalizationDb = contextNormalizationRepository;
 export const repositorySnapshotDb = repositorySnapshotRepository;
 export const agentSearchRunDb = agentSearchRunRepository;

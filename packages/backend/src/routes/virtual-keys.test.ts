@@ -43,7 +43,6 @@ vi.mock('../db/index.js', () => ({
   modelDb: { getById: mocks.modelGetById },
   providerDb: { getById: mocks.providerGetById },
   contextNormalizationDb: { deleteBindingsByScope: mocks.deleteBindingsByScope },
-  virtualKeyConcurrencySampleDb: { getTrend: mocks.concurrencyGetTrend },
   virtualKeyModelQuotaDb: {
     getAll: mocks.quotaGetAll,
     getByVirtualKeyId: mocks.quotaGetByVirtualKeyId,
@@ -65,6 +64,7 @@ vi.mock('../db/repositories/user-virtual-key.repository.js', () => ({
 vi.mock('../utils/crypto.js', () => ({ hashKey: mocks.hashKey, maskKey: mocks.maskKey }));
 
 import { virtualKeyRoutes } from './virtual-keys.js';
+import { ConcurrencyTrendUnavailableError } from '../services/virtual-key-concurrency-store.js';
 import type { VirtualKey } from '../types/index.js';
 
 function makeVirtualKey(overrides: Partial<VirtualKey> = {}): VirtualKey {
@@ -99,12 +99,15 @@ function makeVirtualKey(overrides: Partial<VirtualKey> = {}): VirtualKey {
   };
 }
 
-async function buildApp(user?: { userId: string; username: string }) {
+async function buildApp(
+  user?: { userId: string; username: string },
+  options?: Parameters<typeof virtualKeyRoutes>[1],
+) {
   const app = Fastify();
   app.decorate('authenticate', async (request: any) => {
     if (user) request.user = user;
   });
-  await virtualKeyRoutes(app);
+  await virtualKeyRoutes(app, options);
   return app;
 }
 
@@ -114,7 +117,7 @@ function createPayload(overrides: Record<string, unknown> = {}) {
 
 describe('virtual key concurrency trend', () => {
   it('defaults to one hour, accepts 24 hours, and rejects unbounded periods', async () => {
-    const app = await buildApp();
+    const app = await buildApp(undefined, { concurrencyStore: { getTrend: mocks.concurrencyGetTrend } });
     const startTime = Date.UTC(2026, 0, 1);
     const response = {
       intervalMs: 30_000, startTime, endTime: startTime + 119 * 30_000,
@@ -131,6 +134,33 @@ describe('virtual key concurrency trend', () => {
       expect(invalid.statusCode).toBe(400);
       expect(invalid.json().error).toMatchObject({ code: 'validation_error', param: 'period' });
       expect(mocks.concurrencyGetTrend.mock.calls).toEqual([['1h'], ['24h']]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('reports a disabled trend without changing the real-time statistics', async () => {
+    const app = await buildApp();
+    try {
+      const response = await app.inject({ method: 'GET', url: '/concurrency/trend' });
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error.code).toBe('concurrency_trend_disabled');
+      const realtime = await app.inject({ method: 'GET', url: '/concurrency' });
+      expect(realtime.statusCode).toBe(200);
+      expect(realtime.json()).toEqual({ stats: {} });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('returns an unavailable status instead of a disabled status when Redis is down', async () => {
+    const getTrend = vi.fn().mockRejectedValue(new ConcurrencyTrendUnavailableError());
+    const app = await buildApp(undefined, { concurrencyStore: { getTrend } });
+    try {
+      const response = await app.inject({ method: 'GET', url: '/concurrency/trend?period=24h' });
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error).toMatchObject({ code: 'concurrency_trend_unavailable', param: null });
+      expect(getTrend).toHaveBeenCalledWith('24h');
     } finally {
       await app.close();
     }

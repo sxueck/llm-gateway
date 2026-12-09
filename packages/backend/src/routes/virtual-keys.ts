@@ -1,12 +1,13 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
-import { virtualKeyDb, virtualKeyConcurrencySampleDb, userDb, providerDb, modelDb, contextNormalizationDb, withTransaction } from '../db/index.js';
+import { virtualKeyDb, userDb, providerDb, modelDb, contextNormalizationDb, withTransaction } from '../db/index.js';
 import { userVirtualKeyRepository } from '../db/repositories/user-virtual-key.repository.js';
 import { hotConfigCache } from '../services/hot-config-cache.js';
 import { memoryLogger } from '../services/logger.js';
 import { virtualKeyQuota } from '../services/virtual-key-quota.js';
 import { virtualKeyConcurrency } from '../services/virtual-key-concurrency.js';
+import { ConcurrencyTrendUnavailableError, type ConcurrencySampleStore } from '../services/virtual-key-concurrency-store.js';
 import { hashKey, maskKey } from '../utils/crypto.js';
 import { validateCustomKey } from '../utils/validation.js';
 import { contextBudgetTokensSchema, virtualKeyRoutingStrategySchema } from '@llm-gateway/shared';
@@ -108,7 +109,10 @@ function isDuplicateKeyError(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'ER_DUP_ENTRY';
 }
 
-export async function virtualKeyRoutes(fastify: FastifyInstance) {
+export async function virtualKeyRoutes(
+  fastify: FastifyInstance,
+  { concurrencyStore }: { concurrencyStore?: Pick<ConcurrencySampleStore, 'getTrend'> } = {},
+) {
   fastify.addHook('onRequest', fastify.authenticate);
 
   // Zod .parse throws inside the handlers and the global error handler has no
@@ -555,9 +559,31 @@ export async function virtualKeyRoutes(fastify: FastifyInstance) {
     return { stats: virtualKeyConcurrency.stats() };
   });
 
-  fastify.get('/concurrency/trend', async (request) => {
+  fastify.get('/concurrency/trend', async (request, reply) => {
     const { period } = concurrencyTrendQuerySchema.parse(request.query);
-    return virtualKeyConcurrencySampleDb.getTrend(period);
+    if (!concurrencyStore) {
+      return reply.code(503).send({
+        error: {
+          message: '未配置 Redis，并发趋势未启用',
+          type: 'service_unavailable',
+          param: null,
+          code: 'concurrency_trend_disabled',
+        },
+      });
+    }
+    try {
+      return await concurrencyStore.getTrend(period);
+    } catch (error) {
+      if (!(error instanceof ConcurrencyTrendUnavailableError)) throw error;
+      return reply.code(503).send({
+        error: {
+          message: error.message,
+          type: 'service_unavailable',
+          param: null,
+          code: 'concurrency_trend_unavailable',
+        },
+      });
+    }
   });
 
   // 静态段必须先于 /:id 注册，否则会被参数路由吞掉；实际路径带管理前缀：

@@ -84,10 +84,6 @@ export async function opsMetricsRoutes(fastify: FastifyInstance) {
     if ("error" in parsed) {
       return reply400(reply, parsed.error);
     }
-    // Same requestSourceStats shape as GET /stats but scoped to the resolved
-    // window AND the page's virtual key / model / provider filters; geo lookups
-    // and manual blocks still reuse the existing /request-sources/lookup|block
-    // endpoints, so no second blocklist API.
     const window = resolveWindow(parsed.period, parsed.endTime);
     return {
       window: {

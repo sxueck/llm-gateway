@@ -2,6 +2,7 @@
   <Panel :title="t('dashboard.concurrencyTrend')">
     <template #actions>
       <SelectButton
+        v-if="!disabled"
         v-model="period"
         :options="periodOptions"
         option-label="label"
@@ -12,6 +13,7 @@
       />
     </template>
     <p class="trend-scope">{{ t('dashboard.concurrencyTrendScope') }}</p>
+    <p v-if="disabled" class="trend-empty">{{ t('dashboard.concurrencyTrendDisabled') }}</p>
     <div v-if="loadError" class="trend-error" role="alert">
       <span>{{ t('dashboard.concurrencyTrendError') }}</span>
       <Button severity="secondary" variant="outlined" size="small" @click="loadTrend()">
@@ -22,13 +24,14 @@
       <Skeleton width="100%" height="100%" />
     </div>
     <VChart v-else-if="trend?.points.length" :option="chartOption" autoresize class="trend-chart" />
-    <div v-else-if="!loadError" class="trend-empty">{{ t('dashboard.concurrencyTrendEmpty') }}</div>
+    <div v-else-if="!loadError && !disabled" class="trend-empty">{{ t('dashboard.concurrencyTrendEmpty') }}</div>
   </Panel>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isAxiosError } from 'axios'
 import type { EChartsOption } from 'echarts'
 import Button from 'primevue/button'
 import SelectButton from 'primevue/selectbutton'
@@ -48,6 +51,7 @@ const periodOptions = computed(() => [
 const trend = ref<VirtualKeyConcurrencyTrend | null>(null)
 const loading = ref(true)
 const loadError = ref(false)
+const disabled = ref(false)
 let activeRequest: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -95,7 +99,7 @@ const chartOption = computed<EChartsOption>(() => ({
 }))
 
 async function loadTrend() {
-  if (activeRequest) return
+  if (activeRequest || disabled.value) return
   const controller = new AbortController()
   activeRequest = controller
   loading.value = true
@@ -103,8 +107,16 @@ async function loadTrend() {
   try {
     const response = await virtualKeyApi.getConcurrencyTrend(period.value, controller.signal)
     if (!controller.signal.aborted) trend.value = response
-  } catch {
-    if (!controller.signal.aborted) loadError.value = true
+  } catch (error) {
+    if (controller.signal.aborted) return
+    if (isAxiosError<{ error?: { code?: string } }>(error) &&
+      error.response?.data?.error?.code === 'concurrency_trend_disabled') {
+      disabled.value = true
+      trend.value = null
+      clearInterval(timer)
+    } else {
+      loadError.value = true
+    }
   } finally {
     if (activeRequest === controller) {
       activeRequest = undefined

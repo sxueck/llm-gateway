@@ -27,7 +27,6 @@ import {
   REASONING_EFFORT_SUFFIXES_CONFIG_KEY,
 } from "../services/reasoning-effort-suffixes.js";
 import { getGeoInfo, normalizeIp } from "../utils/ip.js";
-import { getRequestSourceStats } from "../services/ops-metrics.js";
 import { getDayStart, getDateKey } from "../db/utils/time-buckets.js";
 import { gatewayTimezone } from "../services/gateway-timezone.js";
 import { circuitBreaker } from "../services/circuit-breaker.js";
@@ -704,62 +703,49 @@ export async function configRoutes(fastify: FastifyInstance) {
     }
   }
 
-  fastify.get("/stats", async (request) => {
-    const { period = "24h", metric = "requests" } = request.query as {
-      period?: StatsPeriod;
-      metric?: "requests" | "tokens";
-    };
-    const { now, startTime, stats } = await getStatsOverview(period);
+  async function getDashboardSeries(period: StatsPeriod, metric: "requests" | "tokens", startTime: number, endTime: number) {
     const trend = await apiRequestDb.getTrend({
       startTime,
-      endTime: now,
+      endTime,
       interval: period === "24h" ? "hour" : "day",
     });
-    const piiProtectionCount = await apiRequestDb.getPiiProtectionCount({
-      startTime,
-      endTime: now,
-    });
+    const piiProtectionCount = await apiRequestDb.getPiiProtectionCount({ startTime, endTime });
+    const modelStats = await apiRequestDb.getModelStats({ startTime, endTime, sortBy: metric, limit: 10 });
+    return { trend, piiProtectionCount, modelStats };
+  }
 
-    const modelStats = await apiRequestDb.getModelStats({
-      startTime,
-      endTime: now,
-      sortBy: metric,
-      limit: 10,
-    });
-    const modelResponseTimeStats = await apiRequestDb.getModelResponseTimeStats(
-      { startTime, endTime: now },
-    );
-    // 熔断器统计改为从数据库获取持久化结果，并传递时间范围参数
-    const circuitBreakerStats =
-      await import("../db/repositories/circuit-breaker-stats.repository.js").then(
-        (m) => m.circuitBreakerStatsRepository.getGlobalStats(startTime),
-      );
-
-    const threatIpStats = threatIpBlocker.getStats();
-    // Request-source stats live in services/ops-metrics.ts so /stats and the
-    // windowed ops-metrics endpoint share one implementation. No window here:
-    // /stats keeps its historical 14-day/all-time request-source scope.
-    const requestSourceStats = await getRequestSourceStats();
-
-    let costStats = null;
+  async function getCostStats(startTime: number, endTime: number) {
     try {
-      costStats = await calculateCostStats(startTime, now);
+      return await calculateCostStats(startTime, endTime);
     } catch (error: any) {
       memoryLogger.warn(`计算成本统计失败: ${error.message}`, "Config");
+      return null;
     }
+  }
 
-    return {
-      period,
-      stats,
-      trend,
-      modelStats,
-      modelResponseTimeStats,
-      circuitBreakerStats,
-      costStats,
-      requestSourceStats,
-      threatIpStats,
-      piiProtectionCount,
-    };
+  fastify.get("/stats/model-latency", async () => {
+    const { now, startTime } = resolveStatsStartTime("30d");
+    const samples = await apiRequestDb.getModelResponseTimeStats({ startTime, endTime: now });
+    return { samples };
+  });
+
+  fastify.get<{ Querystring: { period?: string; metric?: string } }>("/stats/dashboard", async (request, reply) => {
+    const { period = "24h", metric = "requests" } = request.query;
+    if (period !== "24h" && period !== "7d" && period !== "30d") {
+      return reply.code(400).send({
+        error: { message: "无效的时间范围", type: "invalid_request_error", param: "period", code: "invalid_period" },
+      });
+    }
+    if (metric !== "requests" && metric !== "tokens") {
+      return reply.code(400).send({
+        error: { message: "无效的统计指标", type: "invalid_request_error", param: "metric", code: "invalid_metric" },
+      });
+    }
+    const { now, startTime } = resolveStatsStartTime(period);
+    const series = await getDashboardSeries(period, metric, startTime, now);
+    const threatIpStats = threatIpBlocker.getStats();
+    const costStats = await getCostStats(startTime, now);
+    return { period, ...series, threatIpStats, costStats };
   });
 
   fastify.get("/stats/summary", async (request) => {

@@ -258,6 +258,7 @@ export default {
     concurrencyTrendCoverage: '{n} 个实例上报',
     concurrencyTrendMissing: '该时刻没有样本',
     concurrencyTrendEmpty: '尚无并发样本',
+    concurrencyTrendDisabled: '未配置 Redis，并发趋势未启用',
     concurrencyTrendError: '并发趋势更新失败',
     requestCount: '请求数',
     tokenMetric: 'Token',

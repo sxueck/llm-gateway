@@ -89,9 +89,6 @@ export interface OpsFilters {
   providerId?: string;
 }
 
-// Field names mirror the backend RequestSourceStats 1:1 (same shape as the
-// requestSourceStats object of GET /admin/config/stats) so the card's table
-// columns keep working unchanged.
 export interface OpsRequestSourceGeoInfo {
   ip: string;
   country?: string;

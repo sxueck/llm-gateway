@@ -124,7 +124,7 @@ export class CostMappingService {
   }
 
   /**
-   * 单一成本口径：token 用量 × 模型单价，与 /api/admin/config/stats 的
+   * 单一成本口径：token 用量 × 模型单价，与 /api/admin/config/stats/dashboard 的
    * calculateCostStats 共用 computeUsageCost。
    * 返回 null 表示该模型无价格信息，调用方应展示“未知”而非 0。
    */

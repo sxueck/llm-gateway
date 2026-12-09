@@ -88,8 +88,7 @@ export const apiRequestRepository = {
     const conn = await pool.getConnection();
     try {
       const loggingCondition = getDisableLoggingCondition();
-      // startTime/endTime 只由窗口化的 ops-metrics 请求来源接口传入；不传时
-      // 保持原有的无界口径（老调用方行为不变）。
+      // 手动按 IP 查询不限制时间；运维页使用当前统计窗口。
       const windowSql =
         (startTime ? "ar.created_at >= ? AND " : "") +
         (endTime ? "ar.created_at < ? AND " : "");
@@ -116,31 +115,19 @@ export const apiRequestRepository = {
   },
 
   async getLastRequest(
-    startTime?: number,
-    endTime?: number,
+    startTime: number,
+    endTime: number,
     filters?: OpsFilters,
   ) {
     const pool = getDatabase();
     const conn = await pool.getConnection();
     try {
-      const conditions: string[] = [];
-      const params: unknown[] = [];
-      if (startTime) {
-        conditions.push("ar.created_at >= ?");
-        params.push(startTime);
-      }
-      if (endTime) {
-        conditions.push("ar.created_at < ?");
-        params.push(endTime);
-      }
       const filter = filterConditions("ar", filters ?? {});
-      const where =
-        conditions.length > 0
-          ? `WHERE ${conditions.join(" AND ")}${filter.sql}`
-          : "";
       const [rows] = await conn.query(
-        `SELECT ip, created_at, user_agent FROM api_requests ar ${where} ORDER BY created_at DESC LIMIT 1`,
-        [...params, ...filter.params],
+        `SELECT ip, created_at, user_agent FROM api_requests ar
+         WHERE ar.created_at >= ? AND ar.created_at < ?${filter.sql}
+         ORDER BY created_at DESC LIMIT 1`,
+        [startTime, endTime, ...filter.params],
       );
       const result = rows as any[];
       if (result.length === 0) return null;
@@ -151,20 +138,15 @@ export const apiRequestRepository = {
   },
 
   async getRecentUniqueIps(
-    limit: number = 30,
-    startTime?: number,
-    endTime?: number,
+    limit: number,
+    startTime: number,
+    endTime: number,
     filters?: OpsFilters,
   ) {
     const pool = getDatabase();
     const conn = await pool.getConnection();
     try {
-      // Default keeps the historical 14-day horizon; windowed callers pass
-      // their own startTime/endTime so the ops page honors its period selector
-      //（半开区间，与 ops-metrics 其他查询同一口径，不把窗口外的行显示进来）。
-      const cutoff = startTime ?? Date.now() - 14 * 24 * 60 * 60 * 1000;
       const loggingCondition = getDisableLoggingCondition();
-      const upperBound = endTime ? "AND ar.created_at < ? " : "";
       const filter = filterConditions("ar", filters ?? {});
 
       const [rows] = await conn.query(
@@ -174,11 +156,11 @@ export const apiRequestRepository = {
           COUNT(*) as count
          FROM api_requests ar
          LEFT JOIN virtual_keys vk ON ar.virtual_key_id = vk.id
-         WHERE ar.created_at >= ? ${upperBound}AND ${loggingCondition}${filter.sql}
+         WHERE ar.created_at >= ? AND ar.created_at < ? AND ${loggingCondition}${filter.sql}
          GROUP BY ar.ip
          ORDER BY last_seen DESC
          LIMIT ?`,
-        [...(endTime ? [cutoff, endTime] : [cutoff]), ...filter.params, limit],
+        [startTime, endTime, ...filter.params, limit],
       );
       return rows as any[];
     } finally {

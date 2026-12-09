@@ -258,6 +258,7 @@ export default {
     concurrencyTrendCoverage: '{n} reporting instances',
     concurrencyTrendMissing: 'No sample at this time',
     concurrencyTrendEmpty: 'No concurrency samples yet',
+    concurrencyTrendDisabled: 'Configure Redis to enable concurrency trends',
     concurrencyTrendError: 'Could not refresh concurrency trend',
     requestCount: 'Requests',
     tokenMetric: 'Token',

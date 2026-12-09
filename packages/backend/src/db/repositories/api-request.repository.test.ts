@@ -142,7 +142,7 @@ describe('apiRequestRepository 首页统计口径', () => {
   it('隐私限制保留：getAll/getById 仍排除 disable_logging 密钥记录', async () => {
     await apiRequestRepository.getAll({ limit: 1 });
     await apiRequestRepository.getById('req-1');
-    await apiRequestRepository.getRecentUniqueIps(5);
+    await apiRequestRepository.getRecentUniqueIps(5, FIXED_NOW - 1000, FIXED_NOW);
 
     const sql = issuedSql();
     // getAll 发 count + data 两条；getById、getRecentUniqueIps 各一条。
@@ -250,7 +250,7 @@ describe('apiRequestRepository 请求来源读取遵守页面筛选器', () => {
     expect(query.params).toEqual(['1.2.3.4', FIXED_NOW, FIXED_NOW + 1, 'vk-1']);
   });
 
-  it('不传筛选器时口径不变（GET /stats 历史行为）', async () => {
+  it('不传筛选器时仍使用所选时间窗口', async () => {
     await apiRequestRepository.getLastRequest(FIXED_NOW, FIXED_NOW + 1);
     await apiRequestRepository.getRecentUniqueIps(50, FIXED_NOW, FIXED_NOW + 1);
     expect(issuedQueries().every((q) => !q.sql.includes('ar.model = ?'))).toBe(true);
