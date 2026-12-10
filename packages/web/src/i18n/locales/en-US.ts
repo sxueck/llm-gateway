@@ -546,6 +546,10 @@ export default {
       label: 'Upstream WebSocket',
       description: 'Use upstream WebSocket connections for Responses API streaming requests to reduce latency in multi-turn tool calling. Requests fail if the upstream WebSocket connection fails',
     },
+    upstreamWebsocketReuse: {
+      label: 'Reuse upstream WebSocket',
+      description: 'Requires Upstream WebSocket. A streaming Responses request can reuse its session connection when previous_response_id matches the last response.',
+    },
     maxCompletionTokens: {
       label: 'Serving Output Cap',
       description: 'The max completion tokens this relay actually accepts and forwards (serving cap). Surfaced via max_completion_tokens in /v1/models and the X-Max-Completion-Tokens response header; request max_tokens above it are clamped to this value',

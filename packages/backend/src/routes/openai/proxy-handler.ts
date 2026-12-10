@@ -1133,14 +1133,49 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
         );
         const { streamResponsesViaWebSocket } =
           await import("../../services/responses-ws-adapter.js");
-        tokenUsage = await streamResponsesViaWebSocket(
-          protocolConfig,
-          modelResult?.forcedReasoningEffort
-            ? { ...(request.body as object), reasoning: options.reasoning }
-            : request.body,
-          reply,
-          abortController.signal,
-        );
+        const sessionId = protocolConfig.modelAttributes?.upstream_websocket_reuse_enabled === true
+          ? [request.headers["x-session-id"], request.headers["session-id"]].find(
+              (value): value is string => typeof value === "string" &&
+                value.length <= 256 && !value.includes(",") && value.trim().length > 0,
+            )?.trim()
+          : undefined;
+        const reuseScope = sessionId && typeof virtualKey.id === "string" && virtualKey.id && providerId
+          ? { sessionId, virtualKeyId: virtualKey.id, providerId }
+          : undefined;
+        try {
+          tokenUsage = await streamResponsesViaWebSocket(
+            protocolConfig,
+            modelResult?.forcedReasoningEffort
+              ? { ...(request.body as object), reasoning: options.reasoning }
+              : request.body,
+            reply,
+            abortController.signal,
+            { reuseScope, requestId: request.id },
+          );
+        } catch (wsErr: any) {
+          if (
+            wsErr?.wsCloseCode === 1009 &&
+            !reply.raw.headersSent &&
+            !reply.raw.writableEnded &&
+            !abortController.signal.aborted
+          ) {
+            memoryLogger.warn(
+              `Responses API upstream WebSocket closed with 1009 (message too big) before first byte; falling back to HTTP SSE | ${request.id} | model: ${protocolConfig.model} | vk: ${vkDisplay}`,
+              "Proxy",
+            );
+            tokenUsage = await makeStreamHttpRequest(
+              { ...protocolConfig, upstreamTransport: "http_sse" },
+              [],
+              options,
+              reply,
+              input,
+              true,
+              abortController.signal,
+            );
+          } else {
+            throw wsErr;
+          }
+        }
       } else {
         tokenUsage = await makeStreamHttpRequest(
           protocolConfig,

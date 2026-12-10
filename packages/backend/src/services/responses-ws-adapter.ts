@@ -7,9 +7,11 @@ import { StreamTruncatedError, waitForDrain } from '../utils/stream-guards.js';
 import { classifyResponsesFailureStatus } from '../utils/responses-failure-status.js';
 import { isNormalTerminalEventType, isTerminalEvent, serverEventToSseFrame } from './responses-transport/helpers.js';
 import type { ResponsesServerEvent, ResponsesStreamResult } from './responses-transport/types.js';
-import { streamUpstreamWebSocket } from './responses-transport/upstream-ws-adapter.js';
+import { streamUpstreamWebSocket, type UpstreamWsOptions } from './responses-transport/upstream-ws-adapter.js';
 
 const SSE_DRAIN_TIMEOUT_MS = 30_000;
+const SSE_KEEPALIVE_INTERVAL_MS = 15_000;
+const SSE_KEEPALIVE_FRAME = ': ping\n\n';
 
 function classifyTerminalFailure(event: ResponsesServerEvent): StreamTokenUsage['streamFailure'] {
   if (isNormalTerminalEventType(event.type)) return undefined;
@@ -28,6 +30,7 @@ export async function streamResponsesViaWebSocket(
   requestBody: unknown,
   reply: FastifyReply,
   abortSignal: AbortSignal = new AbortController().signal,
+  options?: UpstreamWsOptions & { keepaliveIntervalMs?: number },
 ): Promise<StreamTokenUsage> {
   abortSignal.throwIfAborted();
   if (!requestBody || typeof requestBody !== 'object' || Array.isArray(requestBody)) {
@@ -36,14 +39,33 @@ export async function streamResponsesViaWebSocket(
   const upstreamFailure = new AbortController();
   const drainSignal = AbortSignal.any([abortSignal, upstreamFailure.signal]);
   const stream = streamUpstreamWebSocket(config, { body: requestBody }, abortSignal,
-    (error) => upstreamFailure.abort(error));
+    (error) => upstreamFailure.abort(error), options);
   const streamChunks = new BoundedChunkRecorder();
+  const keepaliveIntervalMs = options?.keepaliveIntervalMs ?? SSE_KEEPALIVE_INTERVAL_MS;
   let streamFailure: StreamTokenUsage['streamFailure'];
   let result: ResponsesStreamResult | undefined;
 
   try {
     for (;;) {
-      const next = await stream.next();
+      let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
+      let next: IteratorResult<ResponsesServerEvent, ResponsesStreamResult>;
+      try {
+        if (reply.raw.headersSent && keepaliveIntervalMs > 0) {
+          keepaliveTimer = setInterval(() => {
+            if (!reply.raw.destroyed && !reply.raw.writableEnded && !reply.raw.writableNeedDrain && !abortSignal.aborted) {
+              try {
+                reply.raw.write(SSE_KEEPALIVE_FRAME);
+              } catch {
+                // Ignore write errors on a closing socket; upstream/abort cleanup handles teardown.
+              }
+            }
+          }, keepaliveIntervalMs);
+          keepaliveTimer.unref?.();
+        }
+        next = await stream.next();
+      } finally {
+        if (keepaliveTimer) clearInterval(keepaliveTimer);
+      }
       if (next.done) {
         result = next.value;
         break;

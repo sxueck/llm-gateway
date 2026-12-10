@@ -7,7 +7,10 @@ import { getModelIdsFromVirtualKey } from '../../utils/virtual-key-models.js';
 import { resolveServingLimits } from '../../utils/serving-limits.js';
 
 // Internal attribute keys that configure upstream transport, never meant for clients.
-const INTERNAL_ATTRIBUTE_KEYS = new Set(['headers', 'timeout', 'maxRetries', 'requestTimeout', 'upstream_websocket_enabled']);
+const INTERNAL_ATTRIBUTE_KEYS = new Set([
+  'headers', 'timeout', 'maxRetries', 'requestTimeout',
+  'upstream_websocket_enabled', 'upstream_websocket_reuse_enabled',
+]);
 
 export function parseModelAttributes(modelAttributes: string | null | undefined): any {
   if (!modelAttributes) {

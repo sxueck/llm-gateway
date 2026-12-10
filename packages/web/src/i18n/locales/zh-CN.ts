@@ -544,6 +544,10 @@ export default {
       label: '上游 WebSocket',
       description: '对 Responses API 流式请求使用上游 WebSocket 连接，可降低多轮工具调用的延迟。连接失败时请求会失败',
     },
+    upstreamWebsocketReuse: {
+      label: '复用上游 WebSocket',
+      description: '须先开启上游 WebSocket。流式 Responses 请求的 previous_response_id 匹配同一会话的上一轮响应时，可复用连接。',
+    },
     maxCompletionTokens: {
       label: '实际输出上限',
       description: '本网关实际接受并转发的最大补全 tokens（serving cap）。下发到 /v1/models 的 max_completion_tokens 字段与响应头 X-Max-Completion-Tokens；请求中的 max_tokens 超出时会被钳制到该值',

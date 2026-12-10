@@ -24,6 +24,7 @@ describe("mergeModelAttributes", () => {
           maxRetries: 2,
           requestTimeout: 30000,
           upstream_websocket_enabled: true,
+          upstream_websocket_reuse_enabled: true,
           max_completion_tokens: 131072,
         }),
       ),

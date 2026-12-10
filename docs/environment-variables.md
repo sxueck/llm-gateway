@@ -111,6 +111,10 @@ Worker 插件的模型名单**不是环境变量**：它保存在 `system_config
 | `JEV_BREAKER_THRESHOLD` | `3` | 打开 Jev 熔断器所需的连续失败次数。 |
 | `JEV_BREAKER_COOLDOWN_MS` | `30000` | Jev 熔断冷却时长，毫秒。 |
 
+## Responses 上游 WebSocket 复用
+
+[Responses 上游 WebSocket 与复用](responses-websocket.md)在 Web 模型管理中配置，保存到 MySQL 的 `models.model_attributes`。
+
 ## 消息压缩与上下文规范化
 
 | 变量                                         | 默认值    | 说明                                                |

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { logApiRequestAsync } from "../../services/api-request-logger.js";
 import { circuitBreaker } from "../../services/circuit-breaker.js";
 import { HttpClientFactory } from "../../services/http-client-factory.js";
+import { memoryLogger } from "../../services/logger.js";
 import { runProxyPipeline } from "../proxy/pipeline.js";
 import { createOpenAIProxyHandler } from "./proxy-handler.js";
 
@@ -88,7 +89,7 @@ function auditMessage(error: Record<string, unknown>) {
   return typeof error.message === "string" && error.message ? error.message : DEFAULT_MESSAGE;
 }
 
-function mockRoute(transport: Transport) {
+function mockRoute(transport: Transport, reuseEnabled?: boolean) {
   vi.mocked(runProxyPipeline).mockResolvedValue({
     ok: true,
     context: {
@@ -108,7 +109,10 @@ function mockRoute(transport: Transport) {
           model: "test-model",
           protocol: "openai",
           ...(transport === "websocket" && { upstreamTransport: "websocket" }),
-          modelAttributes: { responses_empty_retry_limit: 2 },
+          modelAttributes: {
+            responses_empty_retry_limit: 2,
+            ...(reuseEnabled !== undefined && { upstream_websocket_reuse_enabled: reuseEnabled }),
+          },
         },
         path: "/v1/responses",
         vkDisplay: "test-key",
@@ -137,13 +141,18 @@ function upstreamWs(events: unknown[]) {
   });
 }
 
-async function requestResponses() {
+async function requestResponses(options?: { sessionId?: string; previousResponseId?: string; textInput?: boolean }) {
   const app = Fastify();
   try {
     app.post("/v1/responses", createOpenAIProxyHandler());
     return await app.inject({
-      method: "POST", url: "/v1/responses", headers: { authorization: `Bearer ${key}` },
-      payload: { model: "test-model", input: "hi", stream: true },
+      method: "POST", url: "/v1/responses",
+      headers: { authorization: `Bearer ${key}`, ...(options?.sessionId && { "session-id": options.sessionId }) },
+      payload: {
+        model: "test-model", stream: true,
+        input: options && !options.textInput ? [{ role: "user", content: "hi" }] : "hi",
+        ...(options?.previousResponseId && { previous_response_id: options.previousResponseId }),
+      },
     });
   } finally {
     await app.close();
@@ -190,6 +199,63 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const client of wsServer.clients) client.terminate();
   await new Promise<void>((resolve) => wsServer.close(() => resolve()));
+});
+
+test("logs the Responses WS stages once per request, without recording the stream payload", async () => {
+  const info = vi.spyOn(memoryLogger, "info");
+  mockRoute("websocket");
+  upstreamWs([
+    { type: "response.created" },
+    { type: "response.output_text.delta", delta: "sample payload" },
+    { type: "response.output_text.delta", delta: "more text" },
+    { type: "response.completed", response: { id: "r1" } },
+  ]);
+
+  expect((await requestResponses()).statusCode).toBe(200);
+
+  const stages = info.mock.calls.filter(([, module]) => module === "ResponsesWS");
+  expect(stages.map(([message]) => message)).toEqual([
+    "Responses WS start | req-1",
+    "Responses WS open | req-1",
+    "Responses WS first_event | req-1",
+    "Responses WS first_delta | req-1",
+    "Responses WS end | req-1",
+  ]);
+  for (const [, , metadata] of stages) {
+    expect(metadata).toMatchObject({ connection: "new", elapsedMs: expect.any(Number) });
+  }
+  expect(stages[4]?.[2]).toMatchObject({ outcome: "response.completed" });
+  expect(JSON.stringify(stages)).not.toContain("sample payload");
+});
+
+test.each([
+  { enabled: true, sessionId: "test-session", handshakes: 1 },
+  { enabled: false, sessionId: "test-session", handshakes: 2 },
+  { enabled: undefined, sessionId: "test-session", handshakes: 2 },
+  { enabled: true, sessionId: undefined, handshakes: 2 },
+  { enabled: true, sessionId: "test-session", textInput: true, handshakes: 2 },
+])("Responses WS model opt-in: enabled=$enabled session=$sessionId text=$textInput → $handshakes handshake(s)", async ({ enabled, sessionId, textInput, handshakes }) => {
+  const info = vi.spyOn(memoryLogger, "info");
+  mockRoute("websocket", enabled);
+  wsServer.on("connection", (socket) => {
+    wsConnections.push(socket);
+    socket.on("message", (data) => {
+      wsRequests.push(JSON.parse(String(data)));
+      socket.send(JSON.stringify({ type: "response.completed", response: { id: `r${wsRequests.length}` } }));
+    });
+  });
+
+  const first = await requestResponses({ sessionId });
+  const second = await requestResponses({ sessionId, previousResponseId: "r1", textInput });
+  expect(first.statusCode).toBe(200);
+  expect(second.statusCode).toBe(200);
+  expect(dataFrames(second.body)[0]?.response?.id).toBe("r2");
+  expect(wsConnections).toHaveLength(handshakes);
+  expect(wsRequests[1]?.previous_response_id).toBe("r1");
+  const stages = info.mock.calls.filter(([, module]) => module === "ResponsesWS");
+  expect(stages.filter(([message]) => message.startsWith("Responses WS open"))).toHaveLength(handshakes);
+  expect(stages.filter(([message]) => message.startsWith("Responses WS start")).map(([, , metadata]) => metadata?.connection))
+    .toEqual(["new", handshakes === 1 ? "reused" : "new"]);
 });
 
 describe.each(["http_sse", "websocket"] as const)("Responses failure terminal via upstream %s", (transport) => {
@@ -270,5 +336,67 @@ describe("Responses failure terminal — payload handling stays transport-specif
     expect(res.body).toContain("data: [DONE]");
     expect(circuitBreaker.recordFailure).not.toHaveBeenCalled();
     expect(logApiRequestAsync).not.toHaveBeenCalledWith(expect.objectContaining({ status: "error" }));
+  });
+});
+
+describe("WebSocket 1009 fallback to HTTP SSE", () => {
+  test("falls back to HTTP SSE when upstream WebSocket closes with 1009 before first byte", async () => {
+    const info = vi.spyOn(memoryLogger, "info");
+    mockRoute("websocket");
+    wsServer.once("connection", (socket) => {
+      wsConnections.push(socket);
+      socket.once("message", (data) => {
+        wsRequests.push(JSON.parse(String(data)));
+        socket.close(1009, "message too big");
+      });
+    });
+
+    const fallbackEvents = [
+      { type: "response.created", response: { id: "resp_http_fallback", object: "response", status: "in_progress", output: [] } },
+      {
+        type: "response.completed",
+        response: {
+          id: "resp_http_fallback",
+          object: "response",
+          status: "completed",
+          output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok" }] }],
+          usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+        },
+      },
+    ];
+    upstreamSse(fallbackEvents);
+
+    const res = await requestResponses();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/event-stream");
+    expect(dataFrames(res.body)).toEqual(fallbackEvents);
+    expect(res.body).toContain("data: [DONE]");
+    expect(wsRequests).toHaveLength(1);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith("Responses WS end | req-1", "ResponsesWS", expect.objectContaining({
+      connection: "new", outcome: "upstream_error", wsCloseCode: 1009,
+    }));
+    expect(circuitBreaker.recordSuccess).toHaveBeenCalledExactlyOnceWith(BREAKER_KEY);
+    expect(circuitBreaker.recordFailure).not.toHaveBeenCalled();
+  });
+
+  test("does not fall back to HTTP SSE when upstream WebSocket closes with 1009 after first byte", async () => {
+    mockRoute("websocket");
+    wsServer.once("connection", (socket) => {
+      wsConnections.push(socket);
+      socket.once("message", (data) => {
+        wsRequests.push(JSON.parse(String(data)));
+        socket.send(JSON.stringify({ type: "response.created", response: { id: "resp_partial", status: "in_progress", output: [] } }));
+        setTimeout(() => socket.close(1009, "message too big"), 10);
+      });
+    });
+
+    const res = await requestResponses();
+
+    expect(res.statusCode).toBe(200);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(res.body).not.toContain("data: [DONE]");
+    expect(circuitBreaker.recordFailure).toHaveBeenCalledTimes(1);
   });
 });

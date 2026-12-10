@@ -226,6 +226,30 @@ describe("POST /:id/test probe protocol contracts", () => {
   });
 });
 
+describe("PUT /:id Responses WebSocket reuse", () => {
+  it.each([true, false])("persists a model's reuse setting %s and invalidates its cache", async (enabled) => {
+    vi.clearAllMocks();
+    const attributes = { upstream_websocket_enabled: true, upstream_websocket_reuse_enabled: enabled };
+    const original = makeModel();
+    mocks.getById.mockResolvedValueOnce(original).mockResolvedValueOnce(
+      makeModel({ model_attributes: JSON.stringify(attributes) }),
+    );
+    mocks.providerGetById.mockResolvedValue(PROVIDER);
+    const app = await buildApp();
+    try {
+      const response = await app.inject({
+        method: "PUT", url: "/model-1", payload: { modelAttributes: attributes },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(JSON.parse(mocks.update.mock.calls[0][1].model_attributes)).toEqual(attributes);
+      expect(response.json().modelAttributes).toEqual(attributes);
+      expect(mocks.invalidateModel).toHaveBeenCalledExactlyOnceWith("model-1");
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe("POST / modelAttributes create contract", () => {
   beforeEach(() => {
     vi.clearAllMocks();

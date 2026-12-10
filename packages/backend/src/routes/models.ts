@@ -43,6 +43,7 @@ const baseModelAttributesSchema = z.object({
   maxRetries: z.number().optional(),
   requestTimeout: z.number().optional(),
   upstream_websocket_enabled: z.boolean().optional(),
+  upstream_websocket_reuse_enabled: z.boolean().optional(),
 });
 
 export const modelAttributesSchema = baseModelAttributesSchema

@@ -45,6 +45,7 @@ export interface ModelAttributes {
   supports_function_calling?: boolean;
 
   upstream_websocket_enabled?: boolean;
+  upstream_websocket_reuse_enabled?: boolean;
 
   disable_thinking?: boolean;
 

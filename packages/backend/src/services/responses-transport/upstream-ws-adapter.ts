@@ -6,6 +6,8 @@
  * `ResponsesServerEvent`.
  */
 
+import { createHash } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import NodeWebSocket from 'ws';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import type { ProtocolConfig } from '../protocol-adapter.js';
@@ -16,15 +18,29 @@ import type {
 } from '../responses-transport/types.js';
 import { deriveWebSocketUrl } from '../websocket-proxy.js';
 import { upstreamSslConfigService } from '../upstream-ssl-config.js';
+import { memoryLogger } from '../logger.js';
 import { isTerminalEvent } from './helpers.js';
 import { normalizeUsageCounts } from '../../utils/usage-normalizer.js';
 import { StreamIdleTimeoutError, StreamTruncatedError } from '../../utils/stream-guards.js';
 import { getProxyConfigFromEnv, getProxyUrlForTarget } from '../../utils/upstream-proxy.js';
+import { UpstreamWsSessionPool, type ResponsesWsReuseScope } from './upstream-ws-session-pool.js';
 
+const sessionPool = new UpstreamWsSessionPool();
 const WS_CONNECT_TIMEOUT_MS = 30_000;
 const WS_IDLE_TIMEOUT_MS = 300_000;
 const MAX_QUEUE_DEPTH = 2048;
 const MAX_QUEUE_BYTES = 16 * 1024 * 1024;
+const OUTPUT_DELTA_TYPES = new Set([
+  'response.output_text.delta',
+  'response.refusal.delta',
+  'response.function_call_arguments.delta',
+  'response.custom_tool_call_input.delta',
+]);
+
+export interface UpstreamWsOptions {
+  reuseScope?: ResponsesWsReuseScope;
+  requestId?: string;
+}
 
 function resolveWsProxyUrl(wsUrl: string): string | null {
   // getProxyUrlForTarget understands http:/https: only; convert ws:/wss: first.
@@ -35,7 +51,8 @@ function resolveWsProxyUrl(wsUrl: string): string | null {
 function createUpstreamWebSocket(
   wsUrl: string,
   apiKey: string | undefined,
-  skipVerify: boolean
+  skipVerify: boolean,
+  proxyUrl: string | null,
 ): NodeWebSocket {
   const wsOptions: NodeWebSocket.ClientOptions = {
     maxPayload: MAX_QUEUE_BYTES,
@@ -47,11 +64,13 @@ function createUpstreamWebSocket(
   if (skipVerify) {
     (wsOptions as any).rejectUnauthorized = false;
   }
-  const proxyUrl = resolveWsProxyUrl(wsUrl);
   if (proxyUrl) {
     wsOptions.agent = new HttpsProxyAgent(proxyUrl, { rejectUnauthorized: !skipVerify });
   }
-  return new NodeWebSocket(wsUrl, [], wsOptions);
+  const socket = new NodeWebSocket(wsUrl, [], wsOptions);
+  // ws can emit an error after terminate(), when the turn listeners are already removed.
+  socket.on('error', () => {});
+  return socket;
 }
 
 export async function* streamUpstreamWebSocket(
@@ -59,6 +78,7 @@ export async function* streamUpstreamWebSocket(
   request: NormalizedResponsesRequest,
   abortSignal: AbortSignal,
   onUpstreamFailure?: (error: Error) => void,
+  options?: UpstreamWsOptions,
 ): AsyncGenerator<ResponsesServerEvent, ResponsesStreamResult, unknown> {
   abortSignal.throwIfAborted();
   const baseUrl = config.baseUrl;
@@ -81,19 +101,42 @@ export async function* streamUpstreamWebSocket(
 
   const payload = JSON.stringify(createEvent);
   const skipVerify = upstreamSslConfigService.isSkipVerify();
-  const upstreamSocket = createUpstreamWebSocket(wsUrl, apiKey, skipVerify);
+  const proxyUrl = resolveWsProxyUrl(wsUrl);
+  const { reuseScope, requestId } = options ?? {};
+  const poolKey = reuseScope && createHash('sha256').update(JSON.stringify([
+    reuseScope.virtualKeyId, reuseScope.providerId, reuseScope.sessionId,
+    wsUrl, apiKey, createEvent.model, skipVerify, proxyUrl,
+  ])).digest('hex');
+  // CLIProxyAPI expects incremental input arrays on an existing connection.
+  const reusedSocket = poolKey && Array.isArray(createEvent.input)
+    ? sessionPool.take(poolKey, createEvent.previous_response_id)
+    : undefined;
+  const startedAt = Date.now();
+  const connection = reusedSocket ? 'reused' : 'new';
+
+  function logStage(stage: string, details?: Record<string, string | number | undefined>) {
+    if (!requestId) return;
+    memoryLogger.info(`Responses WS ${stage} | ${requestId}`, 'ResponsesWS', {
+      connection, elapsedMs: Date.now() - startedAt, ...details,
+    });
+  }
+
+  const upstreamSocket = reusedSocket ?? createUpstreamWebSocket(wsUrl, apiKey, skipVerify, proxyUrl);
+  logStage('start');
   const timeout = config.modelAttributes?.timeout;
   const idleMs = typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0
     ? timeout : WS_IDLE_TIMEOUT_MS;
 
-  const startedAt = Date.now();
   let tffbMs: number | undefined;
+  let loggedFirstDelta = false;
   let promptTokens = 0;
   let completionTokens = 0;
   let totalTokens = 0;
   let cachedTokens = 0;
   let terminalEventReceived = false;
   let terminalEventType: string | undefined;
+  let reusableResponseId: string | undefined;
+  let drained = false;
   const messageQueue: Array<{ event: ResponsesServerEvent; bytes: number }> = [];
   let queuedBytes = 0;
   let queueResolver: (() => void) | undefined;
@@ -114,7 +157,7 @@ export async function* streamUpstreamWebSocket(
     clearTimeout(idleTimer);
     wakeConsumer();
     if (error) upstreamSocket.terminate();
-    else upstreamSocket.close();
+    else if (!reusableResponseId) upstreamSocket.close();
   }
 
   function failUpstream(error: Error) {
@@ -129,7 +172,7 @@ export async function* streamUpstreamWebSocket(
     idleTimer = setTimeout(() => failUpstream(new StreamIdleTimeoutError(idleMs)), idleMs);
   }
 
-  const connectTimer = setTimeout(() => {
+  const connectTimer = reusedSocket ? undefined : setTimeout(() => {
     failUpstream(Object.assign(new Error('WebSocket connection timeout'), { status: 504 }));
   }, WS_CONNECT_TIMEOUT_MS);
 
@@ -137,17 +180,21 @@ export async function* streamUpstreamWebSocket(
     finish(new DOMException('Request aborted', 'AbortError'));
   }
 
-  upstreamSocket.on('open', () => {
+  function sendRequest() {
     if (finished) return;
+    if (!reusedSocket) logStage('open');
     clearTimeout(connectTimer);
     resetIdleTimer();
     upstreamSocket.send(payload, (err) => {
       if (err) failUpstream(new StreamTruncatedError(`Upstream WebSocket send failed: ${err.message}`));
     });
-  });
+  }
 
-  upstreamSocket.on('message', (data, isBinary) => {
-    if (finished) return;
+  function onMessage(data: NodeWebSocket.RawData, isBinary: boolean) {
+    if (finished) {
+      if (reusableResponseId) upstreamSocket.terminate();
+      return;
+    }
 
     const buffer = Buffer.isBuffer(data) ? data
       : data instanceof ArrayBuffer ? Buffer.from(data) : Buffer.concat(data);
@@ -169,7 +216,14 @@ export async function* streamUpstreamWebSocket(
       return;
     }
 
-    tffbMs ??= Date.now() - startedAt;
+    if (tffbMs === undefined) {
+      tffbMs = Date.now() - startedAt;
+      logStage('first_event');
+    }
+    if (requestId && !loggedFirstDelta && OUTPUT_DELTA_TYPES.has(event.type)) {
+      loggedFirstDelta = true;
+      logStage('first_delta', { eventType: event.type });
+    }
     resetIdleTimer();
     delete event.instructions;
     messageQueue.push({ event, bytes });
@@ -189,25 +243,44 @@ export async function* streamUpstreamWebSocket(
     if (isTerminalEvent(event)) {
       terminalEventReceived = true;
       terminalEventType = event.type;
+      if (poolKey && event.type === 'response.completed') {
+        const id = event.response?.id;
+        if (typeof id === 'string' && id.length > 0) reusableResponseId = id;
+      }
       finish();
     }
-  });
+  }
 
-  upstreamSocket.on('unexpected-response', (_request, response) => {
+  function onUnexpectedResponse(_request: unknown, response: IncomingMessage) {
     const upstreamStatus = response.statusCode;
     const status = upstreamStatus && upstreamStatus >= 400 && upstreamStatus <= 599 ? upstreamStatus : 502;
     failUpstream(Object.assign(new Error(`Upstream WebSocket handshake rejected (HTTP ${upstreamStatus ?? 'unknown'})`), { status }));
     response.destroy();
-  });
-  upstreamSocket.on('error', (err) => {
-    failUpstream(new StreamTruncatedError(`Upstream WebSocket error: ${err.message}`));
-  });
-  upstreamSocket.on('close', () => {
-    failUpstream(new StreamTruncatedError('Upstream WebSocket closed before terminal event'));
-  });
+  }
+  function onSocketError(err: Error) {
+    if (finished && reusableResponseId) upstreamSocket.terminate();
+    else failUpstream(new StreamTruncatedError(`Upstream WebSocket error: ${err.message}`));
+  }
+  function onClose(code: number, reason: Buffer) {
+    const reasonText = Buffer.isBuffer(reason) ? reason.toString('utf-8').trim() : '';
+    const err = new StreamTruncatedError(
+      code === 1009
+        ? `Upstream WebSocket closed with code 1009 (message too big)${reasonText ? `: ${reasonText}` : ''}`
+        : 'Upstream WebSocket closed before terminal event'
+    );
+    (err as any).wsCloseCode = code;
+    if (reasonText) (err as any).wsCloseReason = reasonText;
+    failUpstream(err);
+  }
 
+  upstreamSocket.once('open', sendRequest);
+  upstreamSocket.on('message', onMessage);
+  upstreamSocket.on('unexpected-response', onUnexpectedResponse);
+  upstreamSocket.on('error', onSocketError);
+  upstreamSocket.on('close', onClose);
   abortSignal.addEventListener('abort', onAbort, { once: true });
   try {
+    if (reusedSocket) sendRequest();
     for (;;) {
       // Do not deliver queued frames after the downstream cancelled.
       abortSignal.throwIfAborted();
@@ -223,9 +296,25 @@ export async function* streamUpstreamWebSocket(
         await new Promise<void>((resolve) => { queueResolver = resolve; });
       }
     }
+    drained = true;
   } finally {
+    const turnError = finishError as (Error & { status?: number; wsCloseCode?: number }) | undefined;
     finish(new DOMException('Stream consumer stopped', 'AbortError'));
     abortSignal.removeEventListener('abort', onAbort);
+    upstreamSocket.off('open', sendRequest);
+    upstreamSocket.off('message', onMessage);
+    upstreamSocket.off('unexpected-response', onUnexpectedResponse);
+    upstreamSocket.off('error', onSocketError);
+    upstreamSocket.off('close', onClose);
+    if (poolKey && reusableResponseId) {
+      if (drained && !abortSignal.aborted) sessionPool.keep(poolKey, reusableResponseId, upstreamSocket);
+      else upstreamSocket.terminate();
+    }
+    const outcome = abortSignal.aborted || turnError?.name === 'AbortError' ? 'aborted'
+      : turnError ? 'upstream_error'
+      : !drained ? 'consumer_stopped'
+      : terminalEventType;
+    logStage('end', { outcome, status: turnError?.status, wsCloseCode: turnError?.wsCloseCode });
   }
 
   return {
