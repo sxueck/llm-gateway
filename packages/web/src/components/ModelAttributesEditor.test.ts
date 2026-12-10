@@ -8,19 +8,20 @@ import enUS from '@/i18n/locales/en-US';
 import ModelAttributesEditor from './ModelAttributesEditor.vue';
 
 it.each([
-  ['zh-CN', zhCN, '复用上游 WebSocket'],
-  ['en-US', enUS, 'Reuse upstream WebSocket'],
-] as const)('renders the saved WebSocket reuse switch in %s', async (locale, messages, label) => {
+  ['zh-CN', zhCN, '上游 WebSocket'],
+  ['en-US', enUS, 'Upstream WebSocket'],
+] as const)('renders only the model WebSocket transport switch in %s', async (locale, messages, label) => {
   const app = createSSRApp({
     render: () => h(ModelAttributesEditor, {
-      modelValue: { upstream_websocket_enabled: true, upstream_websocket_reuse_enabled: true },
+      modelValue: { upstream_websocket_enabled: true },
     }),
   });
   app.use(createI18n({ legacy: false, locale, messages: { [locale]: messages } }));
   app.use(PrimeVue, { unstyled: true });
 
   const html = await renderToString(app);
-  const input = html.match(/<input\b[^>]*id="([^"]+-upstream_websocket_reuse_enabled)"[^>]*>/);
+  expect(html).not.toContain('upstream_websocket_reuse_enabled');
+  const input = html.match(/<input\b[^>]*id="([^"]+-upstream_websocket_enabled)"[^>]*>/);
   expect(input?.[0]).toContain('checked');
   expect(html).toMatch(new RegExp(`<label\\b[^>]*for="${input?.[1]}"[^>]*>\\s*${label}`));
 });

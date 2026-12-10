@@ -1,11 +1,9 @@
 # Responses 上游 WebSocket 与复用
 
-在 Web 后台打开 **模型管理 → 编辑模型 → 模型属性配置 → 高级属性**。如果通过虚拟模型路由，请编辑实际承载请求的上游模型。
+1. 在 **模型管理 → 编辑模型 → 模型属性配置 → 高级属性** 中开启 **上游 WebSocket**，让网关对该模型的 Responses 流式请求使用上游 WebSocket。如果通过虚拟模型路由，请编辑实际承载请求的上游模型。
+2. 在 **通用设置 → 接口兼容** 中开启 **复用上游 WebSocket**，让所有已启用上游 WebSocket 的模型复用符合条件的连接。全局开关默认关闭；从模型级开关升级后，在这里重新开启。
 
-1. 开启 **上游 WebSocket**，让网关对该模型的 Responses 流式请求使用上游 WebSocket。
-2. 开启 **复用上游 WebSocket**，允许该模型的 HTTP `POST /v1/responses` 续传请求复用上游连接。此项默认关闭。
-
-保存后配置写入 MySQL 的 `models.model_attributes`，当前网关进程的后续请求使用新配置，无需重启；其他实例的模型配置缓存最多 60 秒后到期。客户端仍然通过 HTTP/SSE 连接网关。
+客户端仍通过 HTTP/SSE 连接网关。全局开关保存在 MySQL 的 `system_config` 中，对当前网关进程的后续请求立即生效，其他实例的复用开关缓存 5 秒后到期。管理员可通过 `GET /api/admin/config/system-settings` 读取 `upstreamWebsocketReuseEnabled`，或通过 `POST` 到同一接口保存布尔值。
 
 ## 客户端续传
 

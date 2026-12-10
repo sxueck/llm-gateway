@@ -136,19 +136,27 @@
         <Column :header="t('virtualKeys.requestLimits')">
           <template #body="{ data }">
             <div class="request-limits">
-              <span class="limit-item">
-                <span class="limit-label">{{ t('virtualKeys.rateLimitShort') }}</span>
-                <span class="limit-value">{{ rateLimitText(data) }}</span>
-              </span>
               <span
-                class="limit-item"
-                :title="concurrencyStats ? t('virtualKeys.concurrencyStatScope') : `${t('virtualKeys.concurrencyUnavailable')} · ${t('virtualKeys.concurrencyStatScope')}`"
+                v-if="!hasRequestLimits(data)"
+                class="limit-unlimited"
+                role="img"
+                :aria-label="unlimitedLimitsLabel"
+                :title="`${unlimitedLimitsLabel} · ${t('virtualKeys.concurrencyShort')} ${concurrencyLimitText(data)} · ${concurrencyTooltip}`"
               >
-                <span class="limit-label">{{ t('virtualKeys.concurrencyShort') }}</span>
-                <span class="limit-value">
-                  <span :class="{ 'limit-label': !concurrencyStats }">{{ concurrencyStats ? concurrencyStats[data.id]?.active ?? 0 : '—' }}</span>/{{ data.maxConcurrency ?? unlimitedLimit }}
-                </span>
+                <InfinityIcon :size="14" aria-hidden="true" />
+                <span aria-hidden="true">/</span>
+                <InfinityIcon :size="14" aria-hidden="true" />
               </span>
+              <div v-else class="limit-values">
+                <span class="limit-item">
+                  <span class="limit-label">{{ t('virtualKeys.rateLimitShort') }}</span>
+                  <span class="limit-value">{{ rateLimitText(data) }}</span>
+                </span>
+                <span class="limit-item" :title="concurrencyTooltip">
+                  <span class="limit-label">{{ t('virtualKeys.concurrencyShort') }}</span>
+                  <span class="limit-value">{{ concurrencyLimitText(data) }}</span>
+                </span>
+              </div>
               <Tag
                 v-if="queuedOf(data) > 0"
                 severity="warn"
@@ -594,7 +602,7 @@ import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import vTooltip from 'primevue/tooltip'
 import { useConfirm } from 'primevue/useconfirm'
-import { Copy, ExternalLink, Gauge, LoaderCircle, Pencil, Plus, RefreshCw, RotateCw, Trash2, X } from 'lucide-vue-next'
+import { Copy, ExternalLink, Gauge, Infinity as InfinityIcon, LoaderCircle, Pencil, Plus, RefreshCw, RotateCw, Trash2, X } from 'lucide-vue-next'
 import { useVirtualKeyStore } from '@/stores/virtual-key'
 import { useModelStore } from '@/stores/model'
 import { useModelOptions } from '@/composables/useModelOptions'
@@ -1329,11 +1337,24 @@ async function refreshConcurrencyStats() {
 }
 
 const unlimitedLimit = '∞'
+const unlimitedLimitsLabel = computed(() => `${t('virtualKeys.requestLimits')}: ${t('virtualKeys.unlimited')}`)
+const concurrencyTooltip = computed(() => concurrencyStats.value
+  ? t('virtualKeys.concurrencyStatScope')
+  : `${t('virtualKeys.concurrencyUnavailable')} · ${t('virtualKeys.concurrencyStatScope')}`)
+
+function hasRequestLimits(row: VirtualKey) {
+  return (row.rateLimit ?? 0) > 0 || row.maxConcurrency != null
+}
 
 function rateLimitText(row: VirtualKey) {
   return (row.rateLimit ?? 0) > 0
     ? t('virtualKeys.rateLimitPerMinShort', { n: row.rateLimit })
     : unlimitedLimit
+}
+
+function concurrencyLimitText(row: VirtualKey) {
+  const active = concurrencyStats.value ? concurrencyStats.value[row.id]?.active ?? 0 : '—'
+  return `${active}/${row.maxConcurrency ?? unlimitedLimit}`
 }
 
 function queuedOf(row: VirtualKey) {
@@ -1414,23 +1435,40 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 4px 8px;
   font-size: 12px;
 }
 
-.limit-item {
+.limit-values {
   display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
+  gap: 8px;
   white-space: nowrap;
+}
+
+.limit-item {
+  display: grid;
+  gap: 1px;
+}
+
+.limit-item + .limit-item {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--color-line);
 }
 
 .limit-label {
   color: var(--color-muted);
+  font-size: 11px;
+}
+
+.limit-unlimited {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .limit-value {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .metrics-notes,

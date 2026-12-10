@@ -544,10 +544,6 @@ export default {
       label: '上游 WebSocket',
       description: '对 Responses API 流式请求使用上游 WebSocket 连接，可降低多轮工具调用的延迟。连接失败时请求会失败',
     },
-    upstreamWebsocketReuse: {
-      label: '复用上游 WebSocket',
-      description: '须先开启上游 WebSocket。流式 Responses 请求的 previous_response_id 匹配同一会话的上一轮响应时，可复用连接。',
-    },
     maxCompletionTokens: {
       label: '实际输出上限',
       description: '本网关实际接受并转发的最大补全 tokens（serving cap）。下发到 /v1/models 的 max_completion_tokens 字段与响应头 X-Max-Completion-Tokens；请求中的 max_tokens 超出时会被钳制到该值',
@@ -1105,6 +1101,8 @@ export default {
     litellmCompatDesc: '开启后可在 RooCode / KiloCode 等工具中选择协议类型，自动复用预设库中的上下文大小和功能支持等配置',
     streamResume: '流式断点续传',
     streamResumeDesc: '上游流式输出意外中断时，自动携带已输出内容向上游发起一次续写请求，将回复补全（仅限纯文本阶段，工具调用阶段不续传）',
+    upstreamWebsocketReuse: '复用上游 WebSocket',
+    upstreamWebsocketReuseDesc: '适用于所有已启用上游 WebSocket 的模型。同一会话的流式 Responses 请求在 previous_response_id 匹配上一轮响应时，可复用连接。',
     litellmCompatEnabled: {
       title: 'LiteLLM 兼容模式已启用',
       content: '已启用 /v1/model/info 端点，返回协议格式的模型信息。可在 Roo Code、Continue 等支持协议的工具中使用，自动获取模型的上下文窗口大小、功能支持等配置',

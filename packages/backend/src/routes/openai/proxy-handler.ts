@@ -25,6 +25,7 @@ import {
 } from "../proxy/http-client.js";
 import { detectImageSizeMismatch } from "../../utils/image-size.js";
 import { requestHeaderForwardingService } from "../../services/request-header-forwarding.js";
+import { responsesWsReuseConfig } from "../../services/responses-ws-reuse-config.js";
 import {
   checkCache,
   checkCacheWithKey,
@@ -1133,13 +1134,12 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
         );
         const { streamResponsesViaWebSocket } =
           await import("../../services/responses-ws-adapter.js");
-        const sessionId = protocolConfig.modelAttributes?.upstream_websocket_reuse_enabled === true
-          ? [request.headers["x-session-id"], request.headers["session-id"]].find(
-              (value): value is string => typeof value === "string" &&
-                value.length <= 256 && !value.includes(",") && value.trim().length > 0,
-            )?.trim()
-          : undefined;
-        const reuseScope = sessionId && typeof virtualKey.id === "string" && virtualKey.id && providerId
+        const sessionId = [request.headers["x-session-id"], request.headers["session-id"]].find(
+          (value): value is string => typeof value === "string" &&
+            value.length <= 256 && !value.includes(",") && value.trim().length > 0,
+        )?.trim();
+        const reuseScope = sessionId && typeof virtualKey.id === "string" && virtualKey.id && providerId &&
+          await responsesWsReuseConfig.isEnabled()
           ? { sessionId, virtualKeyId: virtualKey.id, providerId }
           : undefined;
         try {

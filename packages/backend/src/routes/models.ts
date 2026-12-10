@@ -43,7 +43,6 @@ const baseModelAttributesSchema = z.object({
   maxRetries: z.number().optional(),
   requestTimeout: z.number().optional(),
   upstream_websocket_enabled: z.boolean().optional(),
-  upstream_websocket_reuse_enabled: z.boolean().optional(),
 });
 
 export const modelAttributesSchema = baseModelAttributesSchema
@@ -60,7 +59,11 @@ export const modelAttributesSchema = baseModelAttributesSchema
 function parseModelAttributesSafe(value: string | null | undefined): any {
   if (!value) return null;
   try {
-    return JSON.parse(value);
+    const attributes = JSON.parse(value);
+    if (attributes && typeof attributes === "object") {
+      delete attributes.upstream_websocket_reuse_enabled;
+    }
+    return attributes;
   } catch {
     return null;
   }

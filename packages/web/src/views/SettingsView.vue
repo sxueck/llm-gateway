@@ -72,6 +72,18 @@
               @change="requestToggle($event, streamResumeEnabled, onToggleStreamResume)"
             />
           </div>
+          <div class="setting-row">
+            <div>
+              <label for="setting-upstreamWebsocketReuseEnabled" class="setting-label">{{ $t('settings.upstreamWebsocketReuse') }}</label>
+              <span id="setting-upstreamWebsocketReuseEnabled-description" class="setting-description">{{ $t('settings.upstreamWebsocketReuseDesc') }}</span>
+            </div>
+            <ToggleSwitch
+              input-id="setting-upstreamWebsocketReuseEnabled"
+              :pt="{ input: { 'aria-describedby': 'setting-upstreamWebsocketReuseEnabled-description' } }"
+              :defaultValue="upstreamWebsocketReuseEnabled"
+              @change="requestToggle($event, upstreamWebsocketReuseEnabled, onToggleUpstreamWebsocketReuse)"
+            />
+          </div>
           <div class="setting-field">
             <div>
               <label for="setting-reasoningEffortSuffixes" class="setting-label">{{ $t('settings.reasoningEffortSuffixes') }}</label>
@@ -309,6 +321,7 @@ const allowRegistration = ref(true);
 const corsEnabled = ref(true);
 const litellmCompatEnabled = ref(false);
 const streamResumeEnabled = ref(false);
+const upstreamWebsocketReuseEnabled = ref(false);
 const publicUrl = ref('');
 const publicUrlInput = ref('');
 const trafficAnalysisRegion = ref<string | null>(null);
@@ -397,6 +410,16 @@ async function onToggleStreamResume(val: boolean) {
   try {
     await configApi.updateSystemSettings({ streamResumeEnabled: val });
     streamResumeEnabled.value = val;
+    notify.success(t('messages.operationSuccess'));
+  } catch (e: any) {
+    notify.error(t('messages.operationFailed'));
+  }
+}
+
+async function onToggleUpstreamWebsocketReuse(val: boolean) {
+  try {
+    await configApi.updateSystemSettings({ upstreamWebsocketReuseEnabled: val });
+    upstreamWebsocketReuseEnabled.value = val;
     notify.success(t('messages.operationSuccess'));
   } catch (e: any) {
     notify.error(t('messages.operationFailed'));
@@ -510,6 +533,7 @@ onMounted(async () => {
     corsEnabled.value = s.corsEnabled;
     litellmCompatEnabled.value = s.litellmCompatEnabled;
     streamResumeEnabled.value = s.streamResumeEnabled ?? false;
+    upstreamWebsocketReuseEnabled.value = s.upstreamWebsocketReuseEnabled ?? false;
     publicUrl.value = s.publicUrl;
     publicUrlInput.value = s.publicUrl;
     trafficAnalysisRegion.value = s.trafficAnalysisRegion ?? null;

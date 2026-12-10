@@ -320,6 +320,7 @@ type SystemSettingsResponse = {
   publicUrl: string;
   litellmCompatEnabled: boolean;
   streamResumeEnabled: boolean;
+  upstreamWebsocketReuseEnabled: boolean;
   developerDebugEnabled: boolean;
   developerDebugExpiresAt: number | null;
   dashboardHideRequestSourceCard: boolean;
@@ -354,6 +355,7 @@ type UpdateSystemSettingsRequest = {
   publicUrl?: string;
   litellmCompatEnabled?: boolean;
   streamResumeEnabled?: boolean;
+  upstreamWebsocketReuseEnabled?: boolean;
   developerDebugEnabled?: boolean;
   dashboardHideRequestSourceCard?: boolean;
   forwardClientUserAgent?: boolean;

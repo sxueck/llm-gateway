@@ -91,15 +91,6 @@ export const MODEL_ATTRIBUTE_CONFIGS: AttributeConfig[] = [
     type: 'boolean',
     category: '协议优化',
   },
-  {
-    key: 'upstream_websocket_reuse_enabled',
-    label: '复用上游 WebSocket',
-    labelKey: 'modelAttributes.upstreamWebsocketReuse.label',
-    description: '启用上游 WebSocket 后，允许同一会话用 previous_response_id 续传并复用连接。',
-    descriptionKey: 'modelAttributes.upstreamWebsocketReuse.description',
-    type: 'boolean',
-    category: '协议优化',
-  },
 ];
 
 export const ATTRIBUTE_CATEGORIES = ['服务限制', '协议优化', '成本参数'] as const;

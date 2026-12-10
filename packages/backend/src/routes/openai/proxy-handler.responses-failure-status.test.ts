@@ -6,6 +6,7 @@ import { logApiRequestAsync } from "../../services/api-request-logger.js";
 import { circuitBreaker } from "../../services/circuit-breaker.js";
 import { HttpClientFactory } from "../../services/http-client-factory.js";
 import { memoryLogger } from "../../services/logger.js";
+import { responsesWsReuseConfig } from "../../services/responses-ws-reuse-config.js";
 import { runProxyPipeline } from "../proxy/pipeline.js";
 import { createOpenAIProxyHandler } from "./proxy-handler.js";
 
@@ -89,7 +90,7 @@ function auditMessage(error: Record<string, unknown>) {
   return typeof error.message === "string" && error.message ? error.message : DEFAULT_MESSAGE;
 }
 
-function mockRoute(transport: Transport, reuseEnabled?: boolean) {
+function mockRoute(transport: Transport, legacyReuseEnabled?: boolean, model = "test-model") {
   vi.mocked(runProxyPipeline).mockResolvedValue({
     ok: true,
     context: {
@@ -106,12 +107,12 @@ function mockRoute(transport: Transport, reuseEnabled?: boolean) {
           provider: "test",
           apiKey: "test-key",
           baseUrl: transport === "websocket" ? wsBaseUrl : "https://upstream.test/v1",
-          model: "test-model",
+          model,
           protocol: "openai",
           ...(transport === "websocket" && { upstreamTransport: "websocket" }),
           modelAttributes: {
             responses_empty_retry_limit: 2,
-            ...(reuseEnabled !== undefined && { upstream_websocket_reuse_enabled: reuseEnabled }),
+            ...(legacyReuseEnabled !== undefined && { upstream_websocket_reuse_enabled: legacyReuseEnabled }),
           },
         },
         path: "/v1/responses",
@@ -229,14 +230,18 @@ test("logs the Responses WS stages once per request, without recording the strea
 });
 
 test.each([
-  { enabled: true, sessionId: "test-session", handshakes: 1 },
-  { enabled: false, sessionId: "test-session", handshakes: 2 },
-  { enabled: undefined, sessionId: "test-session", handshakes: 2 },
-  { enabled: true, sessionId: undefined, handshakes: 2 },
-  { enabled: true, sessionId: "test-session", textInput: true, handshakes: 2 },
-])("Responses WS model opt-in: enabled=$enabled session=$sessionId text=$textInput → $handshakes handshake(s)", async ({ enabled, sessionId, textInput, handshakes }) => {
+  { name: "enabled without a legacy flag", enabled: true, handshakes: 1 },
+  { name: "enabled despite a legacy false flag", enabled: true, legacyEnabled: false, handshakes: 1 },
+  { name: "disabled despite a legacy true flag", enabled: false, legacyEnabled: true, handshakes: 2 },
+  { name: "disabled between turns", enabled: true, disableAfterFirst: true, handshakes: 2 },
+  { name: "different upstream model", enabled: true, nextModel: "other-test-model", handshakes: 2 },
+  { name: "no session id", enabled: true, noSession: true, handshakes: 2 },
+  { name: "text input", enabled: true, textInput: true, handshakes: 2 },
+])("global Responses WS reuse: $name → $handshakes handshake(s)", async ({ enabled, legacyEnabled, disableAfterFirst, nextModel, noSession, textInput, handshakes }) => {
   const info = vi.spyOn(memoryLogger, "info");
-  mockRoute("websocket", enabled);
+  const isEnabled = vi.spyOn(responsesWsReuseConfig, "isEnabled").mockResolvedValue(enabled);
+  const sessionId = noSession ? undefined : "test-session";
+  mockRoute("websocket", legacyEnabled);
   wsServer.on("connection", (socket) => {
     wsConnections.push(socket);
     socket.on("message", (data) => {
@@ -246,6 +251,8 @@ test.each([
   });
 
   const first = await requestResponses({ sessionId });
+  if (disableAfterFirst) isEnabled.mockResolvedValue(false);
+  if (nextModel) mockRoute("websocket", legacyEnabled, nextModel);
   const second = await requestResponses({ sessionId, previousResponseId: "r1", textInput });
   expect(first.statusCode).toBe(200);
   expect(second.statusCode).toBe(200);

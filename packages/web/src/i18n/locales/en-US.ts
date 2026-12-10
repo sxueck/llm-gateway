@@ -546,10 +546,6 @@ export default {
       label: 'Upstream WebSocket',
       description: 'Use upstream WebSocket connections for Responses API streaming requests to reduce latency in multi-turn tool calling. Requests fail if the upstream WebSocket connection fails',
     },
-    upstreamWebsocketReuse: {
-      label: 'Reuse upstream WebSocket',
-      description: 'Requires Upstream WebSocket. A streaming Responses request can reuse its session connection when previous_response_id matches the last response.',
-    },
     maxCompletionTokens: {
       label: 'Serving Output Cap',
       description: 'The max completion tokens this relay actually accepts and forwards (serving cap). Surfaced via max_completion_tokens in /v1/models and the X-Max-Completion-Tokens response header; request max_tokens above it are clamped to this value',
@@ -1107,6 +1103,8 @@ export default {
     protocolCompatDesc: 'When enabled, you can select protocol type in tools like RooCode / KiloCode, automatically reusing context size and feature support configurations from the preset library',
     streamResume: 'Stream Resume',
     streamResumeDesc: 'When an upstream stream breaks unexpectedly, automatically send one continuation request carrying the partial output to complete the reply (text phase only; not during tool calls)',
+    upstreamWebsocketReuse: 'Reuse upstream WebSocket',
+    upstreamWebsocketReuseDesc: 'Applies to all models using Upstream WebSocket. A streaming Responses request can reuse its session connection when previous_response_id matches the previous response.',
     litellmCompatEnabled: {
       title: 'Protocol Compatibility Mode Enabled',
       content: 'The /v1/model/info endpoint is enabled, returning model information in protocol format. Can be used in tools that support protocols like Roo Code, Continue, etc., automatically obtaining model context window size, feature support, and other configurations',

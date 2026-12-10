@@ -20,6 +20,7 @@ import { runtimeSystemConfigCache } from "../services/runtime-system-config-cach
 import { threatIpBlocker } from "../services/threat-ip-blocker.js";
 import { requestHeaderForwardingService } from "../services/request-header-forwarding.js";
 import { upstreamSslConfigService } from "../services/upstream-ssl-config.js";
+import { responsesWsReuseConfig } from "../services/responses-ws-reuse-config.js";
 import {
   reasoningEffortSuffixesCache,
   normalizeSuffixes,
@@ -84,6 +85,7 @@ export async function configRoutes(fastify: FastifyInstance) {
     const publicUrlCfg = await systemConfigDb.get("public_url");
     const litellmCompatCfg = await systemConfigDb.get("litellm_compat_enabled");
     const streamResumeCfg = await systemConfigDb.get("stream_resume_enabled");
+    const upstreamWebsocketReuseEnabled = await responsesWsReuseConfig.readSetting();
     const debugEnabledCfg = await systemConfigDb.get("developer_debug_enabled");
     const debugExpiresCfg = await systemConfigDb.get(
       "developer_debug_expires_at",
@@ -123,6 +125,7 @@ export async function configRoutes(fastify: FastifyInstance) {
       streamResumeEnabled: streamResumeCfg
         ? streamResumeCfg.value === "true"
         : false,
+      upstreamWebsocketReuseEnabled,
       developerDebugEnabled: activeDebug,
       developerDebugExpiresAt: activeDebug ? rawExpiresAt : null,
       dashboardHideRequestSourceCard: dashboardHideRequestSourceCardCfg
@@ -193,13 +196,14 @@ export async function configRoutes(fastify: FastifyInstance) {
     }
   });
 
-  fastify.post("/system-settings", async (request) => {
+  fastify.post("/system-settings", async (request, reply) => {
     const {
       allowRegistration,
       corsEnabled,
       publicUrl,
       litellmCompatEnabled,
       streamResumeEnabled,
+      upstreamWebsocketReuseEnabled,
       developerDebugEnabled,
       dashboardHideRequestSourceCard,
       forwardClientUserAgent,
@@ -214,6 +218,7 @@ export async function configRoutes(fastify: FastifyInstance) {
       publicUrl?: string;
       litellmCompatEnabled?: boolean;
       streamResumeEnabled?: boolean;
+      upstreamWebsocketReuseEnabled?: unknown;
       developerDebugEnabled?: boolean;
       dashboardHideRequestSourceCard?: boolean;
       forwardClientUserAgent?: boolean;
@@ -232,6 +237,17 @@ export async function configRoutes(fastify: FastifyInstance) {
       };
       reasoningEffortModelSuffixes?: string[];
     };
+
+    if (upstreamWebsocketReuseEnabled !== undefined && typeof upstreamWebsocketReuseEnabled !== "boolean") {
+      return reply.code(400).send({
+        error: {
+          message: "upstreamWebsocketReuseEnabled 必须是布尔值",
+          type: "invalid_request_error",
+          param: "upstreamWebsocketReuseEnabled",
+          code: "invalid_upstream_websocket_reuse_enabled",
+        },
+      });
+    }
 
     // 全局模型每日 token 额度已由虚拟密钥 × 模型额度取代（issue 39）：不再
     // 读取也不再写入，避免旧管理入口误导；旧 system_config 行保留不动。
@@ -311,6 +327,10 @@ export async function configRoutes(fastify: FastifyInstance) {
           `流式断点续传已更新: ${streamResumeEnabled ? "启用" : "禁用"}`,
           "Config",
         );
+      }
+
+      if (upstreamWebsocketReuseEnabled !== undefined) {
+        await responsesWsReuseConfig.save(upstreamWebsocketReuseEnabled);
       }
 
       // Developer debug mode: 15 minutes temporary window

@@ -84,9 +84,11 @@
 .dashboard-metric__value--warn { color: var(--color-warning); }
 
 .dashboard-metric__detail {
+  overflow: hidden;
   color: var(--color-muted);
   font-size: 12px;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dashboard-metrics {

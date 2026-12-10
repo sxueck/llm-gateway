@@ -142,9 +142,7 @@
             <Skeleton v-if="loading || tokenSummaryLoading" width="4.5rem" height="1.25rem" />
             <span v-else>{{ tokenStats ? formatTokenNumber(tokenStats.totalTokens || 0) : '—' }}</span>
           </dd>
-          <dd v-if="tokenStats" class="dashboard-metric__detail">
-            {{ t('dashboard.input') }} · {{ formatTokenNumber(tokenStats.promptTokens || 0) }} / {{ t('dashboard.output') }} · {{ formatTokenNumber(tokenStats.completionTokens || 0) }}
-          </dd>
+          <dd v-if="tokenDetail" class="dashboard-metric__detail" :title="tokenDetail">{{ tokenDetail }}</dd>
         </dl>
         <dl v-for="metric in secondaryMetrics" :key="metric.key" class="dashboard-metric">
           <dt>
@@ -231,6 +229,11 @@ const statsAllTime = ref<ApiStats | null>(null)
 const isTokenCardFlipped = ref(false)
 const tokenSummaryLoading = ref(false)
 const tokenStats = computed(() => isTokenCardFlipped.value ? statsAllTime.value : stats.value)
+const tokenDetail = computed(() => {
+  const current = tokenStats.value
+  if (!current) return ''
+  return `${t('dashboard.input')} · ${formatTokenNumber(current.promptTokens || 0)} / ${t('dashboard.output')} · ${formatTokenNumber(current.completionTokens || 0)}`
+})
 const trendData = computed(() => detailStats.value?.trend ?? [])
 const agentTotals = ref<CodingAgentTotals | null>(null)
 const codingAgents = ref<CodingAgentSummary[]>([])
