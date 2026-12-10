@@ -142,16 +142,23 @@ function upstreamWs(events: unknown[]) {
   });
 }
 
-async function requestResponses(options?: { sessionId?: string; previousResponseId?: string; textInput?: boolean }) {
+async function requestResponses(options?: {
+  sessionId?: string; previousResponseId?: string; textInput?: boolean;
+  model?: string; replay?: string; input?: unknown[];
+}) {
   const app = Fastify();
   try {
     app.post("/v1/responses", createOpenAIProxyHandler());
     return await app.inject({
       method: "POST", url: "/v1/responses",
-      headers: { authorization: `Bearer ${key}`, ...(options?.sessionId && { "session-id": options.sessionId }) },
+      headers: {
+        authorization: `Bearer ${key}`,
+        ...(options?.sessionId && { "session-id": options.sessionId }),
+        ...(options?.replay && { "x-pi-responses-replay": options.replay }),
+      },
       payload: {
-        model: "test-model", stream: true,
-        input: options && !options.textInput ? [{ role: "user", content: "hi" }] : "hi",
+        model: options?.model ?? "test-model", stream: true,
+        input: options?.input ?? (options && !options.textInput ? [{ role: "user", content: "hi" }] : "hi"),
         ...(options?.previousResponseId && { previous_response_id: options.previousResponseId }),
       },
     });
@@ -263,6 +270,38 @@ test.each([
   expect(stages.filter(([message]) => message.startsWith("Responses WS open"))).toHaveLength(handshakes);
   expect(stages.filter(([message]) => message.startsWith("Responses WS start")).map(([, , metadata]) => metadata?.connection))
     .toEqual(["new", handshakes === 1 ? "reused" : "new"]);
+});
+
+test.each([
+  { name: "opt-in", model: "gpt-6.1-terra", sessionId: "pi-session", replay: "full", enabled: true, reuse: true },
+  { name: "another model", model: "other-model", sessionId: "pi-session", replay: "full", enabled: true },
+  { name: "no marker", model: "gpt-6.1-terra", sessionId: "pi-session", enabled: true },
+  { name: "no session", model: "gpt-6.1-terra", replay: "full", enabled: true },
+  { name: "disabled", model: "gpt-6.1-terra", sessionId: "pi-session", replay: "full", enabled: false },
+])("Pi full replay ingress: $name", async ({ model, sessionId, replay, enabled, reuse }) => {
+  vi.spyOn(responsesWsReuseConfig, "isEnabled").mockResolvedValue(enabled);
+  mockRoute("websocket", undefined, "upstream-model");
+  const assistant = {
+    type: "message", role: "assistant", id: "msg_1", status: "completed",
+    content: [{ type: "output_text", text: "answer", annotations: [] }],
+  };
+  wsServer.on("connection", (socket) => {
+    wsConnections.push(socket);
+    socket.on("message", (data) => {
+      wsRequests.push(JSON.parse(String(data)));
+      socket.send(JSON.stringify({ type: "response.completed", response: { id: `r${wsRequests.length}`, output: [assistant] } }));
+    });
+  });
+
+  const first = { role: "user", content: "first" };
+  const next = { role: "user", content: "next" };
+  const history = [first, assistant, next];
+  expect((await requestResponses({ model, sessionId, replay, input: [first] })).statusCode).toBe(200);
+  expect((await requestResponses({ model, sessionId, replay, input: history })).statusCode).toBe(200);
+  expect(wsConnections).toHaveLength(reuse ? 1 : 2);
+  expect(wsRequests[1]).toMatchObject({ model: "upstream-model", input: reuse ? [next] : history });
+  if (reuse) expect(wsRequests[1].previous_response_id).toBe("r1");
+  else expect(wsRequests[1]).not.toHaveProperty("previous_response_id");
 });
 
 describe.each(["http_sse", "websocket"] as const)("Responses failure terminal via upstream %s", (transport) => {

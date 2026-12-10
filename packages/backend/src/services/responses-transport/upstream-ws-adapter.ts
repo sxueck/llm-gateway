@@ -23,6 +23,7 @@ import { isTerminalEvent } from './helpers.js';
 import { normalizeUsageCounts } from '../../utils/usage-normalizer.js';
 import { StreamIdleTimeoutError, StreamTruncatedError } from '../../utils/stream-guards.js';
 import { getProxyConfigFromEnv, getProxyUrlForTarget } from '../../utils/upstream-proxy.js';
+import { completedReplay, fullReplayRequest, type ReplayBaseline } from './full-replay.js';
 import { UpstreamWsSessionPool, type ResponsesWsReuseScope } from './upstream-ws-session-pool.js';
 
 const sessionPool = new UpstreamWsSessionPool();
@@ -38,6 +39,7 @@ const OUTPUT_DELTA_TYPES = new Set([
 ]);
 
 export interface UpstreamWsOptions {
+  fullReplay?: boolean;
   reuseScope?: ResponsesWsReuseScope;
   requestId?: string;
 }
@@ -99,7 +101,7 @@ export async function* streamUpstreamWebSocket(
   // upstream WebSocket endpoints may not accept this field.
   delete createEvent.background;
 
-  const payload = JSON.stringify(createEvent);
+  const fullPayload = JSON.stringify(createEvent);
   const skipVerify = upstreamSslConfigService.isSkipVerify();
   const proxyUrl = resolveWsProxyUrl(wsUrl);
   const { reuseScope, requestId } = options ?? {};
@@ -107,10 +109,16 @@ export async function* streamUpstreamWebSocket(
     reuseScope.virtualKeyId, reuseScope.providerId, reuseScope.sessionId,
     wsUrl, apiKey, createEvent.model, skipVerify, proxyUrl,
   ])).digest('hex');
-  // CLIProxyAPI expects incremental input arrays on an existing connection.
-  const reusedSocket = poolKey && Array.isArray(createEvent.input)
+  const replay = poolKey && options?.fullReplay ? fullReplayRequest(createEvent) : undefined;
+  const continuation = poolKey && replay ? sessionPool.takeForReplay(poolKey, replay) : undefined;
+  const reusedSocket = continuation?.socket ?? (poolKey && Array.isArray(createEvent.input)
     ? sessionPool.take(poolKey, createEvent.previous_response_id)
-    : undefined;
+    : undefined);
+  // Only trim the wire payload after checking out the exact socket. The original
+  // full input remains available for fallback and for the next turn's baseline.
+  const payload = continuation ? JSON.stringify({
+    ...createEvent, previous_response_id: continuation.responseId, input: createEvent.input.slice(continuation.offset),
+  }) : fullPayload;
   const startedAt = Date.now();
   const connection = reusedSocket ? 'reused' : 'new';
 
@@ -136,6 +144,8 @@ export async function* streamUpstreamWebSocket(
   let terminalEventReceived = false;
   let terminalEventType: string | undefined;
   let reusableResponseId: string | undefined;
+  let baseline: ReplayBaseline | undefined;
+  let retryWithoutContinuation = false;
   let drained = false;
   const messageQueue: Array<{ event: ResponsesServerEvent; bytes: number }> = [];
   let queuedBytes = 0;
@@ -216,9 +226,18 @@ export async function* streamUpstreamWebSocket(
       return;
     }
 
-    if (tffbMs === undefined) {
+    const firstEvent = tffbMs === undefined;
+    if (firstEvent) {
       tffbMs = Date.now() - startedAt;
       logStage('first_event');
+    }
+    // An OPEN socket can outlive the provider's continuation state, including
+    // with store:false. Only retry an explicit rejection before any SSE frame.
+    if (continuation && firstEvent && (event.type === 'error' || event.type === 'response.failed') &&
+        (event.error?.code ?? event.response?.error?.code ?? event.code) === 'previous_response_not_found') {
+      retryWithoutContinuation = true;
+      finish();
+      return;
     }
     if (requestId && !loggedFirstDelta && OUTPUT_DELTA_TYPES.has(event.type)) {
       loggedFirstDelta = true;
@@ -245,7 +264,10 @@ export async function* streamUpstreamWebSocket(
       terminalEventType = event.type;
       if (poolKey && event.type === 'response.completed') {
         const id = event.response?.id;
-        if (typeof id === 'string' && id.length > 0) reusableResponseId = id;
+        if (typeof id === 'string' && id.length > 0) {
+          reusableResponseId = id;
+          if (replay) baseline = completedReplay(replay, event.response);
+        }
       }
       finish();
     }
@@ -307,14 +329,19 @@ export async function* streamUpstreamWebSocket(
     upstreamSocket.off('error', onSocketError);
     upstreamSocket.off('close', onClose);
     if (poolKey && reusableResponseId) {
-      if (drained && !abortSignal.aborted) sessionPool.keep(poolKey, reusableResponseId, upstreamSocket);
+      if (drained && !abortSignal.aborted) sessionPool.keep(poolKey, reusableResponseId, upstreamSocket, baseline);
       else upstreamSocket.terminate();
     }
     const outcome = abortSignal.aborted || turnError?.name === 'AbortError' ? 'aborted'
       : turnError ? 'upstream_error'
       : !drained ? 'consumer_stopped'
+      : retryWithoutContinuation ? 'previous_response_not_found'
       : terminalEventType;
     logStage('end', { outcome, status: turnError?.status, wsCloseCode: turnError?.wsCloseCode });
+  }
+
+  if (retryWithoutContinuation) {
+    return yield* streamUpstreamWebSocket(config, request, abortSignal, onUpstreamFailure, { ...options, fullReplay: false });
   }
 
   return {

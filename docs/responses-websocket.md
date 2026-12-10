@@ -13,7 +13,13 @@
 - 虚拟 Key、会话、上游路由和上一轮响应 ID 均匹配时才复用。连接空闲 60 秒后关闭；每个网关进程最多保留 128 条空闲连接。多实例部署下，同一会话的请求需要命中同一网关进程才能复用。
 - 缺少或未命中续传 ID 时，网关新建连接。如果上游已丢失续传上下文并返回错误，客户端可发送完整历史、不带 `previous_response_id` 重开一轮。
 
-Pi 1.8.0 的 `openai-responses` 每轮发送完整输入，不发 `previous_response_id`，因此不会触发复用。
+### Pi 完整历史试点
+
+安装带试点支持的 `llm-gateway` Pi 插件后，`gateway/gpt-6.1-terra` 的 `openai-responses` 请求带 `x-pi-responses-replay: full`，仍发送完整 `input`；不需要客户端保存续传 ID。未更新的客户端可继续发送原来的请求。
+
+开启上述两个网关开关后，只有上一轮正常完成、同一作用域的空闲连接仍可用、请求配置未变，而且本轮 `input` 的前缀与「上一轮完整 `input` + `response.completed.response.output`」匹配并有新增项时，网关才在该连接上发送上一轮 ID 和新增项。网关在连接池里只保留用于比较的摘要和项数，不保存历史正文。工具结果也可以是新增项。
+
+连接过期、路由或历史改变、上游没有返回可比对的完整输出，都会让试点回到新连接，发送完整输入，不补 `previous_response_id`。若上游在首个事件明确返回 `previous_response_not_found`，网关用完整输入在新连接重试一次；已经转发事件时不重试。客户端显式传 `previous_response_id` 时仍按原有续传规则处理。验证时看第二轮 `Responses WS start` 的 `connection`，不需要开启正文日志。
 
 ## 网关日志
 

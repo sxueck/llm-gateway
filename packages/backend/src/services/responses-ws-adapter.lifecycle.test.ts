@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { FastifyReply } from 'fastify';
 import { streamResponsesViaWebSocket } from './responses-ws-adapter.js';
+import type { UpstreamWsOptions } from './responses-transport/upstream-ws-adapter.js';
 
 function mockReply(onWrite?: (chunk: string) => void) {
   const chunks: string[] = [];
@@ -334,5 +335,352 @@ describe('Responses WebSocket lifecycle', () => {
       .rejects.toMatchObject({ status: 502, wsCloseCode: 1009, wsCloseReason: 'payload too large' });
 
     expect(raw.writeHead).not.toHaveBeenCalled();
+  });
+
+  describe('fullReplay mode (Pi full-history replay)', () => {
+    const replayTools = [
+      {
+        type: 'function',
+        name: 'read_file',
+        description: 'Read a UTF-8 file from the workspace',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string' } },
+          required: ['path'],
+          additionalProperties: false,
+        },
+        strict: true,
+      },
+    ];
+
+    const userTurn1 = {
+      role: 'user',
+      content: [{ type: 'input_text', text: 'What package version are we on?' }],
+    };
+    const assistantTurn1 = {
+      type: 'message',
+      id: 'msg_1',
+      role: 'assistant',
+      status: 'completed',
+      phase: 'final_answer',
+      content: [{ type: 'output_text', text: 'I can inspect package.json for you.', annotations: [] }],
+    };
+    const userTurn2 = {
+      role: 'user',
+      content: [{ type: 'input_text', text: 'Please read package.json now.' }],
+    };
+    const commentaryTurn2 = {
+      type: 'message',
+      id: 'msg_2',
+      role: 'assistant',
+      status: 'completed',
+      phase: 'commentary',
+      content: [{ type: 'output_text', text: 'Reading package.json.', annotations: [] }],
+    };
+    const toolCallTurn2 = {
+      type: 'function_call',
+      id: 'fc_1',
+      call_id: 'call_read_1',
+      name: 'read_file',
+      arguments: '{"path":"package.json"}',
+      status: 'completed',
+    };
+    const toolOutputTurn3 = {
+      type: 'function_call_output',
+      call_id: 'call_read_1',
+      output: '{"name":"llm-gateway","version":"0.2.4"}',
+    };
+    const assistantTurn3 = {
+      type: 'message',
+      id: 'msg_3',
+      role: 'assistant',
+      status: 'completed',
+      phase: 'final_answer',
+      content: [{ type: 'output_text', text: 'The workspace version is 0.2.4.', annotations: [] }],
+    };
+
+    function reverseKeys<T>(value: T): T {
+      if (Array.isArray(value)) return value.map(reverseKeys) as T;
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(
+          Object.entries(value).reverse().map(([key, item]) => [key, reverseKeys(item)]),
+        ) as T;
+      }
+      return value;
+    }
+
+    function replayUpstream(overrides: Partial<ReturnType<typeof config>> = {}) {
+      return { ...config(), model: 'gpt-6.1-terra', ...overrides };
+    }
+
+    function replayBody(input: unknown[], overrides: Record<string, unknown> = {}) {
+      return {
+        model: 'gpt-6.1-terra',
+        instructions: 'You are Pi, a concise coding assistant.',
+        tools: replayTools,
+        input,
+        ...overrides,
+      };
+    }
+
+    function completedEvent(id: string, output: unknown[]) {
+      return {
+        type: 'response.completed',
+        response: { id, status: 'completed', output },
+      };
+    }
+
+    function recordReplayTurns(turnEvents: Array<Record<string, unknown> | Record<string, unknown>[]>) {
+      const handshakes = vi.fn();
+      const requests: Record<string, unknown>[] = [];
+      server.on('connection', (socket) => {
+        handshakes();
+        socket.on('message', (data) => {
+          const index = requests.length;
+          requests.push(JSON.parse(data.toString()));
+          const scripted = turnEvents[index] ?? completedEvent(`resp_${index + 1}`, [assistantTurn3]);
+          const frames = Array.isArray(scripted) ? scripted : [scripted];
+          for (const frame of frames) socket.send(JSON.stringify(frame));
+        });
+      });
+      return { handshakes, requests };
+    }
+
+    async function sendReplayTurn(
+      body: Record<string, unknown>,
+      options: UpstreamWsOptions = { reuseScope, fullReplay: true },
+      upstream = replayUpstream(),
+    ) {
+      const { reply, chunks, raw } = mockReply();
+      await bounded(streamResponsesViaWebSocket(upstream, body, reply, undefined, options));
+      return { chunks, raw };
+    }
+
+    function expectFullFallback(
+      handshakes: ReturnType<typeof vi.fn>,
+      requests: Record<string, unknown>[],
+      expectedBody: Record<string, unknown>,
+    ) {
+      expect(handshakes).toHaveBeenCalledTimes(2);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toEqual({ type: 'response.create', ...expectedBody });
+      expect(requests[1]).not.toHaveProperty('previous_response_id');
+    }
+
+    it('reuses one handshake across 3 Pi-style turns (text output, tool call, then tool output) ignoring replayed object key order', async () => {
+      const { handshakes, requests } = recordReplayTurns([
+        [
+          { type: 'response.created', response: { id: 'resp_1', status: 'in_progress' } },
+          { type: 'response.output_text.delta', delta: 'I can inspect package.json for you.' },
+          { type: 'response.output_item.done', item: assistantTurn1 },
+          completedEvent('resp_1', [assistantTurn1]),
+        ],
+        [
+          { type: 'response.created', response: { id: 'resp_2', status: 'in_progress' } },
+          { type: 'response.output_item.done', item: commentaryTurn2 },
+          { type: 'response.output_item.done', item: toolCallTurn2 },
+          completedEvent('resp_2', [commentaryTurn2, toolCallTurn2]),
+        ],
+        [
+          { type: 'response.created', response: { id: 'resp_3', status: 'in_progress' } },
+          { type: 'response.output_item.done', item: assistantTurn3 },
+          completedEvent('resp_3', [assistantTurn3]),
+        ],
+      ]);
+
+      const reorderedAssistant1 = reverseKeys(assistantTurn1);
+      const reorderedCommentary2 = reverseKeys(commentaryTurn2);
+      const reorderedToolCall2 = reverseKeys(toolCallTurn2);
+      expect(JSON.stringify(reorderedAssistant1)).not.toBe(JSON.stringify(assistantTurn1));
+      expect(JSON.stringify(reorderedToolCall2)).not.toBe(JSON.stringify(toolCallTurn2));
+
+      const turn1Body = replayBody([userTurn1]);
+      const turn2Body = replayBody([reverseKeys(userTurn1), reorderedAssistant1, userTurn2]);
+      const turn3Body = replayBody([
+        userTurn1,
+        reorderedAssistant1,
+        reverseKeys(userTurn2),
+        reorderedCommentary2,
+        reorderedToolCall2,
+        toolOutputTurn3,
+      ]);
+
+      const r1 = await sendReplayTurn(turn1Body);
+      const r2 = await sendReplayTurn(turn2Body);
+      const r3 = await sendReplayTurn(turn3Body);
+
+      expect(handshakes).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(3);
+      expect(requests[0]).toEqual({ type: 'response.create', ...turn1Body });
+      expect(requests[0]).not.toHaveProperty('previous_response_id');
+      expect(requests[1]).toEqual({
+        type: 'response.create',
+        ...replayBody([userTurn2]),
+        previous_response_id: 'resp_1',
+      });
+      expect(requests[2]).toEqual({
+        type: 'response.create',
+        ...replayBody([toolOutputTurn3]),
+        previous_response_id: 'resp_2',
+      });
+      for (const result of [r1, r2, r3]) {
+        expect(result.chunks.join('')).toContain('event: response.completed');
+        expect(result.chunks.join('')).toContain('data: [DONE]');
+        expect(result.raw.writableEnded).toBe(true);
+      }
+    });
+
+    it('replays the unchanged full Pi payload once if the first event rejects the synthesized ID', async () => {
+      const { handshakes, requests } = recordReplayTurns([
+        completedEvent('resp_1', [assistantTurn1]),
+        { type: 'error', code: 'previous_response_not_found' },
+        completedEvent('resp_2', [assistantTurn3]),
+      ]);
+      await sendReplayTurn(replayBody([userTurn1], { store: false }));
+      const full = replayBody([userTurn1, assistantTurn1, userTurn2], { store: false });
+      const { chunks } = await sendReplayTurn(full);
+
+      expect(handshakes).toHaveBeenCalledTimes(2);
+      expect(requests).toHaveLength(3);
+      expect(requests[1]).toMatchObject({ previous_response_id: 'resp_1', input: [userTurn2] });
+      expect(requests[2]).toEqual({ type: 'response.create', ...full });
+      expect(chunks.join('')).toContain('event: response.completed');
+      expect(chunks.join('')).not.toContain('previous_response_not_found');
+    });
+
+    it('does not replay after an upstream event has already been relayed', async () => {
+      const { handshakes, requests } = recordReplayTurns([
+        completedEvent('resp_1', [assistantTurn1]),
+        [{ type: 'response.created' }, { type: 'error', code: 'previous_response_not_found' }],
+      ]);
+      await sendReplayTurn(replayBody([userTurn1]));
+      const { chunks } = await sendReplayTurn(replayBody([userTurn1, assistantTurn1, userTurn2]));
+
+      expect(handshakes).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(2);
+      expect(chunks.join('')).toContain('previous_response_not_found');
+    });
+
+    function recordFallback(firstTerminalEvent: Record<string, unknown> = completedEvent('resp_1', [assistantTurn1])) {
+      return recordReplayTurns([firstTerminalEvent]);
+    }
+
+    it.each([
+      [
+        'edited prior user text',
+        [
+          { role: 'user', content: [{ type: 'input_text', text: 'What package version is installed?' }] },
+          assistantTurn1,
+          userTurn2,
+        ],
+      ],
+      [
+        'edited replayed assistant text',
+        [
+          userTurn1,
+          { ...assistantTurn1, content: [{ type: 'output_text', text: 'Edited response.', annotations: [] }] },
+          userTurn2,
+        ],
+      ],
+      [
+        'changed message phase',
+        [userTurn1, { ...assistantTurn1, phase: 'commentary' }, userTurn2],
+      ],
+      [
+        'omitted message id/status/phase',
+        [userTurn1, { type: 'message', role: 'assistant', content: assistantTurn1.content }, userTurn2],
+      ],
+      [
+        'added extra field on replayed item',
+        [userTurn1, { ...assistantTurn1, extra: 'unexpected' }, userTurn2],
+      ],
+      [
+        'no new suffix items',
+        [userTurn1, assistantTurn1],
+      ],
+    ])('falls back to a fresh handshake with intact full body on history edit (%s)', async (_label, editedInput) => {
+      const { handshakes, requests } = recordFallback();
+      await sendReplayTurn(replayBody([userTurn1]));
+      const turn2Body = replayBody(editedInput);
+      await sendReplayTurn(turn2Body);
+
+      expectFullFallback(handshakes, requests, turn2Body);
+    });
+
+    it('falls back to a fresh handshake when tool call arguments string whitespace changes', async () => {
+      const { handshakes, requests } = recordFallback(completedEvent('resp_1', [commentaryTurn2, toolCallTurn2]));
+      await sendReplayTurn(replayBody([userTurn1]));
+      const turn2Body = replayBody([
+        userTurn1,
+        commentaryTurn2,
+        { ...toolCallTurn2, arguments: '{"path": "package.json"}' },
+        toolOutputTurn3,
+      ]);
+      await sendReplayTurn(turn2Body);
+
+      expectFullFallback(handshakes, requests, turn2Body);
+    });
+
+    it.each([
+      ['instructions', { instructions: 'Different system prompt.' }],
+      ['tools', { tools: [...replayTools, { type: 'function', name: 'list_dir', parameters: { type: 'object', properties: {} } }] }],
+      ['reasoning', { reasoning: { effort: 'high' } }],
+    ])('falls back to a fresh handshake with intact full body when request config %s changes', async (_label, bodyOverrides) => {
+      const { handshakes, requests } = recordFallback();
+      await sendReplayTurn(replayBody([userTurn1]));
+      const turn2Body = replayBody([userTurn1, assistantTurn1, userTurn2], bodyOverrides);
+      await sendReplayTurn(turn2Body);
+
+      expectFullFallback(handshakes, requests, turn2Body);
+    });
+
+    it.each([
+      ['apiKey', () => ({ upstream: replayUpstream({ apiKey: 'other-key' }), options: { reuseScope, fullReplay: true } })],
+      ['model', () => ({ upstream: replayUpstream({ model: 'gpt-6.1-terra-alt' }), options: { reuseScope, fullReplay: true } })],
+      ['baseUrl', () => ({ upstream: replayUpstream({ baseUrl: `${baseUrl}/alt-route` }), options: { reuseScope, fullReplay: true } })],
+      ['virtualKeyId', () => ({ upstream: replayUpstream(), options: { reuseScope: { ...reuseScope, virtualKeyId: 'vk-2' }, fullReplay: true } })],
+      ['providerId', () => ({ upstream: replayUpstream(), options: { reuseScope: { ...reuseScope, providerId: 'provider-2' }, fullReplay: true } })],
+      ['sessionId', () => ({ upstream: replayUpstream(), options: { reuseScope: { ...reuseScope, sessionId: 'session-2' }, fullReplay: true } })],
+    ])('falls back to a fresh handshake with intact full body when route %s changes', async (_label, buildNext) => {
+      const { handshakes, requests } = recordFallback();
+      await sendReplayTurn(replayBody([userTurn1]));
+      const turn2Body = replayBody([userTurn1, assistantTurn1, userTurn2]);
+      const { upstream, options } = buildNext();
+      await sendReplayTurn(turn2Body, options, upstream);
+
+      expectFullFallback(handshakes, requests, { ...turn2Body, model: upstream.model });
+    });
+
+    it.each([
+      ['flag omitted on turn 2', { reuseScope, fullReplay: true }, { reuseScope }],
+      ['flag false on turn 2', { reuseScope, fullReplay: true }, { reuseScope, fullReplay: false }],
+      ['flag omitted on turn 1', { reuseScope }, { reuseScope, fullReplay: true }],
+      ['reuseScope omitted', { fullReplay: true }, { fullReplay: true }],
+    ] as Array<[string, UpstreamWsOptions, UpstreamWsOptions]>)(
+      'falls back to a fresh handshake with intact full body when %s',
+      async (_label, turn1Options, turn2Options) => {
+        const { handshakes, requests } = recordFallback();
+        await sendReplayTurn(replayBody([userTurn1]), turn1Options);
+        const turn2Body = replayBody([userTurn1, assistantTurn1, userTurn2]);
+        await sendReplayTurn(turn2Body, turn2Options);
+
+        expectFullFallback(handshakes, requests, turn2Body);
+      },
+    );
+
+    it.each([
+      ['completed response without output', { type: 'response.completed', response: { id: 'resp_1', status: 'completed' } }],
+      ['completed response with empty output', { type: 'response.completed', response: { id: 'resp_1', status: 'completed', output: [] } }],
+      ['incomplete terminal event', { type: 'response.incomplete', response: { id: 'resp_1', status: 'incomplete', output: [assistantTurn1] } }],
+      ['failed terminal event', { type: 'response.failed', response: { id: 'resp_1', status: 'failed', error: { code: 'server_error', message: 'upstream failed' } } }],
+      ['completed response without id', { type: 'response.completed', response: { status: 'completed', output: [assistantTurn1] } }],
+    ])('falls back to a fresh handshake with intact full body on missing terminal output (%s)', async (_label, firstTerminalEvent) => {
+      const { handshakes, requests } = recordFallback(firstTerminalEvent);
+      await sendReplayTurn(replayBody([userTurn1]));
+      const turn2Body = replayBody([userTurn1, assistantTurn1, userTurn2]);
+      await sendReplayTurn(turn2Body);
+
+      expectFullFallback(handshakes, requests, turn2Body);
+    });
   });
 });

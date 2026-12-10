@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { UpstreamWsSessionPool } from './upstream-ws-session-pool.js';
+import { completedReplay, fullReplayRequest } from './full-replay.js';
 
 function mockSocket() {
   const events = new EventEmitter();
@@ -23,6 +24,20 @@ it('expires an idle connection even if nothing requests it', () => {
   expect(terminate).toHaveBeenCalledOnce();
   expect(events.listenerCount('message')).toBe(0);
   expect(pool.take('session', 'r1')).toBeUndefined();
+});
+
+it('declines an otherwise matching full replay after expiry even before its idle timer fires', () => {
+  vi.useFakeTimers();
+  const pool = new UpstreamWsSessionPool();
+  const { socket, terminate } = mockSocket();
+  const user = { role: 'user', content: 'first' };
+  const output = { type: 'message', role: 'assistant', content: 'answer' };
+  const first = fullReplayRequest({ input: [user] })!;
+  const next = fullReplayRequest({ input: [user, output, { role: 'user', content: 'next' }] })!;
+  pool.keep('session', 'r1', socket, completedReplay(first, { output: [output] }));
+  vi.setSystemTime(Date.now() + 60_000);
+  expect(pool.takeForReplay('session', next)).toBeUndefined();
+  expect(terminate).toHaveBeenCalledOnce();
 });
 
 it('evicts the oldest idle connection at capacity and removes checked-out listeners', () => {

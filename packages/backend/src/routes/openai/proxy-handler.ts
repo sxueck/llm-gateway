@@ -527,8 +527,15 @@ function parseResponseBody(
   }
 }
 
+const piFullReplayRequests = new WeakSet<FastifyRequest>();
+
 export function createOpenAIProxyHandler() {
   return async (request: FastifyRequest, reply: FastifyReply) => {
+    // Routing and retry can replace body.model on the same request.
+    if (request.headers["x-pi-responses-replay"] === "full" &&
+        (request.body as { model?: unknown } | undefined)?.model === "gpt-6.1-terra") {
+      piFullReplayRequests.add(request);
+    }
     const startTime = Date.now();
     let virtualKeyValue: string | undefined;
     let providerId: string | undefined;
@@ -1150,7 +1157,7 @@ export async function handleStreamRequest(ctx: ProxyRequestContext) {
               : request.body,
             reply,
             abortController.signal,
-            { reuseScope, requestId: request.id },
+            { reuseScope, requestId: request.id, fullReplay: piFullReplayRequests.has(request) },
           );
         } catch (wsErr: any) {
           if (
