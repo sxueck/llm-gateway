@@ -19,13 +19,21 @@ export function fullReplayRequest(event: Record<string, unknown>): FullReplay | 
   return { input, configDigest: createHash('sha256').update(JSON.stringify(config)).digest('hex') };
 }
 
-// Pi may serialize the same output item with a different object key order. Never
-// drop fields or normalize string contents (not even whitespace in tool arguments).
+export type ReplayMissReason = 'config_mismatch' | 'not_new_turn' | 'history_mismatch';
+
+// Pi may serialize the same output item with a different object key order and omits
+// empty logprobs / null phase returned on response.completed.response.output.
 function historyDigest(first: unknown[], length: number, output: unknown[] = []): string {
   const hash = createHash('sha256');
   function append(item: unknown) {
-    const json = JSON.stringify(item, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    const json = JSON.stringify(item, (key, value) => {
+      if (key === 'logprobs' && (value === null || (Array.isArray(value) && value.length === 0))) return undefined;
+      if (key === 'phase' && value === null) return undefined;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]));
+      }
+      return value;
+    });
     hash.update(json).update('\n');
   }
   for (let i = 0; i < length; i++) append(first[i]);
@@ -43,11 +51,15 @@ export function completedReplay(request: FullReplay, response: Record<string, un
   };
 }
 
-export function matchesReplay(request: FullReplay, baseline: ReplayBaseline): boolean {
+export function matchReplay(request: FullReplay, baseline: ReplayBaseline): ReplayMissReason | undefined {
+  if (request.configDigest !== baseline.configDigest) return 'config_mismatch';
   const next = request.input[baseline.length];
-  if (request.configDigest !== baseline.configDigest || !next || typeof next !== 'object') return false;
   // An assistant item here can mean the terminal output omitted part of the turn.
-  const newTurn = ('role' in next && next.role === 'user') ||
-    ('type' in next && (next.type === 'function_call_output' || next.type === 'custom_tool_call_output'));
-  return newTurn && historyDigest(request.input, baseline.length) === baseline.historyDigest;
+  const newTurn = !!next && typeof next === 'object' && (
+    ('role' in next && next.role === 'user') ||
+    ('type' in next && (next.type === 'function_call_output' || next.type === 'custom_tool_call_output'))
+  );
+  if (!newTurn) return 'not_new_turn';
+  if (historyDigest(request.input, baseline.length) !== baseline.historyDigest) return 'history_mismatch';
+  return undefined;
 }

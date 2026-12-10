@@ -1,5 +1,9 @@
 import WebSocket from 'ws';
-import { matchesReplay, type FullReplay, type ReplayBaseline } from './full-replay.js';
+import { matchReplay, type FullReplay, type ReplayBaseline, type ReplayMissReason } from './full-replay.js';
+
+export type ReplayTakeResult =
+  | { socket: WebSocket; responseId: string; offset: number }
+  | { reason: 'no_session' | 'no_baseline' | 'expired' | ReplayMissReason };
 
 export interface ResponsesWsReuseScope {
   virtualKeyId: string;
@@ -27,11 +31,14 @@ export class UpstreamWsSessionPool {
     return this.checkout(key, session);
   }
 
-  takeForReplay(key: string, request: FullReplay) {
+  takeForReplay(key: string, request: FullReplay): ReplayTakeResult {
     const session = this.idle.get(key);
-    if (!session?.baseline || !matchesReplay(request, session.baseline)) return;
+    if (!session) return { reason: 'no_session' };
+    if (!session.baseline) return { reason: 'no_baseline' };
+    const miss = matchReplay(request, session.baseline);
+    if (miss) return { reason: miss };
     const socket = this.checkout(key, session);
-    if (!socket) return;
+    if (!socket) return { reason: 'expired' };
     return { socket, responseId: session.responseId, offset: session.baseline.length };
   }
 

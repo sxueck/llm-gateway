@@ -110,7 +110,14 @@ export async function* streamUpstreamWebSocket(
     wsUrl, apiKey, createEvent.model, skipVerify, proxyUrl,
   ])).digest('hex');
   const replay = poolKey && options?.fullReplay ? fullReplayRequest(createEvent) : undefined;
-  const continuation = poolKey && replay ? sessionPool.takeForReplay(poolKey, replay) : undefined;
+  const replayLookup = poolKey && replay ? sessionPool.takeForReplay(poolKey, replay) : undefined;
+  const continuation = replayLookup && 'socket' in replayLookup ? replayLookup : undefined;
+  const replayStatus = !options?.fullReplay ? undefined
+    : !poolKey ? 'no_scope'
+    : !replay ? 'ineligible'
+    : !replayLookup ? undefined
+    : 'socket' in replayLookup ? 'reused'
+    : replayLookup.reason;
   const reusedSocket = continuation?.socket ?? (poolKey && Array.isArray(createEvent.input)
     ? sessionPool.take(poolKey, createEvent.previous_response_id)
     : undefined);
@@ -130,7 +137,10 @@ export async function* streamUpstreamWebSocket(
   }
 
   const upstreamSocket = reusedSocket ?? createUpstreamWebSocket(wsUrl, apiKey, skipVerify, proxyUrl);
-  logStage('start');
+  logStage('start', {
+    ...(replayStatus && { replay: replayStatus }),
+    ...(continuation || createEvent.previous_response_id ? { continuation: continuation ? 'replay' : 'client' } : {}),
+  });
   const timeout = config.modelAttributes?.timeout;
   const idleMs = typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0
     ? timeout : WS_IDLE_TIMEOUT_MS;
@@ -337,7 +347,10 @@ export async function* streamUpstreamWebSocket(
       : !drained ? 'consumer_stopped'
       : retryWithoutContinuation ? 'previous_response_not_found'
       : terminalEventType;
-    logStage('end', { outcome, status: turnError?.status, wsCloseCode: turnError?.wsCloseCode });
+    logStage('end', {
+      outcome, status: turnError?.status, wsCloseCode: turnError?.wsCloseCode,
+      ...(replay && { replayBaseline: baseline ? 'saved' : 'none' }),
+    });
   }
 
   if (retryWithoutContinuation) {

@@ -279,6 +279,7 @@ test.each([
   { name: "no session", model: "gpt-6.1-terra", replay: "full", enabled: true },
   { name: "disabled", model: "gpt-6.1-terra", sessionId: "pi-session", replay: "full", enabled: false },
 ])("Pi full replay ingress: $name", async ({ model, sessionId, replay, enabled, reuse }) => {
+  const info = vi.spyOn(memoryLogger, "info");
   vi.spyOn(responsesWsReuseConfig, "isEnabled").mockResolvedValue(enabled);
   mockRoute("websocket", undefined, "upstream-model");
   const assistant = {
@@ -300,8 +301,14 @@ test.each([
   expect((await requestResponses({ model, sessionId, replay, input: history })).statusCode).toBe(200);
   expect(wsConnections).toHaveLength(reuse ? 1 : 2);
   expect(wsRequests[1]).toMatchObject({ model: "upstream-model", input: reuse ? [next] : history });
-  if (reuse) expect(wsRequests[1].previous_response_id).toBe("r1");
-  else expect(wsRequests[1]).not.toHaveProperty("previous_response_id");
+  if (reuse) {
+    expect(wsRequests[1].previous_response_id).toBe("r1");
+    const starts = info.mock.calls.filter(([msg, mod]) => mod === "ResponsesWS" && String(msg).startsWith("Responses WS start"));
+    expect(starts[0]?.[2]).toMatchObject({ connection: "new", replay: "no_session" });
+    expect(starts[1]?.[2]).toMatchObject({ connection: "reused", replay: "reused", continuation: "replay" });
+  } else {
+    expect(wsRequests[1]).not.toHaveProperty("previous_response_id");
+  }
 });
 
 describe.each(["http_sse", "websocket"] as const)("Responses failure terminal via upstream %s", (transport) => {

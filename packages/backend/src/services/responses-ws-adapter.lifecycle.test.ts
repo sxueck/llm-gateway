@@ -530,6 +530,36 @@ describe('Responses WebSocket lifecycle', () => {
       }
     });
 
+    it('reuses when upstream terminal output includes logprobs: [] and phase: null omitted by Pi on replay', async () => {
+      const upstreamAssistant = {
+        ...assistantTurn1,
+        phase: null,
+        content: [{ type: 'output_text', text: 'I can inspect package.json for you.', annotations: [], logprobs: [] }],
+      };
+      const { handshakes, requests } = recordReplayTurns([
+        completedEvent('resp_1', [upstreamAssistant]),
+        completedEvent('resp_2', [assistantTurn3]),
+      ]);
+
+      await sendReplayTurn(replayBody([userTurn1]));
+      const replayedAssistant = {
+        type: 'message',
+        id: assistantTurn1.id,
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: 'I can inspect package.json for you.', annotations: [] }],
+      };
+      await sendReplayTurn(replayBody([userTurn1, replayedAssistant, userTurn2]));
+
+      expect(handshakes).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toEqual({
+        type: 'response.create',
+        ...replayBody([userTurn2]),
+        previous_response_id: 'resp_1',
+      });
+    });
+
     it('replays the unchanged full Pi payload once if the first event rejects the synthesized ID', async () => {
       const { handshakes, requests } = recordReplayTurns([
         completedEvent('resp_1', [assistantTurn1]),

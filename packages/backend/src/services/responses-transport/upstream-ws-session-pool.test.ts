@@ -36,7 +36,7 @@ it('declines an otherwise matching full replay after expiry even before its idle
   const next = fullReplayRequest({ input: [user, output, { role: 'user', content: 'next' }] })!;
   pool.keep('session', 'r1', socket, completedReplay(first, { output: [output] }));
   vi.setSystemTime(Date.now() + 60_000);
-  expect(pool.takeForReplay('session', next)).toBeUndefined();
+  expect(pool.takeForReplay('session', next)).toEqual({ reason: 'expired' });
   expect(terminate).toHaveBeenCalledOnce();
 });
 
