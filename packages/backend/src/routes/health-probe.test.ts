@@ -1,12 +1,17 @@
 import Fastify from "fastify";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getPoolMock } = vi.hoisted(() => ({
+const { getPoolMock, getGatewayRedisClientMock } = vi.hoisted(() => ({
   getPoolMock: vi.fn(),
+  getGatewayRedisClientMock: vi.fn(),
 }));
 
 vi.mock("../db/index.js", () => ({
   getPool: getPoolMock,
+}));
+
+vi.mock("../services/redis-connection.js", () => ({
+  getGatewayRedisClient: getGatewayRedisClientMock,
 }));
 
 import { healthProbeRoutes, type HealthProbeOptions } from "./health-probe.js";
@@ -18,6 +23,12 @@ async function createProbeApp(options?: HealthProbeOptions) {
 }
 
 describe("healthProbeRoutes", () => {
+  beforeEach(() => {
+    getGatewayRedisClientMock.mockReturnValue({
+      ping: vi.fn().mockResolvedValue("PONG"),
+    });
+  });
+
   afterEach(() => {
     vi.clearAllMocks();
   });
@@ -60,6 +71,10 @@ describe("healthProbeRoutes", () => {
             status: "ok",
             latencyMs: expect.any(Number),
           },
+          redis: {
+            status: "ok",
+            latencyMs: expect.any(Number),
+          },
         },
       });
     } finally {
@@ -86,6 +101,10 @@ describe("healthProbeRoutes", () => {
             status: "error",
             latencyMs: expect.any(Number),
           },
+          redis: {
+            status: "ok",
+            latencyMs: expect.any(Number),
+          },
         },
       });
       expect(res.body).not.toContain("secret-internal-host");
@@ -109,6 +128,10 @@ describe("healthProbeRoutes", () => {
         checks: {
           database: {
             status: "error",
+            latencyMs: expect.any(Number),
+          },
+          redis: {
+            status: "ok",
             latencyMs: expect.any(Number),
           },
         },
@@ -140,6 +163,7 @@ describe("healthProbeRoutes", () => {
         timestamp: expect.any(Number),
         checks: {
           database: { status: "skipped" },
+          redis: { status: "skipped" },
         },
       });
       expect(checkDatabase).toHaveBeenCalledTimes(1);
@@ -172,6 +196,127 @@ describe("healthProbeRoutes", () => {
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
+      await app.close();
+    }
+  });
+
+  it("probes both database and redis and reports ok when both are healthy", async () => {
+    const checkDatabase = vi.fn().mockResolvedValue(undefined);
+    const checkRedis = vi.fn().mockResolvedValue(undefined);
+    const app = await createProbeApp({ checkDatabase, checkRedis });
+
+    try {
+      const res = await app.inject({ method: "GET", url: "/health/ready" });
+      expect(res.statusCode).toBe(200);
+      expect(checkDatabase).toHaveBeenCalledTimes(1);
+      expect(checkRedis).toHaveBeenCalledTimes(1);
+      expect(res.json()).toEqual({
+        status: "ok",
+        timestamp: expect.any(Number),
+        checks: {
+          database: { status: "ok", latencyMs: expect.any(Number) },
+          redis: { status: "ok", latencyMs: expect.any(Number) },
+        },
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("returns 503 when redis fails but the database is healthy, without leaking secrets", async () => {
+    const checkDatabase = vi.fn().mockResolvedValue(undefined);
+    const checkRedis = vi.fn().mockRejectedValue(new Error("NOAUTH redis-internal-secret"));
+    const app = await createProbeApp({ checkDatabase, checkRedis });
+
+    try {
+      const res = await app.inject({ method: "GET", url: "/health/ready" });
+      expect(res.statusCode).toBe(503);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.json()).toEqual({
+        status: "error",
+        timestamp: expect.any(Number),
+        checks: {
+          database: { status: "ok", latencyMs: expect.any(Number) },
+          redis: { status: "error", latencyMs: expect.any(Number) },
+        },
+      });
+      expect(res.body).not.toContain("redis-internal-secret");
+      expect(res.body).not.toContain("NOAUTH");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("returns 503 reporting both failures when database and redis are unhealthy", async () => {
+    const checkDatabase = vi.fn().mockRejectedValue(new Error("db down"));
+    const checkRedis = vi.fn().mockRejectedValue(new Error("redis down"));
+    const app = await createProbeApp({ checkDatabase, checkRedis });
+
+    try {
+      const res = await app.inject({ method: "GET", url: "/health/ready" });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({
+        status: "error",
+        timestamp: expect.any(Number),
+        checks: {
+          database: { status: "error", latencyMs: expect.any(Number) },
+          redis: { status: "error", latencyMs: expect.any(Number) },
+        },
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps /health and /health/live independent of redis", async () => {
+    const checkDatabase = vi.fn().mockResolvedValue(undefined);
+    const checkRedis = vi.fn().mockRejectedValue(new Error("redis down"));
+    const app = await createProbeApp({ checkDatabase, checkRedis });
+
+    try {
+      for (const url of ["/health", "/health/live"]) {
+        const res = await app.inject({ method: "GET", url });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({
+          status: "ok",
+          timestamp: expect.any(Number),
+        });
+      }
+      expect(checkDatabase).not.toHaveBeenCalled();
+      expect(checkRedis).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("skips both probes during graceful shutdown when redis is wired", async () => {
+    let shuttingDown = false;
+    const checkDatabase = vi.fn().mockResolvedValue(undefined);
+    const checkRedis = vi.fn().mockResolvedValue(undefined);
+    const app = await createProbeApp({
+      isShuttingDown: () => shuttingDown,
+      checkDatabase,
+      checkRedis,
+    });
+
+    try {
+      const healthyRes = await app.inject({ method: "GET", url: "/health/ready" });
+      expect(healthyRes.statusCode).toBe(200);
+
+      shuttingDown = true;
+      const shutdownRes = await app.inject({ method: "GET", url: "/health/ready" });
+      expect(shutdownRes.statusCode).toBe(503);
+      expect(shutdownRes.json()).toEqual({
+        status: "shutting_down",
+        timestamp: expect.any(Number),
+        checks: {
+          database: { status: "skipped" },
+          redis: { status: "skipped" },
+        },
+      });
+      expect(checkDatabase).toHaveBeenCalledTimes(1);
+      expect(checkRedis).toHaveBeenCalledTimes(1);
+    } finally {
       await app.close();
     }
   });

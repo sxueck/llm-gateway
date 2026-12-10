@@ -1,0 +1,35 @@
+id: catch-cleanup-masks-error
+valid:
+  - |
+    async function a() {
+      try { await work(); } catch (e) { await cleanup().catch(() => {}); throw e; }
+    }
+  - |
+    async function b() {
+      try { await work(); } catch (e) { try { await cleanup(); } catch {} throw e; }
+    }
+  - |
+    async function c() {
+      try { await work(); } catch (e) { if (retry) { await sleep(); continue; } throw e; }
+    }
+  - |
+    async function d() {
+      try { await work(); } catch (e) { if (fallback) { await runFallback(); } else { throw e; } }
+    }
+  - |
+    async function f() {
+      try { await work(); } catch (e) { await report(e); }
+    }
+invalid:
+  - |
+    async function a() {
+      try { await work(); } catch (e) { await cleanup(); throw e; }
+    }
+  - |
+    async function b() {
+      try { await work(); } catch (e) { if (flag) await cleanup(); throw e; }
+    }
+  - |
+    async function c() {
+      try { await work(); } catch (e) { if (flag) { await cleanup(); } throw e; }
+    }

@@ -18,7 +18,7 @@ export async function startGateway(mysql: {
   user: string;
   password: string;
   database: string;
-}, jevApiUrl: string): Promise<GatewayHandle> {
+}, redisUrl: string, jevApiUrl: string): Promise<GatewayHandle> {
   const entry = path.join(REPO_ROOT, "packages/backend/src/index.ts");
   const tsx = path.join(REPO_ROOT, "node_modules/.bin/tsx");
   const child: ChildProcess = spawn(process.execPath, [tsx, entry], {
@@ -31,6 +31,7 @@ export async function startGateway(mysql: {
       MYSQL_USER: mysql.user,
       MYSQL_PASSWORD: mysql.password,
       MYSQL_DATABASE: mysql.database,
+      REDIS_URL: redisUrl,
       JWT_SECRET,
       LOG_LEVEL: process.env.E2E_GATEWAY_LOG_LEVEL || "warn",
       PUBLIC_URL: `http://127.0.0.1:${GATEWAY_PORT}`,
@@ -62,7 +63,7 @@ export async function startGateway(mysql: {
       throw new Error(`gateway exited early (code ${child.exitCode}):\n${tail(output)}`);
     }
     try {
-      const res = await fetch(`${baseUrl}/health`);
+      const res = await fetch(`${baseUrl}/health/ready`);
       if (res.ok) {
         return { baseUrl, stop: () => stopChild(child, output) };
       }

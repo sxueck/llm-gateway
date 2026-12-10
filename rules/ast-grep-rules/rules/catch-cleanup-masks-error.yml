@@ -1,0 +1,51 @@
+id: catch-cleanup-masks-error
+language: TypeScript
+severity: warning
+message: "unguarded await in catch before rethrow may mask the original error"
+note: |
+  An `await` statement inside a `catch` block that precedes `throw` will
+  replace the original exception if the cleanup promise rejects. Guard it
+  with `.catch(...)` or an inner `try/catch` so the original failure is
+  preserved.
+
+  If replacing the original error is intentional, suppress inline with
+  `// ast-grep-ignore: catch-cleanup-masks-error` (or `// pi-lens-ignore:
+  catch-cleanup-masks-error`) and explain why.
+rule:
+  kind: await_expression
+  not:
+    pattern: await $EXPR.catch($$$)
+  any:
+    - inside:
+        kind: expression_statement
+        precedes:
+          kind: throw_statement
+          stopBy: end
+        inside:
+          kind: statement_block
+          inside:
+            kind: catch_clause
+    - inside:
+        kind: if_statement
+        stopBy:
+          any:
+            - kind: try_statement
+            - kind: arrow_function
+            - kind: function_declaration
+            - kind: function_expression
+            - kind: method_definition
+        not:
+          any:
+            - has:
+                kind: continue_statement
+                stopBy: end
+            - has:
+                kind: return_statement
+                stopBy: end
+        precedes:
+          kind: throw_statement
+          stopBy: end
+        inside:
+          kind: statement_block
+          inside:
+            kind: catch_clause

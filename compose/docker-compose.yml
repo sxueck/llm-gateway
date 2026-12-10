@@ -21,6 +21,20 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    expose:
+      - "6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    networks:
+      - llm-gateway-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   llm-gateway:
     image: ghcr.io/sxueck/llm-gateway:latest
     container_name: llm-gateway
@@ -44,8 +58,8 @@ services:
       - MYSQL_USER=root
       - MYSQL_PASSWORD=${MYSQL_PASSWORD:-your-mysql-password}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-llm_gateway}
-      # 可选：并发趋势存储，容器内须能访问该 Redis 地址
-      - REDIS_URL=${REDIS_URL:-}
+      # Redis：会话绑定与并发趋势共用。默认指向内置 redis 服务，可改用外部实例。
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       # PrimeVue 5 许可 key（运行时注入前端，需按自身合规条件从 https://primeui.dev/licenses 申请）
       - PRIMEVUE_LICENSE=${PRIMEVUE_LICENSE:-}
       # Agent Search / craft-worker（须先完成 docs/docker-deployment.md 中的启用步骤）
@@ -64,6 +78,8 @@ services:
     restart: unless-stopped
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - llm-gateway-network

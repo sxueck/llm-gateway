@@ -3,12 +3,11 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   expertRoutingConfigDb: { getById: vi.fn() },
   expertRoutingLogDb: { create: vi.fn() },
-  expertRoutingSessionBindingDb: {
+  expertBindings: {
     getActiveBinding: vi.fn(),
     createOrSelectBinding: vi.fn(),
     escalateBindingTier: vi.fn(),
     deleteBinding: vi.fn(),
-    cleanupExpired: vi.fn(),
   },
   providerDb: { getById: vi.fn() },
   modelDb: { getById: vi.fn(), getByProviderId: vi.fn() },
@@ -17,18 +16,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../db/index.js", () => ({
   expertRoutingConfigDb: mocks.expertRoutingConfigDb,
   expertRoutingLogDb: mocks.expertRoutingLogDb,
-  expertRoutingSessionBindingDb: mocks.expertRoutingSessionBindingDb,
   providerDb: mocks.providerDb,
   modelDb: mocks.modelDb,
 }));
 vi.mock("./expert-router/jev-client.js", () => ({
   chooseDifficulty: mocks.chooseDifficulty,
 }));
-// resolveBindingScope is a pure helper but lives in the repository module,
-// which transitively loads db connection + env config; mock it hermetically.
-vi.mock("../db/repositories/expert-routing-session-binding.repository.js", () => ({
-  resolveBindingScope: (virtualKeyId: string | undefined) =>
-    virtualKeyId && virtualKeyId.trim() ? virtualKeyId : "__anonymous__",
+vi.mock("./redis-session-binding-store.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./redis-session-binding-store.js")>(),
+  redisSessionBindings: { expert: mocks.expertBindings },
 }));
 vi.mock("./expert-router/preprocess/index.js", () => ({
   SignalBuilder: {
@@ -83,8 +79,8 @@ describe("ExpertRouter difficulty routing", () => {
     mocks.expertRoutingConfigDb.getById.mockResolvedValue({
       id: "routing", enabled: 1, config: JSON.stringify(config()),
     });
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue(null);
-    mocks.expertRoutingSessionBindingDb.createOrSelectBinding.mockResolvedValue({ winner: true, row: {} });
+    mocks.expertBindings.getActiveBinding.mockResolvedValue(null);
+    mocks.expertBindings.createOrSelectBinding.mockResolvedValue({ winner: true, row: {} });
     mocks.providerDb.getById.mockImplementation(async (id: string) => ({ id, name: id }));
     mocks.modelDb.getByProviderId.mockResolvedValue([]);
     mocks.chooseDifficulty.mockResolvedValue(difficulty("high"));
@@ -95,7 +91,7 @@ describe("ExpertRouter difficulty routing", () => {
     expect(result?.expert.id).toBe("review");
     expect(result?.tier).toBe("high");
     expect(result?.routeSource).toBe("jev");
-    expect(mocks.expertRoutingSessionBindingDb.createOrSelectBinding).toHaveBeenCalledWith(
+    expect(mocks.expertBindings.createOrSelectBinding).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "session" }),
       { expertId: "review", routeSource: "jev", difficulty: "high", tier: "high" },
       60, 3600,
@@ -124,7 +120,7 @@ describe("ExpertRouter difficulty routing", () => {
     const result = await new ExpertRouter().route(request("session"), "routing", {});
     expect(result?.expert.id).toBe("fast");
     expect(mocks.expertRoutingLogDb.create.mock.calls[0][0].route_source).toBe("jev");
-    expect(mocks.expertRoutingSessionBindingDb.createOrSelectBinding).toHaveBeenCalledWith(
+    expect(mocks.expertBindings.createOrSelectBinding).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "session" }),
       { expertId: "fast", routeSource: "jev", difficulty: "low", tier: "low" },
       60, 3600,
@@ -173,7 +169,7 @@ describe("ExpertRouter difficulty routing", () => {
   });
 
   test("follows the persisted expert when a concurrent session binding wins", async () => {
-    mocks.expertRoutingSessionBindingDb.createOrSelectBinding.mockResolvedValue({
+    mocks.expertBindings.createOrSelectBinding.mockResolvedValue({
       winner: false, row: { expert_id: "fast" },
     });
     const result = await new ExpertRouter().route(request("session"), "routing", {});
@@ -193,7 +189,7 @@ describe("ExpertRouter difficulty routing", () => {
   });
 
   test("reuses a valid session binding without calling Jev", async () => {
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue({
+    mocks.expertBindings.getActiveBinding.mockResolvedValue({
       expert_id: "review", route_source: "jev",
     });
     const result = await new ExpertRouter().route(request("session"), "routing", {});
@@ -203,7 +199,7 @@ describe("ExpertRouter difficulty routing", () => {
   });
 
   test("tool_result continuation turn with a binding skips classification", async () => {
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue({
+    mocks.expertBindings.getActiveBinding.mockResolvedValue({
       expert_id: "review", route_source: "jev", difficulty: "high" });
     const continuationRequest = {
       body: {
@@ -224,7 +220,7 @@ describe("ExpertRouter difficulty routing", () => {
   });
 
   test("session reuse logs classifier_model=null, verdict_reused and retains the bound difficulty", async () => {
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue({
+    mocks.expertBindings.getActiveBinding.mockResolvedValue({
       expert_id: "review", route_source: "jev", difficulty: "medium",
     });
     await new ExpertRouter().route(request("session"), "routing", {});
@@ -250,8 +246,8 @@ describe("ExpertRouter difficulty routing", () => {
     });
     const result = await new ExpertRouter().route(request("session"), "routing", {});
     expect(result?.expert.id).toBe("review");
-    expect(mocks.expertRoutingSessionBindingDb.getActiveBinding).not.toHaveBeenCalled();
-    expect(mocks.expertRoutingSessionBindingDb.createOrSelectBinding).not.toHaveBeenCalled();
+    expect(mocks.expertBindings.getActiveBinding).not.toHaveBeenCalled();
+    expect(mocks.expertBindings.createOrSelectBinding).not.toHaveBeenCalled();
   });
 
   test("image requests escalate past vision-incapable low-tier candidates", async () => {
@@ -318,7 +314,7 @@ describe("ExpertRouter difficulty routing", () => {
         session_policy: { mode: "escalate_only", idle_ttl_seconds: 60, absolute_ttl_seconds: 3600 },
       })),
     });
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue({
+    mocks.expertBindings.getActiveBinding.mockResolvedValue({
       expert_id: "review", route_source: "jev", difficulty: "high", tier: "high",
     });
     const manualRequest = {
@@ -329,7 +325,7 @@ describe("ExpertRouter difficulty routing", () => {
     // Explicit user intent wins even below the bound tier.
     expect(result?.expert.id).toBe("fast");
     expect(result?.routeSource).toBe("manual");
-    expect(mocks.expertRoutingSessionBindingDb.escalateBindingTier).not.toHaveBeenCalled();
+    expect(mocks.expertBindings.escalateBindingTier).not.toHaveBeenCalled();
   });
 
   test("legacy config without bands is rejected with a migration hint", async () => {
@@ -361,11 +357,11 @@ describe("ExpertRouter escalate_only", () => {
     vi.clearAllMocks();
     mocks.expertRoutingConfigDb.getById.mockResolvedValue({
       id: "routing", enabled: 1, config: JSON.stringify(escalateConfig) });
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue({
+    mocks.expertBindings.getActiveBinding.mockResolvedValue({
       expert_id: "fast", route_source: "jev", difficulty: "low", tier: "low",
     });
-    mocks.expertRoutingSessionBindingDb.createOrSelectBinding.mockResolvedValue({ winner: true, row: {} });
-    mocks.expertRoutingSessionBindingDb.escalateBindingTier.mockResolvedValue(1);
+    mocks.expertBindings.createOrSelectBinding.mockResolvedValue({ winner: true, row: {} });
+    mocks.expertBindings.escalateBindingTier.mockResolvedValue(1);
     mocks.providerDb.getById.mockImplementation(async (id: string) => ({ id, name: id }));
     mocks.modelDb.getByProviderId.mockResolvedValue([]);
     mocks.chooseDifficulty.mockResolvedValue(difficulty("high"));
@@ -376,7 +372,7 @@ describe("ExpertRouter escalate_only", () => {
     expect(result?.expert.id).toBe("review");
     expect(result?.tier).toBe("high");
     expect(result?.routeSource).toBe("jev");
-    expect(mocks.expertRoutingSessionBindingDb.escalateBindingTier).toHaveBeenCalledWith(
+    expect(mocks.expertBindings.escalateBindingTier).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "session" }),
       { expertId: "review", tier: "high", difficulty: "high", routeSource: "jev" },
     );
@@ -388,7 +384,7 @@ describe("ExpertRouter escalate_only", () => {
     // Bound expert (fast/low) stays even though the verdict is also low.
     expect(result?.expert.id).toBe("fast");
     expect(result?.tier).toBe("low");
-    expect(mocks.expertRoutingSessionBindingDb.escalateBindingTier).not.toHaveBeenCalled();
+    expect(mocks.expertBindings.escalateBindingTier).not.toHaveBeenCalled();
     const log = mocks.expertRoutingLogDb.create.mock.calls[0][0];
     expect(log.band).toBe("low");
     expect(log.verdict_reused).toBe(true);
@@ -403,10 +399,10 @@ describe("ExpertRouter escalate_only", () => {
   });
 
   test("first turn of an unbound session classifies and binds normally", async () => {
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue(null);
+    mocks.expertBindings.getActiveBinding.mockResolvedValue(null);
     const result = await new ExpertRouter().route(freshUserTurn as any, "routing", {});
     expect(result?.expert.id).toBe("review");
-    expect(mocks.expertRoutingSessionBindingDb.createOrSelectBinding).toHaveBeenCalledWith(
+    expect(mocks.expertBindings.createOrSelectBinding).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "session" }),
       { expertId: "review", routeSource: "jev", difficulty: "high", tier: "high" },
       60, 3600,
@@ -414,22 +410,22 @@ describe("ExpertRouter escalate_only", () => {
   });
 
   test("v51-bound legacy binding without tier falls back to difficulty mapping", async () => {
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue({
+    mocks.expertBindings.getActiveBinding.mockResolvedValue({
       expert_id: "fast", route_source: "jev", difficulty: "medium", tier: null,
     });
     // medium verdict (== bound medium) keeps the bound expert without escalation.
     mocks.chooseDifficulty.mockResolvedValue(difficulty("medium"));
     const result = await new ExpertRouter().route(freshUserTurn as any, "routing", {});
     expect(result?.expert.id).toBe("fast");
-    expect(mocks.expertRoutingSessionBindingDb.escalateBindingTier).not.toHaveBeenCalled();
+    expect(mocks.expertBindings.escalateBindingTier).not.toHaveBeenCalled();
   });
 });
 
 describe("ExpertRouter PR-2 fail_open terminal chain", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.expertRoutingSessionBindingDb.getActiveBinding.mockResolvedValue(null);
-    mocks.expertRoutingSessionBindingDb.createOrSelectBinding.mockResolvedValue({ winner: true, row: {} });
+    mocks.expertBindings.getActiveBinding.mockResolvedValue(null);
+    mocks.expertBindings.createOrSelectBinding.mockResolvedValue({ winner: true, row: {} });
     mocks.providerDb.getById.mockImplementation(async (id: string) => ({ id, name: id }));
     mocks.modelDb.getByProviderId.mockResolvedValue([]);
     mocks.chooseDifficulty.mockRejectedValue(new Error("jev down"));

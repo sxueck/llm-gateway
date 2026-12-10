@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    env: process.env.REDIS_URL ? {} : { REDIS_URL: 'redis://127.0.0.1:6379/0' },
     include: ['src/**/*.test.ts'],
     coverage: {
       provider: 'v8',

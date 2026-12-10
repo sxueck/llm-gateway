@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { getPool } from "../db/index.js";
 import { memoryLogger } from "../services/logger.js";
+import { getGatewayRedisClient } from "../services/redis-connection.js";
 
 const DEFAULT_DB_TIMEOUT_MS = 2000;
 
@@ -8,6 +9,11 @@ export interface HealthProbeOptions {
   isShuttingDown?: () => boolean;
   checkDatabase?: () => Promise<void>;
   dbTimeoutMs?: number;
+  /**
+   * Redis readiness probe (PING). Defaults to the initialized gateway ioredis
+   * client, which already applies connect/command timeouts.
+   */
+  checkRedis?: () => Promise<void>;
 }
 
 async function defaultCheckDatabase(timeoutMs: number): Promise<void> {
@@ -35,6 +41,10 @@ async function defaultCheckDatabase(timeoutMs: number): Promise<void> {
   }
 }
 
+async function defaultCheckRedis(): Promise<void> {
+  await getGatewayRedisClient().ping();
+}
+
 export async function healthProbeRoutes(
   fastify: FastifyInstance,
   options?: HealthProbeOptions,
@@ -43,28 +53,55 @@ export async function healthProbeRoutes(
   const checkDatabase =
     options?.checkDatabase ?? (() => defaultCheckDatabase(dbTimeoutMs));
 
-  type CheckOutcome = { ok: true; latencyMs: number } | { ok: false; latencyMs: number };
+  const checkRedis = options?.checkRedis ?? defaultCheckRedis;
+
+  type CheckStatus = { ok: true; latencyMs: number } | { ok: false; latencyMs: number };
+  type CheckOutcome = { database: CheckStatus; redis: CheckStatus };
   let inFlightCheck: Promise<CheckOutcome> | null = null;
+
+  const runSingleCheck = async (
+    label: "database" | "redis",
+    check: () => Promise<void>,
+  ): Promise<CheckStatus> => {
+    const startedAt = Date.now();
+    try {
+      await check();
+      return { ok: true, latencyMs: Date.now() - startedAt };
+    } catch (error: unknown) {
+      memoryLogger.warn(
+        `Readiness ${label} check failed: ${error instanceof Error ? error.message : String(error)}`,
+        "Health",
+      );
+      return { ok: false, latencyMs: Date.now() - startedAt };
+    }
+  };
 
   const runReadinessCheck = (): Promise<CheckOutcome> => {
     if (inFlightCheck) return inFlightCheck;
-    const startedAt = Date.now();
     inFlightCheck = (async (): Promise<CheckOutcome> => {
       try {
-        await checkDatabase();
-        return { ok: true, latencyMs: Date.now() - startedAt };
-      } catch (error: unknown) {
-        memoryLogger.warn(
-          `Readiness database check failed: ${error instanceof Error ? error.message : String(error)}`,
-          "Health",
-        );
-        return { ok: false, latencyMs: Date.now() - startedAt };
+        // Both dependencies are probed in parallel; each failure is contained
+        // so one dependency never hides the other's status.
+        const [database, redis] = await Promise.all([
+          runSingleCheck("database", checkDatabase),
+          runSingleCheck("redis", checkRedis),
+        ]);
+        return { database, redis };
       } finally {
         inFlightCheck = null;
       }
     })();
     return inFlightCheck;
   };
+
+  const toChecksPayload = (result: CheckOutcome) => ({
+    database: result.database.ok
+      ? { status: "ok", latencyMs: result.database.latencyMs }
+      : { status: "error", latencyMs: result.database.latencyMs },
+    redis: result.redis.ok
+      ? { status: "ok", latencyMs: result.redis.latencyMs }
+      : { status: "error", latencyMs: result.redis.latencyMs },
+  });
 
   const handleLiveness = async (_request: unknown, reply: FastifyReply) => {
     return reply
@@ -88,27 +125,26 @@ export async function healthProbeRoutes(
         timestamp: Date.now(),
         checks: {
           database: { status: "skipped" },
+          redis: { status: "skipped" },
         },
       });
     }
 
     const result = await runReadinessCheck();
-    if (result.ok) {
+    const healthy = result.database.ok && result.redis.ok;
+
+    if (healthy) {
       return reply.code(200).send({
         status: "ok",
         timestamp: Date.now(),
-        checks: {
-          database: { status: "ok", latencyMs: result.latencyMs },
-        },
+        checks: toChecksPayload(result),
       });
     }
 
     return reply.code(503).send({
       status: "error",
       timestamp: Date.now(),
-      checks: {
-        database: { status: "error", latencyMs: result.latencyMs },
-      },
+      checks: toChecksPayload(result),
     });
   });
 }

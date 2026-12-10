@@ -1,9 +1,5 @@
 import { getDatabase } from "../db/connection.js";
-import {
-  contextNormalizationDb,
-  expertRoutingSessionBindingDb,
-  systemConfigDb,
-} from "../db/index.js";
+import { contextSwitchEventDb, systemConfigDb } from "../db/index.js";
 import { memoryLogger } from "./logger.js";
 
 export const DB_MAINTENANCE_SETTINGS_KEY = "db_maintenance_settings";
@@ -15,17 +11,11 @@ const AGE_PURGE_TARGETS: Record<string, string> = {
   expert_routing_logs: "created_at",
   expert_routing_training_records: "created_at",
   circuit_breaker_events: "triggered_at",
-  // 统计/截止时间按 created_at；删除走 contextNormalizationDb 的批量清理。
+  // 统计/截止时间按 created_at；删除走 contextSwitchEventDb 的批量清理。
   context_switch_events: "created_at",
 };
 
-/** 会话绑定类表：idle/absolute 任一过期即失效，复用各自仓库的批量清理。 */
-const EXPIRED_PURGE_TARGETS = [
-  "expert_routing_session_bindings",
-  "session_context_bindings",
-] as const;
-
-export type PurgeMode = "age" | "expired";
+export type PurgeMode = "age";
 
 export interface TableSizeInfo {
   table: string;
@@ -73,14 +63,11 @@ const PURGE_BATCH_SIZE = 2000;
 const PURGE_MAX_BATCHES = 50;
 
 export function listPurgeTargets(): string[] {
-  return [...Object.keys(AGE_PURGE_TARGETS), ...EXPIRED_PURGE_TARGETS];
+  return Object.keys(AGE_PURGE_TARGETS);
 }
 
 export function isValidPurgeTarget(table: string): boolean {
-  return (
-    table in AGE_PURGE_TARGETS ||
-    (EXPIRED_PURGE_TARGETS as readonly string[]).includes(table)
-  );
+  return table in AGE_PURGE_TARGETS;
 }
 
 export function normalizeSettings(raw: unknown): MaintenanceSettings {
@@ -171,20 +158,6 @@ async function countAgePurgeable(table: string, timeColumn: string, cutoff: numb
   }
 }
 
-async function countExpiredBindings(table: string, now: number): Promise<number> {
-  const pool = getDatabase();
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.query(
-      `SELECT COUNT(*) AS total FROM ?? WHERE idle_expires_at <= ? OR absolute_expires_at <= ?`,
-      [table, now, now],
-    );
-    return Number((rows as Array<Record<string, unknown>>)[0]?.total) || 0;
-  } finally {
-    conn.release();
-  }
-}
-
 /** 生成清理计划（只读统计，不删除）。 */
 export async function buildPurgePlans(
   targets: string[],
@@ -196,14 +169,9 @@ export async function buildPurgePlans(
     if (!isValidPurgeTarget(table)) {
       throw new Error(`unknown purge target: ${table}`);
     }
-    if (table in AGE_PURGE_TARGETS) {
-      const cutoffAt = resolveCutoff(table, settings, now);
-      const estimatedRows = await countAgePurgeable(table, AGE_PURGE_TARGETS[table], cutoffAt);
-      plans.push({ table, mode: "age", cutoffAt, estimatedRows });
-    } else {
-      const estimatedRows = await countExpiredBindings(table, now);
-      plans.push({ table, mode: "expired", cutoffAt: now, estimatedRows });
-    }
+    const cutoffAt = resolveCutoff(table, settings, now);
+    const estimatedRows = await countAgePurgeable(table, AGE_PURGE_TARGETS[table], cutoffAt);
+    plans.push({ table, mode: "age", cutoffAt, estimatedRows });
   }
   return plans;
 }
@@ -237,21 +205,6 @@ async function purgeAgeTarget(
   }
 }
 
-async function purgeExpiredTarget(table: string, now: number, batchSize: number): Promise<PurgeResult> {
-  let deleted = 0;
-  let batches = 0;
-  while (batches < PURGE_MAX_BATCHES) {
-    const affected =
-      table === "expert_routing_session_bindings"
-        ? await expertRoutingSessionBindingDb.cleanupExpired(now, batchSize)
-        : await contextNormalizationDb.cleanupExpiredBindings(now, batchSize);
-    deleted += affected;
-    batches += 1;
-    if (affected < batchSize) break;
-  }
-  return { table, deleted, batches };
-}
-
 async function purgeSwitchEvents(
   cutoff: number,
   now: number,
@@ -260,7 +213,7 @@ async function purgeSwitchEvents(
   let deleted = 0;
   let batches = 0;
   while (batches < PURGE_MAX_BATCHES) {
-    const affected = await contextNormalizationDb.cleanupOldSwitchEvents(
+    const affected = await contextSwitchEventDb.cleanupOldSwitchEvents(
       now,
       now - cutoff,
       batchSize,
@@ -286,8 +239,6 @@ export async function runPurge(
       results.push(
         await purgeAgeTarget(table, AGE_PURGE_TARGETS[table], resolveCutoff(table, settings, now), batchSize),
       );
-    } else if ((EXPIRED_PURGE_TARGETS as readonly string[]).includes(table)) {
-      results.push(await purgeExpiredTarget(table, now, batchSize));
     } else {
       throw new Error(`unknown purge target: ${table}`);
     }

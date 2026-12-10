@@ -5,6 +5,7 @@
 - Node.js 24.22.1 或更新版本
 - Bun（仓库镜像使用 1.3.5）
 - MySQL 8.x
+- Redis 7.x（必填；会话绑定与并发趋势都使用 Redis，网关启动时需要连接）
 
 ## 本地开发
 
@@ -20,6 +21,7 @@ cp .env.example .env
 在 MySQL 中创建数据库，为连接用户授予该数据库的访问权限。编辑 `.env`：
 
 - 将 `MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE` 设为实际连接参数。
+- 将 `REDIS_URL` 设为可访问的 Redis 地址，例如 `redis://127.0.0.1:6379/0`。缺少 `REDIS_URL` 时网关拒绝启动；Redis 暂时不可用时 `/health/ready` 返回 `503`。ACL 权限见 [Redis 会话绑定](redis-session-bindings.md)。
 - 为 `JWT_SECRET` 设置至少 32 个字符的随机值。
 
 ```bash

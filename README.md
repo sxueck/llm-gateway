@@ -21,7 +21,7 @@ Vue 3 控制台通过 `/api` 管理配置，Fastify 网关通过 `/v1` 接收模
 
 ## 快速开始
 
-使用 Docker Compose 启动网关和 MySQL：
+使用 Docker Compose 启动网关、MySQL 和 Redis：
 
 ```bash
 git clone https://github.com/sxueck/llm-gateway.git
@@ -29,17 +29,18 @@ cd llm-gateway/compose
 cp .env.example .env
 ```
 
-编辑 `.env`，为 `JWT_SECRET` 设置至少 32 个字符的随机值，设置 `MYSQL_PASSWORD`，并添加 `PUBLIC_URL`（本机使用 `http://localhost:13030`，服务器使用实际访问地址）。
+编辑 `.env`，为 `JWT_SECRET` 设置至少 32 个字符的随机值，设置 `MYSQL_PASSWORD`，并添加 `PUBLIC_URL`（本机使用 `http://localhost:13030`，服务器使用实际访问地址）。`REDIS_URL` 默认指向 Compose 内置的 Redis 服务，无需修改；仅当改用外部 Redis 时才在 `.env` 中设置。
 
 > **PrimeVue 5 许可说明**：Web 控制台使用 PrimeVue 5（遵循 PrimeUI 许可协议）。为避免在开源仓库和公开 Docker 镜像中暴露或转授个人密钥，公开镜像**不包含** PrimeVue 许可 key。请根据自身或组织的使用条件前往 [PrimeUI Licenses](https://primeui.dev/licenses) 自行申请免费的社区版或商业版 key，并写入 `.env` 的 `PRIMEVUE_LICENSE` 中：
 > - 该变量通过后端运行时注入前端，续期时更新 `compose/.env`，在 `compose/` 目录执行 `docker compose up -d` 以重建配置已变更的容器；无需重建镜像。仅执行 `docker compose restart` 不会加载新的环境变量；
 > - 若暂不配置，控制台页面会显示 PrimeUI 许可提示横幅，但不影响 `/v1` 网关 API 服务本身。
 
 ```bash
-docker compose up -d
+docker compose up -d mysql redis llm-gateway
+docker compose exec -T redis redis-cli ping
 ```
 
-打开 <http://localhost:13030> 注册第一个账号，该账号自动获得管理员权限。
+Redis 就绪后应返回 `PONG`。打开 <http://localhost:13030> 注册第一个账号，该账号自动获得管理员权限。
 
 其他指南：[源码运行与构建](docs/source-installation.md) · [Agent Search 首次使用配置](docs/docker-deployment.md#启用-agent-search-craft-worker) · [CI 代码审计](docs/ci-review.md)
 

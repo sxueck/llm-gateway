@@ -20,17 +20,13 @@ const connectionMock = vi.hoisted(() => {
 vi.mock("../db/connection.js", () => ({ getDatabase: connectionMock.getDatabase }));
 
 const repoMock = vi.hoisted(() => ({
-  cleanupExpired: vi.fn(async (): Promise<number> => 0),
-  cleanupExpiredBindings: vi.fn(async (): Promise<number> => 0),
   cleanupOldSwitchEvents: vi.fn(async (): Promise<number> => 0),
   configGet: vi.fn(async (): Promise<any> => undefined),
   configSet: vi.fn(async (): Promise<void> => {}),
 }));
 
 vi.mock("../db/index.js", () => ({
-  expertRoutingSessionBindingDb: { cleanupExpired: repoMock.cleanupExpired },
-  contextNormalizationDb: {
-    cleanupExpiredBindings: repoMock.cleanupExpiredBindings,
+  contextSwitchEventDb: {
     cleanupOldSwitchEvents: repoMock.cleanupOldSwitchEvents,
   },
   systemConfigDb: { get: repoMock.configGet, set: repoMock.configSet },
@@ -38,7 +34,10 @@ vi.mock("../db/index.js", () => ({
 
 import {
   DEFAULT_RETENTION_DAYS,
+  buildPurgePlans,
   getMaintenanceSettings,
+  isValidPurgeTarget,
+  listPurgeTargets,
   optimizeTables,
   runPurge,
   saveMaintenanceSettings,
@@ -52,6 +51,51 @@ function mockSelect(rows: any[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("purge targets", () => {
+  test("lists only age-based targets (bindings expire via Redis TTL)", () => {
+    const targets = listPurgeTargets();
+    expect(targets).toEqual([
+      "api_requests",
+      "expert_routing_logs",
+      "expert_routing_training_records",
+      "circuit_breaker_events",
+      "context_switch_events",
+    ]);
+    expect(targets).not.toContain("expert_routing_session_bindings");
+    expect(targets).not.toContain("session_context_bindings");
+  });
+
+  test("rejects legacy binding targets", () => {
+    expect(isValidPurgeTarget("expert_routing_session_bindings")).toBe(false);
+    expect(isValidPurgeTarget("session_context_bindings")).toBe(false);
+    expect(isValidPurgeTarget("api_requests")).toBe(true);
+  });
+});
+
+describe("buildPurgePlans", () => {
+  test("builds age plans with cutoff estimates", async () => {
+    mockSelect([{ total: 12 }]);
+    const plans = await buildPurgePlans(["api_requests"], { retentionDays: { api_requests: 7 } }, NOW);
+    const cutoffAt = NOW - 7 * 24 * 60 * 60 * 1000;
+    expect(plans).toEqual([
+      { table: "api_requests", mode: "age", cutoffAt, estimatedRows: 12 },
+    ]);
+    const queries = connectionMock.currentConnection().query.mock.calls as [string, any[]][];
+    expect(queries[0][0]).toContain("COUNT(*)");
+    expect(queries[0][1]).toEqual(["api_requests", "created_at", cutoffAt]);
+  });
+
+  test("rejects legacy binding targets", async () => {
+    mockSelect([{ total: 0 }]);
+    await expect(
+      buildPurgePlans(["session_context_bindings"], { retentionDays: {} }, NOW),
+    ).rejects.toThrow(/unknown purge target/);
+    await expect(
+      buildPurgePlans(["expert_routing_session_bindings"], { retentionDays: {} }, NOW),
+    ).rejects.toThrow(/unknown purge target/);
+  });
 });
 
 describe("runPurge", () => {
@@ -74,19 +118,20 @@ describe("runPurge", () => {
     ]);
   });
 
-  test("delegates expired bindings to the repository batch cleanup", async () => {
-    repoMock.cleanupExpired.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
-    const results = await runPurge(["expert_routing_session_bindings"], { retentionDays: {} }, 2, NOW);
-    expect(results).toEqual([{ table: "expert_routing_session_bindings", deleted: 3, batches: 2 }]);
-    expect(repoMock.cleanupExpired).toHaveBeenNthCalledWith(1, NOW, 2);
-    expect(repoMock.cleanupExpired).toHaveBeenNthCalledWith(2, NOW, 2);
-  });
-
   test("purges switch events through the repository with a retention window", async () => {
     repoMock.cleanupOldSwitchEvents.mockResolvedValue(0);
     const results = await runPurge(["context_switch_events"], { retentionDays: { context_switch_events: 30 } }, 5, NOW);
     expect(results).toEqual([{ table: "context_switch_events", deleted: 0, batches: 1 }]);
     expect(repoMock.cleanupOldSwitchEvents).toHaveBeenCalledWith(NOW, 30 * 24 * 60 * 60 * 1000, 5);
+  });
+
+  test("rejects legacy binding targets", async () => {
+    await expect(
+      runPurge(["expert_routing_session_bindings"], { retentionDays: {} }, 10, NOW),
+    ).rejects.toThrow(/unknown purge target/);
+    await expect(
+      runPurge(["session_context_bindings"], { retentionDays: {} }, 10, NOW),
+    ).rejects.toThrow(/unknown purge target/);
   });
 
   test("rejects unknown targets", async () => {

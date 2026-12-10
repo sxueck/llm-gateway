@@ -1,8 +1,11 @@
-// 校验：视图里用到的 i18n key 在两个 locale 文件里都存在（含动态命名空间展开）。
+// 校验：视图里用到的 i18n key 在两个 locale 文件里都存在（含动态命名空间展开）、双语 key 对等，并统计未使用 key。
 const fs = require('fs');
 const path = require('path');
 
 const root = process.cwd();
+const args = new Set(process.argv.slice(2));
+const showUnused = args.has('--unused');
+const strictUnused = args.has('--strict-unused');
 const locales = {};
 for (const name of ['zh-CN', 'en-US']) {
   const src = fs
@@ -13,87 +16,42 @@ for (const name of ['zh-CN', 'en-US']) {
   locales[name] = require(tmp);
 }
 
-const files = [
-  'src/App.vue',
-  'src/views/PlaygroundView.vue',
-  'src/components/AgentMetricsPanel.vue',
-  'src/views/OperationsMonitoringView.vue',
-  'src/components/PageHeader.vue',
-  'src/layouts/MainLayout.vue',
-  'src/components/CommandPalette.vue',
-  'src/components/LanguageSwitcher.vue',
-  'src/composables/useNavigation.ts',
-  'src/components/AlertCenter.vue',
-  'src/views/CostAnalysisView.vue',
-  'src/components/VirtualKeyQuotaModal.vue',
-  'src/views/DeveloperSettingsView.vue',
-  'src/views/ApiRequestsView.vue',
-  'src/views/VirtualKeysView.vue',
-  'src/views/DashboardView.vue',
-  'src/components/dashboard/DashboardFailedRequests.vue',
-  'src/components/dashboard/DashboardModelDistribution.vue',
-  'src/views/UserDashboardView.vue',
-  'src/components/dashboard/UserQuotaBalancesPanel.vue',
-  'src/views/MyVirtualKeysView.vue',
-  'src/views/MyApiRequestsView.vue',
-  'src/views/UserAccessView.vue',
-  'src/views/BackupView.vue',
-  'src/views/LogsView.vue',
-  'src/views/ProvidersView.vue',
-  'src/components/ProviderDialog.vue',
-  'src/views/VirtualModelsView.vue',
-  'src/views/WorkerPluginsView.vue',
-  'src/views/auth/LoginView.vue',
-  'src/views/auth/RegisterView.vue',
-  'src/components/api-requests/RequestTable.vue',
-  'src/components/api-requests/RequestDetailDrawer.vue',
-  'src/components/api-requests/MyRequestDetailDrawer.vue',
-  'src/components/api-requests/RequestSessionNavigation.vue',
-  'src/components/api-requests/RequestFilters.vue',
-  'src/views/TrafficAnalysisView.vue',
-  'src/views/WorkerMonitoringView.vue',
-  'src/views/AgentRunDetailView.vue',
-  'src/views/ExpertRoutingView.vue',
-  'src/views/ExpertRoutingDetailView.vue',
-  'src/views/DatabaseMaintenanceView.vue',
-  'src/views/SettingsView.vue',
-  'src/views/SecuritySettingsView.vue',
-  'src/views/AlertRulesView.vue',
-  'src/views/ModelsView.vue',
-  'src/components/BatchModelAdder.vue',
-  'src/components/ModelPresetSelector.vue',
-  'src/components/ModelAttributesEditor.vue',
-  'src/components/ModelTester.vue',
-  'src/components/ModelSelector.vue',
-  'src/components/ExposureSettings.vue',
-  'src/components/ModelAvailabilityCell.vue',
-  'src/components/RoutingConfigCard.vue',
-  'src/components/RoutingConfigEditor.vue',
-  'src/components/RoutingLogTable.vue',
-  'src/components/RoutingSimulator.vue',
-  'src/components/TimePriorityRulesEditor.vue',
-  'src/components/SessionPolicyForm.vue',
-  'src/components/TierBoard.vue',
-  'src/components/TierModelCard.vue',
-  'src/components/ExpertRoutingStatistics.vue',
-  'src/components/VirtualKeyQuotaButton.vue',
-  'src/components/VirtualKeyQuotaInfo.vue',
-];
+function collectSourceFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (full.endsWith(path.join('src', 'i18n', 'locales'))) continue;
+      collectSourceFiles(full, out);
+    } else if (/\.(vue|ts)$/.test(entry.name) && !/\.(test|spec)\.ts$/.test(entry.name)) {
+      out.push(path.relative(root, full));
+    }
+  }
+  return out;
+}
+
+const files = collectSourceFiles(path.join(root, 'src')).sort();
 
 const used = new Map();
+const referenced = new Set();
 const dyn = new Map();
 const localeNamespaces = new Set(Object.keys(locales['zh-CN']));
 for (const f of files) {
   const s = fs.readFileSync(path.join(root, f), 'utf8');
   for (const m of s.matchAll(/(?:\$t|\bt|\bte)\(\s*['"]([a-zA-Z0-9_.]+)['"]/g)) {
     if (!used.has(m[1])) used.set(m[1], f);
+    referenced.add(m[1]);
   }
   // Also collect keys used as branches in expressions such as
   // t(condition ? 'providers.form.a' : 'providers.form.b').
   for (const m of s.matchAll(/[?:]\s*['"]([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)['"]/g)) {
     if (localeNamespaces.has(m[1].split('.')[0]) && !used.has(m[1])) used.set(m[1], f);
   }
-  for (const m of s.matchAll(/(?:\bt|\bte)\(\s*`([a-zA-Z0-9_.]+)\$\{/g)) {
+  // Collect general dotted namespace literals (e.g. configs/maps passed to t(var))
+  // so they are not falsely reported as unused.
+  for (const m of s.matchAll(/['"]([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)['"]/g)) {
+    if (localeNamespaces.has(m[1].split('.')[0])) referenced.add(m[1]);
+  }
+  for (const m of s.matchAll(/(?:\$t|\bt|\bte)\(\s*`([a-zA-Z0-9_.]+)\$\{/g)) {
     if (!dyn.has(m[1])) dyn.set(m[1], f);
   }
 }
@@ -173,6 +131,15 @@ const candidates = {
   'workerMonitoring.status.': ['queued', 'running', 'completed', 'failed', 'cancelled', 'timed_out', 'budget_exceeded', 'expired'],
 };
 
+function flattenKeys(obj, prefix = '', out = new Set()) {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? prefix + '.' + k : k;
+    if (v && typeof v === 'object' && !Array.isArray(v)) flattenKeys(v, key, out);
+    else out.add(key);
+  }
+  return out;
+}
+
 function lookup(obj, dotted) {
   let cur = obj;
   for (const p of dotted.split('.')) {
@@ -202,6 +169,29 @@ for (const [prefix, f] of dyn) {
   }
 }
 
-console.log('static keys checked:', used.size, ' dynamic prefixes:', dyn.size);
-console.log(problems.length ? 'MISSING:\n' + problems.join('\n') : 'ALL I18N KEYS RESOLVE');
-process.exitCode = problems.length ? 1 : 0;
+const zhKeys = flattenKeys(locales['zh-CN']);
+const enKeys = flattenKeys(locales['en-US']);
+for (const k of zhKeys) {
+  if (!enKeys.has(k)) problems.push(`PARITY en-US missing: ${k}`);
+}
+for (const k of enKeys) {
+  if (!zhKeys.has(k)) problems.push(`PARITY zh-CN missing: ${k}`);
+}
+
+const allLocaleKeys = new Set([...zhKeys, ...enKeys]);
+const dynPrefixes = [...new Set([...dyn.keys(), ...Object.keys(candidates)])];
+const unused = [...allLocaleKeys]
+  .filter((k) => !referenced.has(k) && !dynPrefixes.some((p) => k.startsWith(p)))
+  .sort();
+
+console.log(
+  'static keys checked:', used.size,
+  ' dynamic prefixes:', dyn.size,
+  ' unused keys:', unused.length,
+  unused.length > 0 && !showUnused ? '(run with --unused to list)' : '',
+);
+if (showUnused && unused.length > 0) {
+  console.log('UNUSED:\n' + unused.join('\n'));
+}
+console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'ALL I18N KEYS RESOLVE');
+process.exitCode = problems.length || (strictUnused && unused.length) ? 1 : 0;

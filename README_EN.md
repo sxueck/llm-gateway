@@ -21,7 +21,7 @@ The Vue 3 console manages configuration through `/api`, and the Fastify gateway 
 
 ## Quick start
 
-Use Docker Compose to start the gateway and MySQL:
+Use Docker Compose to start the gateway, MySQL, and Redis:
 
 ```bash
 git clone https://github.com/sxueck/llm-gateway.git
@@ -29,17 +29,18 @@ cd llm-gateway/compose
 cp .env.example .env
 ```
 
-In `.env`, set `JWT_SECRET` to a random value of at least 32 characters, set `MYSQL_PASSWORD`, and set `PUBLIC_URL` to the address clients will use (`http://localhost:13030` for local use).
+In `.env`, set `JWT_SECRET` to a random value of at least 32 characters, set `MYSQL_PASSWORD`, and set `PUBLIC_URL` to the address clients will use (`http://localhost:13030` for local use). `REDIS_URL` defaults to the bundled Redis service, so no change is needed; set it in `.env` only when pointing the gateway at an external Redis.
 
 > **PrimeVue 5 License Notice**: The web console uses PrimeVue 5 (licensed under PrimeUI terms). To avoid embedding or redistributing personal license keys in this open-source repository or public Docker images, public images **do not** include a PrimeVue license key. Obtain your own free Community or Commercial key from [PrimeUI Licenses](https://primeui.dev/licenses) according to your eligibility, and set `PRIMEVUE_LICENSE` in `.env`:
 > - The key is injected at runtime by the backend, so to renew it, update `compose/.env` and run `docker compose up -d` from `compose/` to recreate the affected container. No image rebuild is needed; `docker compose restart` alone does not reload environment variables;
 > - Leaving it unset displays a PrimeUI license notice banner in the web console, without affecting `/v1` gateway API traffic.
 
 ```bash
-docker compose up -d
+docker compose up -d mysql redis llm-gateway
+docker compose exec -T redis redis-cli ping
 ```
 
-Open <http://localhost:13030> and register the first account to set up administrator access.
+The Redis check should return `PONG`. Open <http://localhost:13030> and register the first account to set up administrator access.
 
 See also: [Run and build from source](docs/source-installation.md) · [Set up Agent Search](docs/docker-deployment.md#启用-agent-search-craft-worker)
 

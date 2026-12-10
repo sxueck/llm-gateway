@@ -1,6 +1,7 @@
 import { memoryLogger } from '../logger.js';
 import { extractExpertRoutingSessionId } from '../expert-router/session-binding.js';
-import { contextNormalizationRepository, resolveContextBindingScope } from '../../db/repositories/context-normalization.repository.js';
+import { contextSwitchEventRepository } from '../../db/repositories/context-switch-event.repository.js';
+import { redisSessionBindings, resolveBindingScope } from '../redis-session-binding-store.js';
 import {
   computeContextFingerprint,
   type NormalizationProtocol,
@@ -41,7 +42,7 @@ export type CleaningDecision =
   | 'blocked_tool_loop'
   | 'blocked_invalid_sequence'
   | 'skipped_no_session'
-  | 'skipped_db_error'
+  | 'skipped_store_error'
   | 'skipped_disabled';
 
 export interface NormalizeContextArgs {
@@ -113,7 +114,7 @@ function cleanSequence(
  * - `cleaned`: reasoning state stripped from history in place; binding updated.
  * - `blocked_*`: request must NOT be forwarded upstream; binding is left unchanged.
  *
- * Fail-open policy: DB errors skip normalization and passthrough (Edge Cases).
+ * Fail-open policy: binding store errors skip normalization and pass the request through.
  */
 export async function normalizeContextForSwitch(args: NormalizeContextArgs): Promise<NormalizeContextResult> {
   const { protocol, request, body, providerId, model, forcedReasoningEffort, virtualKey } = args;
@@ -136,20 +137,20 @@ export async function normalizeContextForSwitch(args: NormalizeContextArgs): Pro
     forcedReasoningEffort,
   });
 
-  const scope = resolveContextBindingScope(virtualKey?.id);
+  const scope = resolveBindingScope(virtualKey?.id);
   const key = { virtualKeyScope: scope, sessionId };
   const virtualKeyId = virtualKey?.id ?? null;
 
-  // Read + renew the active binding. Fail-open on DB errors (Edge Cases).
-  let binding: Awaited<ReturnType<typeof contextNormalizationRepository.getActiveBinding>>;
+  // Read and renew the active binding in Redis.
+  let binding: Awaited<ReturnType<typeof redisSessionBindings.context.getActiveBinding>>;
   try {
-    binding = await contextNormalizationRepository.getActiveBinding(key, DEFAULT_IDLE_TTL_SECONDS);
+    binding = await redisSessionBindings.context.getActiveBinding(key, DEFAULT_IDLE_TTL_SECONDS);
   } catch (e: any) {
     memoryLogger.error(
       `上下文规范化读取 binding 失败(已跳过,fail-open): ${e?.message || e}`,
       'CtxNormalize'
     );
-    return { decision: 'skipped_db_error', ...NO_CHANGE };
+    return { decision: 'skipped_store_error', ...NO_CHANGE };
   }
 
   // First request for this session: record the fingerprint, no cleaning (FR-5).
@@ -157,7 +158,7 @@ export async function normalizeContextForSwitch(args: NormalizeContextArgs): Pro
   // and treat this request as a switch.
   if (!binding) {
     try {
-      const created = await contextNormalizationRepository.createBinding(
+      const created = await redisSessionBindings.context.createBinding(
         key,
         targetFingerprint,
         protocol,
@@ -177,12 +178,8 @@ export async function normalizeContextForSwitch(args: NormalizeContextArgs): Pro
         `上下文规范化首请求记录失败(已跳过,fail-open): ${e?.message || e}`,
         'CtxNormalize'
       );
-      return { decision: 'skipped_db_error', ...NO_CHANGE };
+      return { decision: 'skipped_store_error', ...NO_CHANGE };
     }
-  }
-
-  if (!binding) {
-    return { decision: 'skipped_db_error', ...NO_CHANGE };
   }
 
   // Same fingerprint: zero-change passthrough (AC-1, FR-18).
@@ -252,7 +249,7 @@ export async function normalizeContextForSwitch(args: NormalizeContextArgs): Pro
   // Cleaning succeeded: persist the new fingerprint + bumped version.
   let updatedVersion = binding.context_version + 1;
   try {
-    const updated = await contextNormalizationRepository.updateBindingOnSwitch(
+    const updated = await redisSessionBindings.context.updateBindingOnSwitch(
       key,
       targetFingerprint,
       protocol,
@@ -288,9 +285,9 @@ export async function normalizeContextForSwitch(args: NormalizeContextArgs): Pro
   return { decision: 'cleaned', cleanedBlocks: stats.cleanedBlocks, cleanedChars: stats.cleanedChars };
 }
 
-async function safeInsertEvent(event: Parameters<typeof contextNormalizationRepository.insertSwitchEvent>[0]): Promise<void> {
+async function safeInsertEvent(event: Parameters<typeof contextSwitchEventRepository.insertSwitchEvent>[0]): Promise<void> {
   try {
-    await contextNormalizationRepository.insertSwitchEvent(event);
+    await contextSwitchEventRepository.insertSwitchEvent(event);
   } catch (e: any) {
     memoryLogger.error(`上下文规范化审计事件写入失败(已跳过): ${e?.message || e}`, 'CtxNormalize');
   }
@@ -358,14 +355,10 @@ export async function applyContextNormalization(
   return { blocked: false };
 }
 
-export function startContextNormalizationCleanup(intervalMs = 5 * 60 * 1000): NodeJS.Timeout {
+export function startContextSwitchEventCleanup(intervalMs = 5 * 60 * 1000): NodeJS.Timeout {
   const run = async () => {
     try {
-      const expired = await contextNormalizationRepository.cleanupExpiredBindings();
-      if (expired > 0) {
-        memoryLogger.info(`上下文规范化 binding 清理 | expired=${expired}`, 'CtxNormalize');
-      }
-      const events = await contextNormalizationRepository.cleanupOldSwitchEvents(
+      const events = await contextSwitchEventRepository.cleanupOldSwitchEvents(
         Date.now(),
         EVENT_RETENTION_MS
       );

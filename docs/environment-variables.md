@@ -1,6 +1,6 @@
 # 环境变量
 
-LLM Gateway 支持的全部环境变量。所有变量均为可选，除 **JWT_SECRET** 和 **MYSQL_PASSWORD** 外都有默认值。
+网关启动时需要 `JWT_SECRET`、`MYSQL_PASSWORD` 和 `REDIS_URL`。Docker Compose 默认将 `REDIS_URL` 指向内置 Redis 服务。
 
 ## 配置来源与生效范围
 
@@ -82,6 +82,12 @@ LLM Gateway 的运行时配置只有两个真实来源：**环境变量**（部�
 | `MYSQL_USER`             | `root`        | 用户名。     |
 | `MYSQL_DATABASE`         | `llm_gateway` | 数据库名。   |
 | `MYSQL_CONNECTION_LIMIT` | `30`          | 连接池上限。 |
+
+## Redis
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `REDIS_URL` | 必填 | Redis 地址，支持 `redis://`、`rediss://` 和逻辑库编号。网关启动时需要连接 Redis；[会话绑定](redis-session-bindings.md) 和[并发趋势](virtual-key-concurrency-trend.md) 都使用它。 |
 
 ## 上游网络代理
 

@@ -103,7 +103,7 @@ describe('admin model quota usage reset', () => {
     app.addHook('onRequest', async (request, reply) => {
       if (isAdminPath(request.url)) await requireAdmin(request, reply);
     });
-    await app.register(virtualKeyRoutes, { prefix });
+    await app.register(virtualKeyRoutes, { prefix, concurrencyStore: { getTrend: vi.fn() } });
   });
 
   afterEach(async () => {

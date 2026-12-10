@@ -42,7 +42,6 @@ vi.mock('../db/index.js', () => ({
   userDb: { findById: mocks.userFindById },
   modelDb: { getById: mocks.modelGetById },
   providerDb: { getById: mocks.providerGetById },
-  contextNormalizationDb: { deleteBindingsByScope: mocks.deleteBindingsByScope },
   virtualKeyModelQuotaDb: {
     getAll: mocks.quotaGetAll,
     getByVirtualKeyId: mocks.quotaGetByVirtualKeyId,
@@ -50,6 +49,10 @@ vi.mock('../db/index.js', () => ({
   },
   virtualKeyModelUsageDb: { getDayUsage: mocks.usageGetDayUsage },
   withTransaction: mocks.withTransaction,
+}));
+
+vi.mock('../services/redis-session-binding-store.js', () => ({
+  redisSessionBindings: { context: { deleteBindingsByScope: mocks.deleteBindingsByScope } },
 }));
 
 vi.mock('../services/hot-config-cache.js', () => ({
@@ -101,7 +104,7 @@ function makeVirtualKey(overrides: Partial<VirtualKey> = {}): VirtualKey {
 
 async function buildApp(
   user?: { userId: string; username: string },
-  options?: Parameters<typeof virtualKeyRoutes>[1],
+  options: Parameters<typeof virtualKeyRoutes>[1] = { concurrencyStore: { getTrend: mocks.concurrencyGetTrend } },
 ) {
   const app = Fastify();
   app.decorate('authenticate', async (request: any) => {
@@ -139,12 +142,9 @@ describe('virtual key concurrency trend', () => {
     }
   });
 
-  it('reports a disabled trend without changing the real-time statistics', async () => {
+  it('returns real-time concurrency statistics', async () => {
     const app = await buildApp();
     try {
-      const response = await app.inject({ method: 'GET', url: '/concurrency/trend' });
-      expect(response.statusCode).toBe(503);
-      expect(response.json().error.code).toBe('concurrency_trend_disabled');
       const realtime = await app.inject({ method: 'GET', url: '/concurrency' });
       expect(realtime.statusCode).toBe(200);
       expect(realtime.json()).toEqual({ stats: {} });
@@ -521,7 +521,7 @@ describe('virtual key deletion transactionality', () => {
     mocks.withTransaction.mockImplementation(async (operation: any) => operation(mocks.txConnection));
   });
 
-  it('deletes the key and its session bindings on one connection', async () => {
+  it('invalidates the Redis session scope during the key deletion transaction', async () => {
     const app = await buildApp();
 
     const res = await app.inject({ method: 'DELETE', url: '/vk_1' });
@@ -530,13 +530,29 @@ describe('virtual key deletion transactionality', () => {
     expect(res.json()).toEqual({ success: true });
     expect(mocks.withTransaction).toHaveBeenCalledTimes(1);
     expect(mocks.delete).toHaveBeenCalledWith('vk_1', mocks.txConnection);
-    expect(mocks.deleteBindingsByScope).toHaveBeenCalledWith('vk_1', mocks.txConnection);
-    // 配额行不在这里手工清理：virtual_key_model_quotas / …_daily_usage 对
-    // virtual_keys 的 FK ON DELETE CASCADE 负责回收，事务只保证两表同生共死。
+    expect(mocks.deleteBindingsByScope).toHaveBeenCalledWith('vk_1');
+    // 配额行由 virtual_keys 的 FK ON DELETE CASCADE 回收。
     expect(mocks.quotaApplyBulk).not.toHaveBeenCalled();
     expect(mocks.quotaGetByVirtualKeyId).not.toHaveBeenCalled();
     // Cache invalidation happens after the commit, not inside the transaction.
     expect(mocks.invalidateVirtualKey).toHaveBeenCalledWith('sk-vk-1');
+  });
+
+  it('does not complete the transaction or invalidate the cache if binding invalidation fails', async () => {
+    mocks.deleteBindingsByScope.mockRejectedValueOnce(new Error('Redis unavailable'));
+    const complete = vi.fn();
+    mocks.withTransaction.mockImplementationOnce(async (operation: any) => {
+      await operation(mocks.txConnection);
+      complete();
+    });
+    const app = await buildApp();
+
+    const res = await app.inject({ method: 'DELETE', url: '/vk_1' });
+
+    expect(res.statusCode).toBe(500);
+    expect(mocks.deleteBindingsByScope).toHaveBeenCalledWith('vk_1');
+    expect(complete).not.toHaveBeenCalled();
+    expect(mocks.invalidateVirtualKey).not.toHaveBeenCalled();
   });
 
   it('propagates transaction failure as 500 without partial writes', async () => {

@@ -29,9 +29,8 @@ import { hourlySummaryRepository } from "./repositories/hourly-summary.repositor
 import { routingConfigRepository } from "./repositories/routing-config.repository.js";
 import { expertRoutingConfigRepository } from "./repositories/expert-routing-config.repository.js";
 import { expertRoutingLogRepository } from "./repositories/expert-routing-log.repository.js";
-import { expertRoutingSessionBindingRepository } from "./repositories/expert-routing-session-binding.repository.js";
 import { costMappingRepository } from "./repositories/cost-mapping.repository.js";
-import { contextNormalizationRepository } from "./repositories/context-normalization.repository.js";
+import { contextSwitchEventRepository } from "./repositories/context-switch-event.repository.js";
 import {
   repositorySnapshotRepository,
   agentSearchRunRepository,
@@ -61,10 +60,8 @@ export const apiRequestHourlyDb = hourlySummaryRepository;
 export const routingConfigDb = routingConfigRepository;
 export const expertRoutingConfigDb = expertRoutingConfigRepository;
 export const expertRoutingLogDb = expertRoutingLogRepository;
-export const expertRoutingSessionBindingDb =
-  expertRoutingSessionBindingRepository;
 export const costMappingDb = costMappingRepository;
-export const contextNormalizationDb = contextNormalizationRepository;
+export const contextSwitchEventDb = contextSwitchEventRepository;
 export const repositorySnapshotDb = repositorySnapshotRepository;
 export const agentSearchRunDb = agentSearchRunRepository;
 export const agentSearchRunEventDb = agentSearchRunEventRepository;

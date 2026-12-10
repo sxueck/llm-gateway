@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   expertRoutingLogDb: { getByConfigId: vi.fn(), getStatistics: vi.fn(), getRouteStats: vi.fn(), getDifficultyStats: vi.fn(), getClassifierLatencies: vi.fn(), getRecentRoutingDecisions: vi.fn(), getClassifierModelStats: vi.fn(), getById: vi.fn() },
   apiRequestDb: { getUsageByRouteLogIds: vi.fn() },
   expertRoutingTrainingRecordDb: { upsertFeedback: vi.fn(), listByConfig: vi.fn() },
-  expertRoutingSessionBindingDb: { deleteByConfig: vi.fn(), deleteByExpert: vi.fn() },
+  expertBindings: { deleteByConfig: vi.fn(), deleteByExpert: vi.fn() },
   modelDb: { getByExpertRoutingId: vi.fn(), update: vi.fn(), delete: vi.fn(), getById: vi.fn(), getByProviderId: vi.fn(), create: vi.fn(), getAll: vi.fn() },
   virtualKeyDb: { countByModels: vi.fn() },
   invalidateModel: vi.fn(),
@@ -18,10 +18,13 @@ vi.mock('../db/index.js', () => ({
   expertRoutingLogDb: mocks.expertRoutingLogDb,
   apiRequestDb: mocks.apiRequestDb,
   expertRoutingTrainingRecordDb: mocks.expertRoutingTrainingRecordDb,
-  expertRoutingSessionBindingDb: mocks.expertRoutingSessionBindingDb,
   modelDb: mocks.modelDb,
   virtualKeyDb: mocks.virtualKeyDb,
   withTransaction: mocks.withTransaction,
+}));
+
+vi.mock('../services/redis-session-binding-store.js', () => ({
+  redisSessionBindings: { expert: mocks.expertBindings },
 }));
 
 vi.mock('../services/hot-config-cache.js', () => ({
@@ -351,7 +354,22 @@ describe('expertRoutingRoutes', () => {
     expect(mocks.expertRoutingConfigDb.delete).not.toHaveBeenCalled();
     expect(mocks.modelDb.delete).not.toHaveBeenCalled();
     expect(mocks.modelDb.update).not.toHaveBeenCalled();
-    expect(mocks.expertRoutingSessionBindingDb.deleteByConfig).not.toHaveBeenCalled();
+    expect(mocks.expertBindings.deleteByConfig).not.toHaveBeenCalled();
+  });
+
+  it('leaves the configuration and models intact if binding invalidation fails', async () => {
+    mocks.expertRoutingConfigDb.getById.mockResolvedValue({ id: 'routing-1' });
+    mocks.modelDb.getByExpertRoutingId.mockResolvedValue([]);
+    mocks.expertBindings.deleteByConfig.mockRejectedValueOnce(new Error('Redis unavailable'));
+
+    const { deleteRoutes, fastify } = createFastifyStub();
+    await expertRoutingRoutes(fastify);
+    const reply = createReplyStub();
+    await expect(deleteRoutes.get('/:id')!({ params: { id: 'routing-1' } }, reply))
+      .rejects.toThrow('Redis unavailable');
+    expect(mocks.expertRoutingConfigDb.delete).not.toHaveBeenCalled();
+    expect(mocks.modelDb.delete).not.toHaveBeenCalled();
+    expect(mocks.modelDb.update).not.toHaveBeenCalled();
   });
 
   it('deletes the expert model and detaches other models when unreferenced', async () => {
@@ -371,7 +389,7 @@ describe('expertRoutingRoutes', () => {
     }]);
     mocks.virtualKeyDb.countByModels.mockResolvedValue(new Map([['expert-model-1', 0]]));
     mocks.expertRoutingConfigDb.delete.mockResolvedValue(undefined);
-    mocks.expertRoutingSessionBindingDb.deleteByConfig.mockResolvedValue(0);
+    mocks.expertBindings.deleteByConfig.mockResolvedValue(false);
 
     const { deleteRoutes, fastify } = createFastifyStub();
     await expertRoutingRoutes(fastify);

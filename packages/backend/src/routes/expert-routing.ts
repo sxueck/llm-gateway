@@ -6,13 +6,13 @@ import {
   apiRequestDb,
   expertRoutingConfigDb,
   expertRoutingLogDb,
-  expertRoutingSessionBindingDb,
   expertRoutingTrainingRecordDb,
   modelDb,
   virtualKeyDb,
   withTransaction,
 } from "../db/index.js";
 import { hotConfigCache } from "../services/hot-config-cache.js";
+import { redisSessionBindings } from "../services/redis-session-binding-store.js";
 import { memoryLogger } from "../services/logger.js";
 import { getJevBreakerState, getJevConfiguration } from "../services/expert-router/jev-client.js";
 import { chooseDifficulty } from "../services/expert-router/jev-client.js";
@@ -355,13 +355,12 @@ function buildConfigData(body: any, current?: any): any {
 
 /**
  * AC-6: when an expert mapping is removed or its target changes, invalidate any
- * durable session bindings pointing at it so a stale route cannot be used.
+ * session bindings pointing at it so a stale route cannot be used.
  */
 async function invalidateBindingsForExpertChanges(
   expertRoutingId: string,
   prevExperts: any[],
   nextExperts: any[],
-  connection?: PoolConnection,
 ): Promise<string[]> {
   const prevById = new Map(prevExperts.map((e) => [e.id, e]));
   const nextById = new Map(nextExperts.map((e) => [e.id, e]));
@@ -380,18 +379,14 @@ async function invalidateBindingsForExpertChanges(
       changedOrRemoved.push(id);
     }
   }
-  const messages: string[] = [];
-  for (const expertId of changedOrRemoved) {
-    const n = await expertRoutingSessionBindingDb.deleteByExpert(
-      expertRoutingId,
-      expertId,
-      connection,
-    );
-    if (n > 0) {
-      messages.push(`专家映射变更失效会话绑定 | expert=${expertId} | 清除=${n}`);
-    }
-  }
-  return messages;
+  const invalidated = await Promise.all(
+    changedOrRemoved.map(async (expertId) =>
+      (await redisSessionBindings.expert.deleteByExpert(expertRoutingId, expertId))
+        ? `专家映射变更失效会话绑定 | expert=${expertId}`
+        : null,
+    ),
+  );
+  return invalidated.filter((msg): msg is string => msg !== null);
 }
 
 async function computeBandPreview(experts: BandCandidate[]) {
@@ -705,12 +700,6 @@ export async function expertRoutingRoutes(fastify: FastifyInstance) {
           config: configData ? JSON.stringify(configData) : undefined,
         }, connection);
 
-        if (body.experts) {
-          changeMessages.push(...await invalidateBindingsForExpertChanges(
-            id, currentConfig.experts || [], configData.experts, connection,
-          ));
-        }
-
         if (body.name && body.name !== lockedConfig.name && !customExposedName) {
           const associatedModels = await modelDb.getByExpertRoutingId(id, connection);
           for (const model of associatedModels) {
@@ -746,10 +735,15 @@ export async function expertRoutingRoutes(fastify: FastifyInstance) {
           }
         }
 
-        return {
-          updatedConfig: await expertRoutingConfigDb.getById(id, connection),
-          updatedExposedModel: await findExposedModel(id, connection),
-        };
+        const updatedConfig = await expertRoutingConfigDb.getById(id, connection);
+        const updatedExposedModel = await findExposedModel(id, connection);
+        if (body.experts) {
+          const previous = JSON.parse(lockedConfig.config);
+          changeMessages.push(...await invalidateBindingsForExpertChanges(
+            id, previous.experts || [], configData.experts,
+          ));
+        }
+        return { updatedConfig, updatedExposedModel };
       });
 
       for (const modelId of changedModelIds) hotConfigCache.invalidateModel(modelId);
@@ -822,6 +816,8 @@ export async function expertRoutingRoutes(fastify: FastifyInstance) {
         }
       }
 
+      // Redis invalidation must succeed before changing any durable configuration.
+      await redisSessionBindings.expert.deleteByConfig(id);
       let deletedModels = 0;
       let detachedModels = 0;
 
@@ -840,10 +836,8 @@ export async function expertRoutingRoutes(fastify: FastifyInstance) {
       }
 
       await expertRoutingConfigDb.delete(id);
-      const clearedBindings =
-        await expertRoutingSessionBindingDb.deleteByConfig(id);
       memoryLogger.info(
-        `删除专家路由配置: ${id} | 删除专家模型: ${deletedModels} 个 | 解绑模型: ${detachedModels} 个 | 清除会话绑定: ${clearedBindings} 个`,
+        `删除专家路由配置: ${id} | 删除专家模型: ${deletedModels} 个 | 解绑模型: ${detachedModels} 个`,
         "ExpertRouting",
       );
       return { success: true };

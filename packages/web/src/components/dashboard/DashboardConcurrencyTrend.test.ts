@@ -7,7 +7,7 @@ vi.mock('@/api/virtual-key', () => ({ virtualKeyApi: { getConcurrencyTrend: getT
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' }, n: String }) }))
 
 function mountTrend() {
-  type State = { disabled: boolean; loadError: boolean; trend: { points: unknown[] } | null }
+  type State = { loadError: boolean; trend: { points: unknown[] } | null }
   const renderer = createRenderer<object, object>({
     createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
     setText() {}, setElementText() {}, patchProp() {}, insert() {}, remove() {},
@@ -41,21 +41,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
-})
-
-it('stops polling when Redis is not configured', async () => {
-  getTrend.mockRejectedValue(unavailable('concurrency_trend_disabled'))
-  const wrapper = mountTrend()
-  try {
-    await settle()
-    expect(wrapper.state.disabled).toBe(true)
-    expect(wrapper.state.loadError).toBe(false)
-    await vi.advanceTimersByTimeAsync(60_000)
-    document.dispatchEvent(new Event('visibilitychange'))
-    expect(getTrend).toHaveBeenCalledTimes(1)
-  } finally {
-    wrapper.unmount()
-  }
 })
 
 it('keeps polling through a temporary Redis outage', async () => {

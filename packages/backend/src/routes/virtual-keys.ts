@@ -1,7 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
-import { virtualKeyDb, userDb, providerDb, modelDb, contextNormalizationDb, withTransaction } from '../db/index.js';
+import { virtualKeyDb, userDb, providerDb, modelDb, withTransaction } from '../db/index.js';
+import { redisSessionBindings } from '../services/redis-session-binding-store.js';
 import { userVirtualKeyRepository } from '../db/repositories/user-virtual-key.repository.js';
 import { hotConfigCache } from '../services/hot-config-cache.js';
 import { memoryLogger } from '../services/logger.js';
@@ -111,7 +112,7 @@ function isDuplicateKeyError(error: unknown): boolean {
 
 export async function virtualKeyRoutes(
   fastify: FastifyInstance,
-  { concurrencyStore }: { concurrencyStore?: Pick<ConcurrencySampleStore, 'getTrend'> } = {},
+  { concurrencyStore }: { concurrencyStore: Pick<ConcurrencySampleStore, 'getTrend'> },
 ) {
   fastify.addHook('onRequest', fastify.authenticate);
 
@@ -561,16 +562,6 @@ export async function virtualKeyRoutes(
 
   fastify.get('/concurrency/trend', async (request, reply) => {
     const { period } = concurrencyTrendQuerySchema.parse(request.query);
-    if (!concurrencyStore) {
-      return reply.code(503).send({
-        error: {
-          message: '未配置 Redis，并发趋势未启用',
-          type: 'service_unavailable',
-          param: null,
-          code: 'concurrency_trend_disabled',
-        },
-      });
-    }
     try {
       return await concurrencyStore.getTrend(period);
     } catch (error) {
@@ -675,10 +666,10 @@ export async function virtualKeyRoutes(
       return reply.code(404).send({ error: '虚拟密钥不存在' });
     }
 
-    // 两表清理必须同生共死：不包事务的话，中途失败会留下孤儿 session 绑定。
+    // 会话失效失败时回滚密钥删除；Redis 失效先于 MySQL 提交。
     await withTransaction(async (connection) => {
       await virtualKeyDb.delete(id, connection);
-      await contextNormalizationDb.deleteBindingsByScope(id, connection);
+      await redisSessionBindings.context.deleteBindingsByScope(id);
     });
     hotConfigCache.invalidateVirtualKey(vk.key_value);
 

@@ -6,10 +6,10 @@
 
 ## 存储配置
 
-- 配置 `REDIS_URL` 并重启后，并发趋势启用，采样和趋势查询只访问 Redis。支持单节点 Redis 7，例如 `redis://127.0.0.1:6379/0`，TLS 使用 `rediss://`。同一套网关的所有实例使用同一 Redis 逻辑库，不同部署分别使用独立的库或实例。Redis 键按 UTC 小时存放，在对应小时结束 7 天后过期。
-- Docker Compose 部署可在 Compose 的 `.env` 中设置 `REDIS_URL`，地址须能从网关容器访问。使用 Redis ACL 时，账号须能建立连接并执行 `INFO`、`SELECT`（非默认库）、`EVAL`、`HSET`、`PEXPIREAT` 和 `HGETALL`；数据键为 `llm-gateway:virtual-key-concurrency:v1:*`。
-- `REDIS_URL` 留空时停止采样，趋势接口返回 `503 concurrency_trend_disabled`，图表提示配置 Redis 并停掉轮询。已配置的 Redis 暂时不可用时返回 `503 concurrency_trend_unavailable`，重连后继续采样。
-- 趋势从 Redis 中的样本开始展示；旧 MySQL 表 `virtual_key_concurrency_samples` 留作回滚，不再用于采样和趋势查询。网关就绪检查继续检查 MySQL，API 请求日志仍写 MySQL。
+- 并发趋势与[会话绑定](redis-session-bindings.md)共用启动时必填的 `REDIS_URL`；采样和趋势查询只访问 Redis。支持单节点 Redis 7，例如 `redis://127.0.0.1:6379/0`，TLS 使用 `rediss://`。同一套网关的所有实例使用同一 Redis 逻辑库，不同部署分别使用独立的库或实例。Redis 键按 UTC 小时存放，在对应小时结束 7 天后过期。
+- Docker Compose 默认使用内置 `redis` 服务（`redis://redis:6379/0`），可在 Compose 的 `.env` 中设置 `REDIS_URL` 覆盖为外部实例。使用 Redis ACL 时，账号须能执行 `PING`（就绪检查）、`INFO`、`SELECT`（非默认库）、`EVAL`、`HSET`、`PEXPIREAT` 和 `HGETALL`；数据键为 `llm-gateway:virtual-key-concurrency:v1:*`。
+- Redis 暂时不可用时返回 `503 concurrency_trend_unavailable`，重连后继续采样；网关就绪检查依据 Redis `PING` 结果，因此 Redis 长时间不可用会让网关就绪检查失败，负载均衡据此摘除副本。
+- 趋势从 Redis 中的样本开始展示；旧 MySQL 表 `virtual_key_concurrency_samples` 留作回滚，不再用于采样和趋势查询。网关就绪检查同时检查 Redis（`PING`）和 MySQL，API 请求日志、审计与事件仍写 MySQL。
 
 ## 管理 API
 

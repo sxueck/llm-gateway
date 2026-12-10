@@ -12,7 +12,7 @@ export interface TableSizeInfo {
 
 export interface PurgePlan {
   table: string
-  mode: 'age' | 'expired'
+  mode: 'age'
   cutoffAt: number | null
   estimatedRows: number
 }

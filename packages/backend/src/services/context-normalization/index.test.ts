@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-// Stateful in-memory mock for the repository. Each test installs the desired
-// binding state and records written events / updates.
+// Each test installs the Redis binding state and records MySQL audit events.
 const repoMock = vi.hoisted(() => {
   let activeBinding: any = null;
   let created: any[] = [];
@@ -61,14 +60,13 @@ const repoMock = vi.hoisted(() => {
   };
 });
 
-vi.mock('../../db/repositories/context-normalization.repository.js', () => ({
-  contextNormalizationRepository: {
-    getActiveBinding: repoMock.getActiveBinding,
-    createBinding: repoMock.createBinding,
-    updateBindingOnSwitch: repoMock.updateBindingOnSwitch,
-    insertSwitchEvent: repoMock.insertSwitchEvent,
-  },
-  resolveContextBindingScope: (id: string | undefined) => id || '__anonymous__',
+vi.mock('../../db/repositories/context-switch-event.repository.js', () => ({
+  contextSwitchEventRepository: { insertSwitchEvent: repoMock.insertSwitchEvent },
+}));
+
+vi.mock('../redis-session-binding-store.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../redis-session-binding-store.js')>(),
+  redisSessionBindings: { context: repoMock },
 }));
 
 import { applyContextNormalization, normalizeContextForSwitch } from './index.js';
@@ -287,7 +285,7 @@ describe('normalizeContextForSwitch', () => {
     expect(events[0].strategy).toBe('blocked_invalid_sequence');
   });
 
-  test('DB read error → skipped_db_error, fail-open passthrough (Edge Cases)', async () => {
+  test('store read error → skipped_store_error, fail-open passthrough (Edge Cases)', async () => {
     repoMock.setThrowOnRead(true);
     const body = { messages: [{ role: 'assistant', reasoning_content: 'x', content: '' }] };
 
@@ -300,7 +298,7 @@ describe('normalizeContextForSwitch', () => {
       virtualKey: VK,
     });
 
-    expect(result.decision).toBe('skipped_db_error');
+    expect(result.decision).toBe('skipped_store_error');
     // Body untouched (fail-open).
     expect((body.messages as any[])[0].reasoning_content).toBe('x');
   });

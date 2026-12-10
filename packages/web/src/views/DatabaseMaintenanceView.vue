@@ -62,16 +62,15 @@
         </Column>
         <Column field="table" :header="t('settings.dbMaintenanceColTable')" />
         <Column field="mode" :header="t('settings.dbMaintenanceColMode')">
-          <template #body="{ data }">
-            <Tag :severity="data.mode === 'age' ? 'info' : 'secondary'">
-              {{ data.mode === 'age' ? t('settings.dbMaintenanceModeAge') : t('settings.dbMaintenanceModeExpired') }}
+          <template #body>
+            <Tag severity="info">
+              {{ t('settings.dbMaintenanceModeAge') }}
             </Tag>
           </template>
         </Column>
         <Column field="retention" :header="t('settings.dbMaintenanceColRetention')">
           <template #body="{ data }">
             <InputNumber
-              v-if="data.mode === 'age'"
               :model-value="retentionValue(data.table)"
               :aria-label="`${t('settings.dbMaintenanceColRetention')} — ${data.table}`"
               :min="1"

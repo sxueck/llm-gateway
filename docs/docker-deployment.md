@@ -1,6 +1,6 @@
 # Docker 部署指南
 
-使用仓库的 Compose 配置启动 LLM Gateway 和 MySQL 8.0。网关从 GitHub Container Registry 拉取镜像，并在同一端口提供 Web 控制台和 API。
+使用仓库的 Compose 配置启动 LLM Gateway、MySQL 8.0 和 Redis 7。网关从 GitHub Container Registry 拉取镜像，并在同一端口提供 Web 控制台和 API。
 
 ## 前置要求
 
@@ -30,12 +30,15 @@ cp .env.example .env
 - `MYSQL_PASSWORD`：设置 MySQL 密码。
 - `PUBLIC_URL`：新增此项并填入实际访问地址，本机使用 `http://localhost:13030`。
 
-### 3. 启动服务
+### 3. 启动 MySQL、Redis 和网关
 
 ```bash
-docker compose up -d
+docker compose up -d mysql redis llm-gateway
+docker compose ps mysql redis llm-gateway
+docker compose exec -T redis redis-cli ping
 ```
 
+Compose 会启动内置的 `redis` 服务。Redis 就绪后，最后一条命令应返回 `PONG`。如果只想先启动存储服务，可以执行 `docker compose up -d mysql redis`。
 ### 4. 查看日志
 
 ```bash
@@ -55,8 +58,17 @@ docker compose logs -f
 ### MySQL
 
 - **镜像**: `mysql:8.0`
-- **端口**: 3306
-- **功能**: 核心 LLM 存储服务
+- **端口**: 3306（映射至 `127.0.0.1`）
+- **功能**: 核心 LLM 存储服务，保存配置、用量、审计、事件和 API 请求日志
+- **持久化**: `mysql-data` 卷，容器重建后保留
+
+### Redis
+
+- **镜像**: `redis:7-alpine`
+- **端口**: 不映射到宿主机，仅供网关经内部网络访问（`redis://redis:6379/0`）
+- **功能**: 会话绑定与虚拟密钥并发趋势
+- **持久化**: 关闭（`--save "" --appendonly no`）。Redis 进程重启会清空短期状态，后续请求会重新建立会话绑定；仅重启网关不会清空 Redis
+- **健康检查**: `redis-cli ping`，网关在 MySQL 和 Redis 都健康后才启动
 
 ### LLM Gateway
 
@@ -76,6 +88,7 @@ docker compose logs -f
 | `LOG_LEVEL`                      | 日志级别                                       | info                                           |
 | `API_REQUEST_LOG_RETENTION_DAYS` | API 请求日志保留天数                           | 14                                             |
 | `MYSQL_PASSWORD`                 | MySQL root 密码                                | your-mysql-password                            |
+| `REDIS_URL`                      | 网关使用的 Redis 地址，默认指向内置 `redis` 服务 | redis://redis:6379/0                           |
 | `DOCKER_GID`                     | 宿主机 docker 组 gid,用于读写 docker.sock      | 999                                            |
 | `AGENT_WORKSPACE_DIR`            | Agent Search worker workspace 目录(两侧同路径) | /opt/llm-gateway/agent-workspaces              |
 | `AGENT_SNAPSHOT_STORAGE_DIR`     | Agent Search 快照对象存储目录(须位于 /app/data 挂载卷内) | /app/data/agent-snapshots            |

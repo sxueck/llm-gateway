@@ -31,41 +31,12 @@ MYSQL_PORT=3306
 MYSQL_USER=root
 MYSQL_PASSWORD=your-mysql-password
 MYSQL_DATABASE=llm_gateway
+REDIS_URL=redis://127.0.0.1:6379/0
 ```
 
 ### Docker Compose 配置
 
-`docker-compose.yml` 已自动配置 MySQL 服务：
-
-```yaml
-services:
-  mysql:
-    image: mysql:8.0
-    container_name: llm-gateway-mysql
-    ports:
-      - "3306:3306"
-    volumes:
-      - mysql-data:/var/lib/mysql
-    environment:
-      - MYSQL_ROOT_PASSWORD=${MYSQL_PASSWORD:-your-mysql-password}
-      - MYSQL_DATABASE=${MYSQL_DATABASE:-llm_gateway}
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  llm-gateway:
-    depends_on:
-      mysql:
-        condition: service_healthy
-    environment:
-      - MYSQL_HOST=mysql
-      - MYSQL_PORT=3306
-      - MYSQL_USER=root
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-your-mysql-password}
-      - MYSQL_DATABASE=${MYSQL_DATABASE:-llm_gateway}
-```
+[Compose 配置](../compose/docker-compose.yml) 同时启动 MySQL 和 Redis，MySQL 数据保存在 `mysql-data` 卷。参见 [Docker 部署](docker-deployment.md)。
 
 ## 自动迁移
 

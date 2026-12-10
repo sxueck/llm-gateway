@@ -14,10 +14,12 @@ const CONTEXT_FILE = path.join(PKG_DIR, ".e2e-context.json");
 
 export default async function setup(_opts: GlobalSetupContext): Promise<() => Promise<void>> {
   const mysql = requireMysqlEnv();
+  const redisUrl = process.env.REDIS_URL;
+  if (!redisUrl) throw new Error("E2E needs REDIS_URL for its Redis instance");
   await recreateDatabase(mysql);
 
   const mock = await startMockUpstream();
-  const gateway = await startGateway(mysql, `${mock.baseUrl}/jev`);
+  const gateway = await startGateway(mysql, redisUrl, `${mock.baseUrl}/jev`);
 
   let seed;
   try {

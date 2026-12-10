@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import {
   expertRoutingConfigDb,
   expertRoutingLogDb,
-  expertRoutingSessionBindingDb,
 } from "../db/index.js";
 import { memoryLogger } from "./logger.js";
 import type { ExpertRoutingConfig } from "../types/index.js";
@@ -35,9 +34,10 @@ import type {
   RoutingBand,
 } from "../types/expert-routing.js";
 import {
+  redisSessionBindings,
   resolveBindingScope,
   type SessionBindingKey,
-} from "../db/repositories/expert-routing-session-binding.repository.js";
+} from "./redis-session-binding-store.js";
 
 interface RoutingContext {
   modelId?: string;
@@ -161,9 +161,9 @@ export class ExpertRouter {
     // Vision/tool constraints from the request shape (cheap, sync).
     const caps = detectRequestCapabilities(request.body);
 
-    let binding: Awaited<ReturnType<typeof expertRoutingSessionBindingDb.getActiveBinding>> = null;
+    let binding: Awaited<ReturnType<typeof redisSessionBindings.expert.getActiveBinding>> = null;
     if (useBindings) {
-      binding = await expertRoutingSessionBindingDb.getActiveBinding(
+      binding = await redisSessionBindings.expert.getActiveBinding(
         bindingKey,
         policy.idle_ttl_seconds,
       );
@@ -172,7 +172,7 @@ export class ExpertRouter {
       ? config.experts.find((item) => item.id === binding!.expert_id)
       : undefined;
     if (binding && !boundExpert) {
-      await expertRoutingSessionBindingDb.deleteBinding(bindingKey);
+      await redisSessionBindings.expert.deleteBinding(bindingKey);
       binding = null;
     }
     const bindingDifficulty =
@@ -194,7 +194,7 @@ export class ExpertRouter {
       if (await this.reuseBlockedByCapabilities(boundExpert, caps)) {
         // The bound model no longer satisfies the request (e.g. a new
         // image turn on a text-only model) — drop the binding and re-classify.
-        await expertRoutingSessionBindingDb.deleteBinding(bindingKey);
+        await redisSessionBindings.expert.deleteBinding(bindingKey);
         binding = null;
       } else {
         try {
@@ -207,7 +207,7 @@ export class ExpertRouter {
             continuation: continuationTurn,
           });
         } catch {
-          await expertRoutingSessionBindingDb.deleteBinding(bindingKey);
+          await redisSessionBindings.expert.deleteBinding(bindingKey);
         }
       }
     }
@@ -338,12 +338,12 @@ export class ExpertRouter {
                 // Tier promotion (manual or fresh verdict): update the binding
                 // in place; a vanished row (expired mid-flight) falls back to a
                 // fresh first-writer insert.
-                const updated = await expertRoutingSessionBindingDb.escalateBindingTier(
+                const updated = await redisSessionBindings.expert.escalateBindingTier(
                   bindingKey,
                   { expertId: expert.id, tier: effectiveBand, difficulty, routeSource },
                 );
                 if (!updated) {
-                  await expertRoutingSessionBindingDb.createOrSelectBinding(
+                  await redisSessionBindings.expert.createOrSelectBinding(
                     bindingKey,
                     { expertId: expert.id, routeSource, difficulty, tier: effectiveBand },
                     policy.idle_ttl_seconds,
@@ -351,7 +351,7 @@ export class ExpertRouter {
                   );
                 }
               } else if (!binding) {
-                const race = await expertRoutingSessionBindingDb.createOrSelectBinding(
+                const race = await redisSessionBindings.expert.createOrSelectBinding(
                   bindingKey,
                   { expertId: expert.id, routeSource, difficulty, tier: effectiveBand },
                   policy.idle_ttl_seconds,
@@ -373,7 +373,11 @@ export class ExpertRouter {
               model, ranked, startTime, expertRoutingId, context, request, logStats, undefined, meta,
             );
           } catch (error) {
-            if (useBindings) await expertRoutingSessionBindingDb.deleteBinding(bindingKey);
+            if (useBindings) {
+              await redisSessionBindings.expert.deleteBinding(bindingKey).catch((cleanupError: unknown) => {
+                memoryLogger.warn(`Expert binding cleanup failed: ${cleanupError}`, "ExpertRouter");
+              });
+            }
             throw error;
           }
         } catch (error) {
@@ -494,12 +498,3 @@ export class ExpertRouter {
 }
 
 export const expertRouter = new ExpertRouter();
-
-export function startSessionBindingCleanup(intervalMs = 5 * 60 * 1000): void {
-  const timer = setInterval(() => {
-    expertRoutingSessionBindingDb.cleanupExpired(1000).catch((error: unknown) => {
-      memoryLogger.warn(`Expert binding cleanup failed: ${error}`, "ExpertRouter");
-    });
-  }, intervalMs);
-  timer.unref();
-}

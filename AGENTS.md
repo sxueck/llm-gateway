@@ -61,4 +61,4 @@ Adding a routing strategy: extend `RoutingConfig` in `routes/proxy/routing.ts` a
 
 ## Environment
 
-Copy `.env.example` to `.env`: `MYSQL_*`, `JWT_SECRET` (min 32 chars). Optional: `PORT` (3000), `PUBLIC_URL`, `LOG_LEVEL`, `GEO_IP_ENABLED`. Backend tests that import `config` need these injected (see `vi.hoisted` usage in `routes/agent/monitoring.test.ts`) or they fail at collect time.
+Copy `.env.example` to `.env`: `MYSQL_*`, `JWT_SECRET` (min 32 chars), and `REDIS_URL` (Redis 7). MySQL stores durable records; Redis stores session bindings and concurrency samples. Optional: `PORT` (3000), `PUBLIC_URL`, `LOG_LEVEL`, `GEO_IP_ENABLED`. Backend tests that import `config` need these injected (see `vi.hoisted` usage in `routes/agent/monitoring.test.ts`) or they fail at collect time.

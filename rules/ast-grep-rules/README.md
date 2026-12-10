@@ -28,11 +28,12 @@ rule-tests/*-test.yml    behaviour fixtures, run by `ast-grep test`
 | `js-syntax-error` | JavaScript | error | same, for the plain `.js` sources | yes — exit 1 |
 | `esm-relative-specifier-ext` | TypeScript | warning | relative `import`/`export`/dynamic-`import` specifier without an allowed suffix | yes, in `ast:esm` (Node packages only) |
 | `no-catch-swallow` | TypeScript | warning | `catch { return <fallback> }` / `catch { return; }` | no (advisory) |
+| `catch-cleanup-masks-error` | TypeScript | warning | unguarded `await` in `catch` before `throw` | no (advisory) |
 | `parse-int-missing-radix` | TypeScript | warning | `parseInt` or `Number.parseInt` without an explicit radix | no (advisory) |
 | `no-bare-hex-color-css` | CSS | warning | hex colors outside web token files | no (advisory) |
 | `no-bare-hex-color-ts` | TypeScript | warning | hex color literals outside web token source and tests | no (advisory) |
 
-`no-catch-swallow` is a verbatim vendored copy of the canonical rule in
+`no-catch-swallow` and `catch-cleanup-masks-error` are verbatim vendored copies of the canonical rules in
 `~/.pi/agent/rules/ast-grep-rules/` (that tree is the upstream; re-sync by
 plain file copy). Its Python sibling `no-except-swallow` is not vendored: this
 repo has no `.py` files. pi-lens's own `error-swallowing`, `error-obscuring`

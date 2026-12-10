@@ -43,7 +43,7 @@ const envSchema = z.object({
       const url = URL.parse(value);
       return /^rediss?:\/\//.test(value) && !!url?.hostname && !url.search && !url.hash &&
         /^(?:\/\d*)?$/.test(url.pathname);
-    }, "Expected redis:// or rediss:// with an optional database number").optional(),
+    }, "Expected redis:// or rediss:// with an optional database number"),
   ),
   GEO_IP_ENABLED: z.string().optional(),
   // 逗号分隔的 CIDR 或裸 IP，解析规则见 services/login-lockout.ts。

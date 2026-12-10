@@ -17,6 +17,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=2s
+          --health-timeout=2s
+          --health-retries=10
+
     steps:
       # actions/checkout v5.1.0
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -38,6 +49,14 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
 
+      - name: Start Redis from the deployment Compose file
+        shell: bash
+        run: |
+          compose=(docker compose --project-name compose-redis-smoke --env-file compose/.env.example -f compose/docker-compose.yml)
+          trap '"${compose[@]}" down' EXIT
+          "${compose[@]}" up -d --wait --wait-timeout 30 redis
+          "${compose[@]}" exec -T redis redis-cli ping | grep -qx PONG
+
       - name: Unit tests
         # Long tiktoken cases contend for CPU and can time out on shared runners.
         run: |
@@ -49,6 +68,7 @@ jobs:
           NODE_ENV: test
           JWT_SECRET: ci-test-only-jwt-secret-must-be-at-least-32-characters
           MYSQL_PASSWORD: ci-test-password
+          TEST_REDIS_URL: redis://127.0.0.1:6379/4
 
   e2e:
     name: E2E (API chains + expert routing)
@@ -69,12 +89,23 @@ jobs:
           --health-timeout=5s
           --health-retries=20
 
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=2s
+          --health-timeout=2s
+          --health-retries=10
+
     env:
       MYSQL_HOST: 127.0.0.1
       MYSQL_PORT: '3306'
       MYSQL_USER: root
       MYSQL_PASSWORD: e2e-root-password
       MYSQL_DATABASE: llm_gateway_e2e
+      REDIS_URL: redis://127.0.0.1:6379/5
 
     steps:
       # actions/checkout v5.1.0

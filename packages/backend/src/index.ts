@@ -14,10 +14,9 @@ import {
   expertRoutingConfigDb,
   shutdownDatabase,
 } from "./db/index.js";
-import { startSessionBindingCleanup } from "./services/expert-router.js";
 import { startLoginLockoutCleanup } from "./services/login-lockout.js";
 import { getJevConfiguration } from "./services/expert-router/jev-client.js";
-import { startContextNormalizationCleanup } from "./services/context-normalization/index.js";
+import { startContextSwitchEventCleanup } from "./services/context-normalization/index.js";
 import { authRoutes } from "./routes/auth.js";
 import { userRoleRoutes } from "./routes/user-roles.js";
 import { userAccessRoutes, userAccessAdminRoutes } from "./routes/user-access.js";
@@ -54,7 +53,8 @@ import {
   virtualKeyQuota,
 } from "./services/virtual-key-quota.js";
 import { startVirtualKeyConcurrencySampling } from "./services/virtual-key-concurrency-sampler.js";
-import { createRedisConcurrencyStore } from "./services/redis-concurrency-store.js";
+import { initializeGatewayRedis } from "./services/redis-connection.js";
+import { redisConcurrencySampleStore } from "./services/redis-concurrency-store.js";
 import { modelPresetsService } from "./services/model-presets.js";
 import { getBackupScheduler } from "./services/backup-scheduler.js";
 import {
@@ -164,6 +164,8 @@ fastify.get(
   },
 );
 
+const redis = initializeGatewayRedis(appConfig.redisUrl);
+const redisConcurrency = redisConcurrencySampleStore(redis.getClient);
 await initDatabase();
 // 与运行时行为保持一致：Jev 未配置不阻断启动，只警告；实际请求会走 fallback。
 const expertConfigs = await expertRoutingConfigDb.getAll() as Array<{ enabled: number }>;
@@ -188,9 +190,7 @@ await runtimeSystemConfigCache.initialize();
 await reasoningEffortSuffixesCache.initialize();
 await gatewayTimezone.initialize();
 
-// Periodic cleanup of expired durable session bindings (NFR-4).
-startSessionBindingCleanup();
-startContextNormalizationCleanup();
+startContextSwitchEventCleanup();
 startLoginLockoutCleanup();
 
 // Agent Search：固定执行器并恢复重启前遗留的 run（确定性失败，不挂起）。
@@ -309,6 +309,7 @@ let shuttingDown = false;
 
 await fastify.register(healthProbeRoutes, {
   isShuttingDown: () => shuttingDown,
+  checkRedis: async () => { await redis.getClient().ping(); },
 });
 
 await fastify.register(proxyRoutes);
@@ -322,10 +323,9 @@ await fastify.register(userAccessAdminRoutes, { prefix: "/api/admin/user-access"
 await fastify.register(publicConfigRoutes, { prefix: "/api/public" });
 await fastify.register(providerRoutes, { prefix: "/api/admin/providers" });
 await fastify.register(modelRoutes, { prefix: "/api/admin/models" });
-const redisConcurrency = appConfig.redisUrl ? createRedisConcurrencyStore(appConfig.redisUrl) : undefined;
 await fastify.register(virtualKeyRoutes, {
   prefix: "/api/admin/virtual-keys",
-  concurrencyStore: redisConcurrency?.store,
+  concurrencyStore: redisConcurrency,
 });
 await fastify.register(configRoutes, { prefix: "/api/admin/config" });
 await fastify.register(opsMetricsRoutes, { prefix: "/api/admin/config" });
@@ -519,11 +519,9 @@ async function checkAndUpdateModelPresets() {
 
 let stopConcurrencySampling: (() => Promise<void>) | undefined;
 try {
-  redisConcurrency?.start();
+  redis.start();
   await fastify.listen({ port: appConfig.port, host: "0.0.0.0" });
-  if (redisConcurrency) {
-    stopConcurrencySampling = startVirtualKeyConcurrencySampling(redisConcurrency.store);
-  }
+  stopConcurrencySampling = startVirtualKeyConcurrencySampling(redisConcurrency);
   console.log(`Server listening on http://localhost:${appConfig.port}`);
   memoryLogger.info(`Server started on port ${appConfig.port}`, "System");
 
@@ -564,7 +562,7 @@ try {
     );
   }
 } catch (err: any) {
-  redisConcurrency?.stop();
+  redis.stop();
   fastify.log.error(err);
   memoryLogger.error(`Failed to start server: ${err}`, "System");
   process.exit(1);
@@ -606,7 +604,7 @@ const gracefulShutdown = async (signal: string) => {
     }
 
     await concurrencySamplingStopped;
-    redisConcurrency?.stop();
+    redis.stop();
     await shutdownDatabase();
     memoryLogger.info("数据库已安全关闭", "System");
 
