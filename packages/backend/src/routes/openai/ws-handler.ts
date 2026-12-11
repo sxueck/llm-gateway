@@ -26,6 +26,8 @@ import {
 import { isNormalTerminalEventType } from "../../services/responses-transport/helpers.js";
 import { resolveTransportMode } from "../../services/responses-transport/mode-resolver.js";
 import { runResponsesTransport } from "../../services/responses-transport/orchestrator.js";
+import { releaseDownstreamWs } from "../../services/responses-transport/upstream-ws-adapter.js";
+import { responsesWsReuseConfig } from "../../services/responses-ws-reuse-config.js";
 import { sendResponsesWsFrame, writeEventsToWebSocket } from "../../services/responses-transport/downstream-ws-writer.js";
 import type {
   NormalizedResponsesRequest,
@@ -111,13 +113,15 @@ export async function handleResponsesWebSocket(
     }
   });
 
-  let socketClosedEarly = false;
+  const downstream = new AbortController();
+  const sessionId = nanoid();
   socket.once("close", () => {
-    socketClosedEarly = true;
+    downstream.abort();
+    releaseDownstreamWs(downstream.signal);
   });
 
   try {
-    if (socketClosedEarly) return;
+    if (downstream.signal.aborted) return;
 
     const maxDurationMs = 10 * 60 * 1000;
     const idleTimeoutMs = 5 * 60 * 1000;
@@ -255,7 +259,7 @@ export async function handleResponsesWebSocket(
 
         const normalizedRequest = normalizeResponseCreate(requestBody);
         const signal = abortController.signal;
-        turnConfig = await waitForTurnConfig(
+        turnConfig = await waitForTurn(
           resolveWebSocketTurnConfig(request, virtualKey, virtualKeyValue, normalizedRequest, signal),
           signal,
         );
@@ -272,11 +276,16 @@ export async function handleResponsesWebSocket(
           "WebSocket",
         );
 
+        const reuseScope = mode === "ws_to_ws" && await waitForTurn(responsesWsReuseConfig.isEnabled(), signal)
+          ? { virtualKeyId: virtualKey.id, providerId, sessionId, downstream: downstream.signal }
+          : undefined;
+        signal.throwIfAborted();
         const eventStream = runResponsesTransport(
           mode,
           protocolConfig,
           normalizedRequest,
-          abortController.signal,
+          signal,
+          { reuseScope, requestId: request.id },
         );
         result = await writeEventsToWebSocket(eventStream, {
           socket,
@@ -444,7 +453,7 @@ export async function handleResponsesWebSocket(
 }
 
 // Cancel the wait even when an in-progress database query cannot be cancelled.
-async function waitForTurnConfig(pending: Promise<WsTurnConfig>, signal: AbortSignal): Promise<WsTurnConfig> {
+async function waitForTurn<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_resolve, reject) => {
     onAbort = () => reject(signal.reason);

@@ -6,7 +6,7 @@ import type {
   ResponsesStreamResult,
 } from './types.js';
 import { streamUpstreamSse } from './upstream-sse-adapter.js';
-import { streamUpstreamWebSocket } from './upstream-ws-adapter.js';
+import { streamUpstreamWebSocket, type UpstreamWsOptions } from './upstream-ws-adapter.js';
 import { isTerminalEvent } from './helpers.js';
 import { STREAM_RESULT_EVENT_TYPE } from './constants.js';
 import { StreamTruncatedError } from '../../utils/stream-guards.js';
@@ -22,7 +22,8 @@ export async function* runResponsesTransport(
   mode: ResponsesTransportMode,
   config: ProtocolConfig,
   request: NormalizedResponsesRequest,
-  abortSignal: AbortSignal
+  abortSignal: AbortSignal,
+  wsOptions?: UpstreamWsOptions,
 ): AsyncGenerator<ResponsesServerEvent, ResponsesStreamResult, unknown> {
   let upstreamGenerator: AsyncGenerator<ResponsesServerEvent, ResponsesStreamResult, unknown>;
 
@@ -33,7 +34,7 @@ export async function* runResponsesTransport(
       break;
     case 'http_sse_to_ws':
     case 'ws_to_ws':
-      upstreamGenerator = streamUpstreamWebSocket(config, request, abortSignal);
+      upstreamGenerator = streamUpstreamWebSocket(config, request, abortSignal, undefined, wsOptions);
       break;
     default:
       throw new Error(`Unknown transport mode: ${mode}`);

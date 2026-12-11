@@ -43,6 +43,7 @@ export async function streamResponsesViaWebSocket(
   const streamChunks = new BoundedChunkRecorder();
   const keepaliveIntervalMs = options?.keepaliveIntervalMs ?? SSE_KEEPALIVE_INTERVAL_MS;
   let streamFailure: StreamTokenUsage['streamFailure'];
+  let rejectedContinuation = false;
   let result: ResponsesStreamResult | undefined;
 
   try {
@@ -74,18 +75,25 @@ export async function streamResponsesViaWebSocket(
       if (reply.raw.destroyed || reply.raw.writableEnded) {
         throw new DOMException('Client aborted', 'AbortError');
       }
-      if (!reply.raw.headersSent) {
-        reply.raw.writeHead(200, {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          'X-Accel-Buffering': 'no',
-        });
-      }
       const event = next.value;
       if (isTerminalEvent(event)) streamFailure = classifyTerminalFailure(event);
       stripFieldRecursively(event, 'instructions');
       const frame = serverEventToSseFrame(event);
       streamChunks.record(frame);
+      if (!reply.raw.headersSent && 'previous_response_id' in requestBody &&
+          typeof requestBody.previous_response_id === 'string' && streamFailure?.code === 'previous_response_not_found') {
+        // Keep the structured error code available to HTTP SDKs before the SSE stream starts.
+        rejectedContinuation = true;
+        continue;
+      }
+      if (!reply.raw.headersSent) {
+        reply.raw.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+          ...(options?.reuseScope && { 'X-Responses-Continuation': 'websocket' }),
+        });
+      }
       if (reply.raw.write(frame) === false) {
         // Once upstream has sent its terminal event, its idle timer no longer
         // protects this wait. A stalled client must not hold the bridge open.
@@ -118,8 +126,13 @@ export async function streamResponsesViaWebSocket(
   abortSignal.throwIfAborted();
   if (!result.terminalEventReceived) throw new StreamTruncatedError('Upstream WebSocket closed before terminal event');
   if (reply.raw.destroyed || reply.raw.writableEnded) throw new DOMException('Client aborted', 'AbortError');
-  reply.raw.write('data: [DONE]\n\n');
-  reply.raw.end();
+  if (rejectedContinuation && streamFailure) {
+    reply.raw.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    reply.raw.end(JSON.stringify({ error: { type: 'invalid_request_error', code: streamFailure.code, message: streamFailure.message } }));
+  } else {
+    reply.raw.write('data: [DONE]\n\n');
+    reply.raw.end();
+  }
 
   return {
     ...result.tokenUsage,

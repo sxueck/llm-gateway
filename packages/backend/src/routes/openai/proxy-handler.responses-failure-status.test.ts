@@ -144,7 +144,7 @@ function upstreamWs(events: unknown[]) {
 
 async function requestResponses(options?: {
   sessionId?: string; previousResponseId?: string; textInput?: boolean;
-  model?: string; replay?: string; input?: unknown[];
+  model?: string; legacyReplayHeader?: boolean; input?: unknown[];
 }) {
   const app = Fastify();
   try {
@@ -154,7 +154,7 @@ async function requestResponses(options?: {
       headers: {
         authorization: `Bearer ${key}`,
         ...(options?.sessionId && { "session-id": options.sessionId }),
-        ...(options?.replay && { "x-pi-responses-replay": options.replay }),
+        ...(options?.legacyReplayHeader && { "x-pi-responses-replay": "full" }),
       },
       payload: {
         model: options?.model ?? "test-model", stream: true,
@@ -263,6 +263,8 @@ test.each([
   const second = await requestResponses({ sessionId, previousResponseId: "r1", textInput });
   expect(first.statusCode).toBe(200);
   expect(second.statusCode).toBe(200);
+  expect(first.headers["x-responses-continuation"]).toBe(enabled && !noSession ? "websocket" : undefined);
+  expect(second.headers["x-responses-continuation"]).toBe(enabled && !noSession && !disableAfterFirst ? "websocket" : undefined);
   expect(dataFrames(second.body)[0]?.response?.id).toBe("r2");
   expect(wsConnections).toHaveLength(handshakes);
   expect(wsRequests[1]?.previous_response_id).toBe("r1");
@@ -272,15 +274,9 @@ test.each([
     .toEqual(["new", handshakes === 1 ? "reused" : "new"]);
 });
 
-test.each([
-  { name: "opt-in", model: "gpt-6.1-terra", sessionId: "pi-session", replay: "full", enabled: true, reuse: true },
-  { name: "another model", model: "other-model", sessionId: "pi-session", replay: "full", enabled: true },
-  { name: "no marker", model: "gpt-6.1-terra", sessionId: "pi-session", enabled: true },
-  { name: "no session", model: "gpt-6.1-terra", replay: "full", enabled: true },
-  { name: "disabled", model: "gpt-6.1-terra", sessionId: "pi-session", replay: "full", enabled: false },
-])("Pi full replay ingress: $name", async ({ model, sessionId, replay, enabled, reuse }) => {
-  const info = vi.spyOn(memoryLogger, "info");
-  vi.spyOn(responsesWsReuseConfig, "isEnabled").mockResolvedValue(enabled);
+test("ignores the retired Pi request header and forwards full input", async () => {
+  const request = { model: "gpt-6.1-terra", sessionId: "pi-session", legacyReplayHeader: true };
+  vi.spyOn(responsesWsReuseConfig, "isEnabled").mockResolvedValue(true);
   mockRoute("websocket", undefined, "upstream-model");
   const assistant = {
     type: "message", role: "assistant", id: "msg_1", status: "completed",
@@ -297,17 +293,31 @@ test.each([
   const first = { role: "user", content: "first" };
   const next = { role: "user", content: "next" };
   const history = [first, assistant, next];
-  expect((await requestResponses({ model, sessionId, replay, input: [first] })).statusCode).toBe(200);
-  expect((await requestResponses({ model, sessionId, replay, input: history })).statusCode).toBe(200);
-  expect(wsConnections).toHaveLength(reuse ? 1 : 2);
-  expect(wsRequests[1]).toMatchObject({ model: "upstream-model", input: reuse ? [next] : history });
-  if (reuse) {
-    expect(wsRequests[1].previous_response_id).toBe("r1");
-    const starts = info.mock.calls.filter(([msg, mod]) => mod === "ResponsesWS" && String(msg).startsWith("Responses WS start"));
-    expect(starts[0]?.[2]).toMatchObject({ connection: "new", replay: "no_session" });
-    expect(starts[1]?.[2]).toMatchObject({ connection: "reused", replay: "reused", continuation: "replay" });
+  expect((await requestResponses({ ...request, input: [first] })).statusCode).toBe(200);
+  expect((await requestResponses({ ...request, input: history })).statusCode).toBe(200);
+  expect(wsConnections).toHaveLength(2);
+  expect(wsRequests[1]).toMatchObject({ model: "upstream-model", input: history });
+  expect(wsRequests[1]).not.toHaveProperty("previous_response_id");
+});
+
+test.each([false, true])("WS rejects explicit continuation (SSE already started: %s)", async (started) => {
+  mockRoute("websocket");
+  const error = { type: "invalid_request_error", code: "previous_response_not_found", message: "Previous response expired" };
+  const terminal = { type: "error", error };
+  const created = { type: "response.created", response: { id: "r1" } };
+  wsServer.on("connection", (socket) => {
+    socket.on("message", () => {
+      if (started) socket.send(JSON.stringify(created));
+      socket.send(JSON.stringify(terminal));
+    });
+  });
+  const response = await requestResponses({ sessionId: "explicit", previousResponseId: "expired" });
+  if (started) {
+    expectRelayedFailure(response, [created, terminal], 400, error.message);
   } else {
-    expect(wsRequests[1]).not.toHaveProperty("previous_response_id");
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error });
+    expect(logApiRequestAsync).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "error", errorMessage: error.message }));
   }
 });
 

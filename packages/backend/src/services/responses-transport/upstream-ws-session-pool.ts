@@ -1,21 +1,17 @@
 import WebSocket from 'ws';
-import { matchReplay, type FullReplay, type ReplayBaseline, type ReplayMissReason } from './full-replay.js';
-
-export type ReplayTakeResult =
-  | { socket: WebSocket; responseId: string; offset: number }
-  | { reason: 'no_session' | 'no_baseline' | 'expired' | ReplayMissReason };
 
 export interface ResponsesWsReuseScope {
   virtualKeyId: string;
   providerId: string;
   sessionId: string;
+  downstream?: AbortSignal;
 }
 
 interface IdleSession {
   socket: WebSocket;
   responseId: string;
   expiresAt: number;
-  baseline?: ReplayBaseline;
+  downstream?: AbortSignal;
   detach: () => void;
 }
 
@@ -31,17 +27,6 @@ export class UpstreamWsSessionPool {
     return this.checkout(key, session);
   }
 
-  takeForReplay(key: string, request: FullReplay): ReplayTakeResult {
-    const session = this.idle.get(key);
-    if (!session) return { reason: 'no_session' };
-    if (!session.baseline) return { reason: 'no_baseline' };
-    const miss = matchReplay(request, session.baseline);
-    if (miss) return { reason: miss };
-    const socket = this.checkout(key, session);
-    if (!socket) return { reason: 'expired' };
-    return { socket, responseId: session.responseId, offset: session.baseline.length };
-  }
-
   private checkout(key: string, session: IdleSession) {
     if (session.socket.readyState !== WebSocket.OPEN || session.expiresAt <= Date.now()) {
       this.evict(key);
@@ -52,8 +37,12 @@ export class UpstreamWsSessionPool {
     return session.socket;
   }
 
-  keep(key: string, responseId: string, socket: WebSocket, baseline?: ReplayBaseline): void {
+  keep(key: string, responseId: string, socket: WebSocket, downstream?: AbortSignal): void {
     if (socket.readyState !== WebSocket.OPEN) return;
+    if (downstream?.aborted) {
+      socket.terminate();
+      return;
+    }
     this.evict(key);
     if (this.idle.size >= this.maxIdle) {
       const oldest = this.idle.keys().next().value;
@@ -68,7 +57,7 @@ export class UpstreamWsSessionPool {
     socket.once('error', evict);
     socket.once('message', evict);
     this.idle.set(key, {
-      socket, responseId, baseline, expiresAt: Date.now() + this.idleMs,
+      socket, responseId, downstream, expiresAt: Date.now() + this.idleMs,
       detach: () => {
         clearTimeout(timeout);
         socket.off('close', evict);
@@ -76,6 +65,12 @@ export class UpstreamWsSessionPool {
         socket.off('message', evict);
       },
     });
+  }
+
+  releaseDownstream(downstream: AbortSignal): void {
+    for (const [key, entry] of this.idle) {
+      if (entry.downstream === downstream) this.evict(key);
+    }
   }
 
   private evict(key: string): void {

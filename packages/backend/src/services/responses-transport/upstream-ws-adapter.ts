@@ -23,10 +23,14 @@ import { isTerminalEvent } from './helpers.js';
 import { normalizeUsageCounts } from '../../utils/usage-normalizer.js';
 import { StreamIdleTimeoutError, StreamTruncatedError } from '../../utils/stream-guards.js';
 import { getProxyConfigFromEnv, getProxyUrlForTarget } from '../../utils/upstream-proxy.js';
-import { completedReplay, fullReplayRequest, type ReplayBaseline } from './full-replay.js';
 import { UpstreamWsSessionPool, type ResponsesWsReuseScope } from './upstream-ws-session-pool.js';
 
 const sessionPool = new UpstreamWsSessionPool();
+
+export function releaseDownstreamWs(downstream: AbortSignal): void {
+  sessionPool.releaseDownstream(downstream);
+}
+
 const WS_CONNECT_TIMEOUT_MS = 30_000;
 const WS_IDLE_TIMEOUT_MS = 300_000;
 const MAX_QUEUE_DEPTH = 2048;
@@ -39,7 +43,6 @@ const OUTPUT_DELTA_TYPES = new Set([
 ]);
 
 export interface UpstreamWsOptions {
-  fullReplay?: boolean;
   reuseScope?: ResponsesWsReuseScope;
   requestId?: string;
 }
@@ -101,31 +104,17 @@ export async function* streamUpstreamWebSocket(
   // upstream WebSocket endpoints may not accept this field.
   delete createEvent.background;
 
-  const fullPayload = JSON.stringify(createEvent);
+  const payload = JSON.stringify(createEvent);
   const skipVerify = upstreamSslConfigService.isSkipVerify();
   const proxyUrl = resolveWsProxyUrl(wsUrl);
   const { reuseScope, requestId } = options ?? {};
   const poolKey = reuseScope && createHash('sha256').update(JSON.stringify([
-    reuseScope.virtualKeyId, reuseScope.providerId, reuseScope.sessionId,
+    reuseScope.virtualKeyId, reuseScope.providerId, reuseScope.sessionId, Boolean(reuseScope.downstream),
     wsUrl, apiKey, createEvent.model, skipVerify, proxyUrl,
   ])).digest('hex');
-  const replay = poolKey && options?.fullReplay ? fullReplayRequest(createEvent) : undefined;
-  const replayLookup = poolKey && replay ? sessionPool.takeForReplay(poolKey, replay) : undefined;
-  const continuation = replayLookup && 'socket' in replayLookup ? replayLookup : undefined;
-  const replayStatus = !options?.fullReplay ? undefined
-    : !poolKey ? 'no_scope'
-    : !replay ? 'ineligible'
-    : !replayLookup ? undefined
-    : 'socket' in replayLookup ? 'reused'
-    : replayLookup.reason;
-  const reusedSocket = continuation?.socket ?? (poolKey && Array.isArray(createEvent.input)
+  const reusedSocket = poolKey && Array.isArray(createEvent.input)
     ? sessionPool.take(poolKey, createEvent.previous_response_id)
-    : undefined);
-  // Only trim the wire payload after checking out the exact socket. The original
-  // full input remains available for fallback and for the next turn's baseline.
-  const payload = continuation ? JSON.stringify({
-    ...createEvent, previous_response_id: continuation.responseId, input: createEvent.input.slice(continuation.offset),
-  }) : fullPayload;
+    : undefined;
   const startedAt = Date.now();
   const connection = reusedSocket ? 'reused' : 'new';
 
@@ -137,10 +126,7 @@ export async function* streamUpstreamWebSocket(
   }
 
   const upstreamSocket = reusedSocket ?? createUpstreamWebSocket(wsUrl, apiKey, skipVerify, proxyUrl);
-  logStage('start', {
-    ...(replayStatus && { replay: replayStatus }),
-    ...(continuation || createEvent.previous_response_id ? { continuation: continuation ? 'replay' : 'client' } : {}),
-  });
+  logStage('start', createEvent.previous_response_id ? { continuation: 'client' } : undefined);
   const timeout = config.modelAttributes?.timeout;
   const idleMs = typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0
     ? timeout : WS_IDLE_TIMEOUT_MS;
@@ -154,8 +140,6 @@ export async function* streamUpstreamWebSocket(
   let terminalEventReceived = false;
   let terminalEventType: string | undefined;
   let reusableResponseId: string | undefined;
-  let baseline: ReplayBaseline | undefined;
-  let retryWithoutContinuation = false;
   let drained = false;
   const messageQueue: Array<{ event: ResponsesServerEvent; bytes: number }> = [];
   let queuedBytes = 0;
@@ -241,14 +225,6 @@ export async function* streamUpstreamWebSocket(
       tffbMs = Date.now() - startedAt;
       logStage('first_event');
     }
-    // An OPEN socket can outlive the provider's continuation state, including
-    // with store:false. Only retry an explicit rejection before any SSE frame.
-    if (continuation && firstEvent && (event.type === 'error' || event.type === 'response.failed') &&
-        (event.error?.code ?? event.response?.error?.code ?? event.code) === 'previous_response_not_found') {
-      retryWithoutContinuation = true;
-      finish();
-      return;
-    }
     if (requestId && !loggedFirstDelta && OUTPUT_DELTA_TYPES.has(event.type)) {
       loggedFirstDelta = true;
       logStage('first_delta', { eventType: event.type });
@@ -276,7 +252,6 @@ export async function* streamUpstreamWebSocket(
         const id = event.response?.id;
         if (typeof id === 'string' && id.length > 0) {
           reusableResponseId = id;
-          if (replay) baseline = completedReplay(replay, event.response);
         }
       }
       finish();
@@ -339,22 +314,14 @@ export async function* streamUpstreamWebSocket(
     upstreamSocket.off('error', onSocketError);
     upstreamSocket.off('close', onClose);
     if (poolKey && reusableResponseId) {
-      if (drained && !abortSignal.aborted) sessionPool.keep(poolKey, reusableResponseId, upstreamSocket, baseline);
+      if (drained && !abortSignal.aborted) sessionPool.keep(poolKey, reusableResponseId, upstreamSocket, reuseScope?.downstream);
       else upstreamSocket.terminate();
     }
     const outcome = abortSignal.aborted || turnError?.name === 'AbortError' ? 'aborted'
       : turnError ? 'upstream_error'
       : !drained ? 'consumer_stopped'
-      : retryWithoutContinuation ? 'previous_response_not_found'
       : terminalEventType;
-    logStage('end', {
-      outcome, status: turnError?.status, wsCloseCode: turnError?.wsCloseCode,
-      ...(replay && { replayBaseline: baseline ? 'saved' : 'none' }),
-    });
-  }
-
-  if (retryWithoutContinuation) {
-    return yield* streamUpstreamWebSocket(config, request, abortSignal, onUpstreamFailure, { ...options, fullReplay: false });
+    logStage('end', { outcome, status: turnError?.status, wsCloseCode: turnError?.wsCloseCode });
   }
 
   return {
